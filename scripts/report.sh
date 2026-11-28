@@ -1,7 +1,9 @@
 #!/bin/sh
-# Diagnostic report for bug reports: collects everything useful into one text file in your home folder.
-# Works even when Solwind doesn't start (it doesn't need the app running; if solwindd, the background service that
-# drives the fans and the keyboard light, runs, its state is added; it is only asked, over D-Bus).
+# Diagnostic report for bug reports: collects what helps into one text file in your home folder.
+# Works even when Solwind doesn't start: solwindd (the background service that drives the fans and the keyboard light)
+# is only asked over D-Bus if it runs; otherwise the same facts are read from /sys here.
+# Every fact is written once, in one place: the summary has the laptop and the system, the plugin table has every
+# plugin file, solwindd's own texts are not repeated by a /sys scan of the same thing.
 # Read only: nothing on the system is changed, nothing is sent anywhere. You read the file and decide what to share.
 # Privacy: no serial numbers, MAC/IP addresses or passwords are collected; your home folder, user name and computer
 # name are replaced with ~, <user> and <host> at the end.
@@ -10,12 +12,12 @@ set +e
 self=$(readlink -f "$0")
 app=${1:-${self%/scripts/report.sh}}
 out=$HOME/solwind-report-$(date +%Y%m%d-%H%M%S).txt
+cfg=${XDG_CONFIG_HOME:-$HOME/.config}/solwind/settings.json
+pdir=${XDG_DATA_HOME:-$HOME/.local/share}/solwind/plugins
+rtdir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 
 # Message language, same rules as bin/solwind (SOLWIND_LANG > app setting > system locale)
 lang=${SOLWIND_LANG:-}
-cfg=${XDG_CONFIG_HOME:-$HOME/.config}/solwind/settings.json
-# (before 0.4.0 Solwind was called Ccenter; its settings are copied over on the first start)
-[ -e "$cfg" ] || cfg=${XDG_CONFIG_HOME:-$HOME/.config}/ccenter/settings.json
 if [ -z "$lang" ]; then
     grep -q '"lang": *"tr"' "$cfg" 2>/dev/null && lang=tr
     grep -q '"lang": *"en"' "$cfg" 2>/dev/null && lang=en
@@ -24,199 +26,241 @@ fi
 t() { if [ "$lang" = tr ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
-# run <title> <command...>: a section with the command's output (stdout + stderr), at most 20 s
+# run <title> <command...>: the command's output (stdout + stderr) under a title, at most 20 s
 run() {
     title=$1; shift
-    printf '\n----- %s -----\n$ %s\n' "$title" "$*"
+    printf '\n--- %s\n' "$title"
     if have timeout; then timeout 20 "$@" 2>&1; else "$@" 2>&1; fi
     rc=$?
     [ $rc -ne 0 ] && printf '(exit code %s)\n' "$rc"
     return 0
 }
 section() { printf '\n\n===== %s =====\n' "$1"; }
-# solwindd over D-Bus, read only: dtext <title> <object> <interface> <method> (a text it makes or a method's answer),
-# dprop <title> <object> <interface> <property>. Strings are printed as text, other values as JSON (one item a line).
-dbus_up() { have busctl && busctl --user status solwind.Daemon >/dev/null 2>&1; }
-dbus_print() {
-    if have python3; then
-        python3 -I -c '
+rd() { cat "$1" 2>/dev/null; }
+
+# solwindd over D-Bus, read only. dcall <object> <interface> <method>, dget <object> <interface> <property>: the
+# answer as JSON (busctl --json=short), "" if it failed. dtext/dprop print a string answer as text under a title.
+up=""; have busctl && busctl --user status solwind.Daemon >/dev/null 2>&1 && up=1
+py=""; have python3 && py=1
+dcall() { busctl --user call --json=short solwind.Daemon "$@" 2>/dev/null; }
+dget() { busctl --user get-property --json=short solwind.Daemon "$@" 2>/dev/null; }
+# (strings as text, other values as JSON, one item a line)
+plain() {
+    if [ -z "$py" ]; then cat; return; fi
+    python3 -I -c '
 import json, sys
-call = sys.argv[1] == "call"          # a method: data = its answers; a property: data = the value
 raw = sys.stdin.read()
 try: v = json.loads(raw)
 except ValueError: print(raw.rstrip()); sys.exit()
-def plain(x):
-    if isinstance(x, dict) and "type" in x and "data" in x: return plain(x["data"])
-    if isinstance(x, dict): return {k: plain(y) for k, y in x.items()}
-    if isinstance(x, list): return [plain(y) for y in x]
+def p(x):
+    if isinstance(x, dict) and "type" in x and "data" in x: return p(x["data"])
+    if isinstance(x, dict): return {k: p(y) for k, y in x.items()}
+    if isinstance(x, list): return [p(y) for y in x]
     return x
-d = plain(v.get("data"))
-for x in (d if call and isinstance(d, list) else [d]):
-    if isinstance(x, str): print(x)
-    elif isinstance(x, list): print("\n".join(json.dumps(y, ensure_ascii=False) for y in x) or "[]")
-    else: print(json.dumps(x, ensure_ascii=False))' "$1"
-    else
-        cat
-    fi
+d = p(v.get("data"))
+if isinstance(d, list) and sys.argv[1] == "call": d = d[0] if len(d) == 1 else d
+if isinstance(d, str): print(d)
+elif isinstance(d, list): print("\n".join(json.dumps(y, ensure_ascii=False) for y in d) or "[]")
+else: print(json.dumps(d, ensure_ascii=False))' "$1"
 }
-dtext() { printf '\n----- %s -----\n' "$1"; shift; busctl --user call --json=short solwind.Daemon "$@" 2>&1 | dbus_print call; }
-dprop() { printf '\n----- %s -----\n' "$1"; shift; busctl --user get-property --json=short solwind.Daemon "$@" 2>&1 | dbus_print prop; }
+dtext() { printf '\n--- %s\n' "$1"; shift; dcall "$@" | plain call; }
+dprop() { printf '\n--- %s\n' "$1"; shift; dget "$@" | plain prop; }
 
 {
-printf 'Solwind diagnostic report\n'
-printf 'Created: %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-printf 'Solwind version: %s\n' "$(cat "$app/VERSION" 2>/dev/null || echo '?')"
-printf 'App folder: %s\n' "$app"
+printf 'Solwind diagnostic report, created %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 
-section "System"
+section "Summary"
+printf 'Solwind: %s (%s)\n' "$(rd "$app/VERSION" || echo '?')" "$app"
+if [ -n "$up" ]; then
+    printf 'solwindd: running, %s\n' "$(dcall /solwind solwind.Daemon Status | python3 -I -c '
+import json, sys
+try: d = json.load(sys.stdin)["data"][0]
+except Exception: sys.exit()
+v = {k: x["data"] for k, x in d.items()}
+print(", ".join("%s %s" % (k, v[k]) for k in ("version", "apiVersion", "pid", "settingsLoaded", "sysRoot") if v.get(k, "") != "")
+      + ("" if "apiVersion" in v else ", apiVersion 1"))' 2>/dev/null)"
+else
+    echo 'solwindd: not running'
+fi
 [ -r /etc/os-release ] && . /etc/os-release && printf 'OS: %s\n' "${PRETTY_NAME:-?}"
 printf 'Kernel: %s\n' "$(uname -r)"
 printf 'Desktop: %s / %s\n' "${XDG_CURRENT_DESKTOP:-?}" "${XDG_SESSION_TYPE:-?}"
-printf 'Locale: %s\n' "${LANG:-?}"
-have qs && printf 'Quickshell: %s\n' "$(qs --version 2>&1 | head -1)"
-have hyprctl && printf 'Hyprland: %s\n' "$(hyprctl version 2>/dev/null | head -1)"
-if have pacman; then
-    printf 'Packages: %s\n' "$(pacman -Q quickshell quickshell-git caelestia-shell nbfc-linux python-gobject 2>/dev/null | tr '\n' ' ')"
-fi
-[ -d /usr/lib/qt6/qml/Caelestia ] && echo 'Caelestia QML plugin: found' || echo 'Caelestia QML plugin: NOT FOUND (/usr/lib/qt6/qml/Caelestia)'
-have python3 && { python3 -c 'import gi; gi.require_version("Gio", "2.0")' 2>/dev/null && echo 'PyGObject: ok' || echo 'PyGObject: missing (no tray icon)'; }
-printf 'polkit agent: %s\n' "$(pgrep -af 'polkit.*agent|hyprpolkit|polkit-gnome|polkit-kde|lxpolkit' 2>/dev/null | head -1 | cut -c1-80 || true)"
-
-section "Laptop (no serial numbers)"
-for f in sys_vendor product_name product_version product_family product_sku board_vendor board_name bios_version bios_date; do
-    printf '%s: %s\n' "$f" "$(cat /sys/class/dmi/id/$f 2>/dev/null)"
+dmi=/sys/class/dmi/id
+printf 'Laptop: %s | %s | %s | sku %s\n' "$(rd $dmi/sys_vendor)" "$(rd $dmi/product_name)" "$(rd $dmi/product_family)" "$(rd $dmi/product_sku)"
+printf 'Board: %s %s, BIOS %s (%s)\n' "$(rd $dmi/board_vendor)" "$(rd $dmi/board_name)" "$(rd $dmi/bios_version)" "$(rd $dmi/bios_date)"
+printf 'CPU: %s, %s threads\n' "$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)" "$(nproc 2>/dev/null)"
+have lspci && lspci 2>/dev/null | sed -n 's/^[^ ]* \(VGA compatible controller\|3D controller\|Display controller\): /GPU: /p'
+for d in /sys/bus/pci/devices/*; do
+    [ "$(rd "$d/vendor")" = 0x10de ] || continue
+    case "$(rd "$d/class")" in 0x03*) printf 'NVIDIA %s runtime power: %s\n' "${d##*/}" "$(rd "$d/power/runtime_status")" ;; esac
 done
 
-section "solwindd (the background service)"
-if dbus_up; then
-    dtext "Status" /solwind solwind.Daemon Status
-    dprop "Plugins" /solwind solwind.Daemon Plugins
-    dprop "Plugin files not loaded" /solwind solwind.Daemon PluginFailures
-    dtext "Fans" /solwind/Fans solwind.Fans StatusText
+section "Plugins"
+# One line a plugin file: whether solwindd loaded it and uses it, and what `solwind plugin` recorded when it
+# installed it (commit, source, SDK); then the files it didn't load, and why
+if [ -n "$py" ]; then
+    { dget /solwind solwind.Daemon Plugins; echo; dget /solwind solwind.Daemon PluginFailures; echo; } | python3 -I -c '
+import json, os, stat, sys, pwd
+pdir, up = sys.argv[1], sys.argv[2] == "1"
+def p(x):
+    if isinstance(x, dict) and "type" in x and "data" in x: return p(x["data"])
+    if isinstance(x, dict): return {k: p(y) for k, y in x.items()}
+    if isinstance(x, list): return [p(y) for y in x]
+    return x
+lines = [l for l in sys.stdin.read().split("\n") if l.strip()]
+loaded, failed = [], []
+try: loaded, failed = p(json.loads(lines[0])["data"]), p(json.loads(lines[1])["data"])
+except Exception: pass
+byfile = {x.get("file"): x for x in loaded}
+why = {x.get("file"): x.get("why") for x in failed}
+rows = []
+for root, dirs, files in os.walk(pdir):
+    for f in sorted(files):
+        if not (f.endswith(".so") or f.endswith(".disabled")): continue
+        path = os.path.join(root, f)
+        base = path.rsplit(".", 1)[0]
+        rel = os.path.relpath(base, pdir)
+        st = os.lstat(path)
+        rec = {}
+        try: rec = json.load(open(base + ".json"))
+        except Exception: pass
+        if f.endswith(".disabled"):
+            if os.path.exists(base + ".so"): continue
+            state = "turned off"
+        elif path in byfile:
+            x = byfile[path]
+            state = "loaded %s %s%s" % (x.get("kind", "?"), x.get("version", "?"), ", used" if x.get("used") else "")
+        elif path in why: state = "NOT loaded: " + str(why[path])
+        else: state = "?" if up else "(solwindd not running)"
+        if f.endswith(".so") and os.path.exists(base + ".disabled"): state += ", turned off"
+        rows.append("%s: %s | %s %s | %s %s, sdk %s | mode %o %s" % (rel, state, rec.get("source", "?"),
+                    (rec.get("commit") or "")[:12], "installed", rec.get("installed", "?"), rec.get("sdk", "?"),
+                    stat.S_IMODE(st.st_mode), pwd.getpwuid(st.st_uid).pw_name if st.st_uid != os.getuid() else "(yours)"))
+print("\n".join(rows) if rows else "none in " + pdir)
+for x in failed:
+    if not x.get("file", "").startswith(pdir): print("NOT loaded: %s: %s" % (x.get("file"), x.get("why")))
+' "$pdir" "${up:-0}"
+else
+    run "$pdir" find "$pdir" \( -name '*.so' -o -name '*.json' -o -name '*.disabled' \) -printf '%P %m %u\n'
+fi
+
+section "Fans"
+if [ -n "$up" ]; then
+    printf '%s\n' "$(dcall /solwind/Fans solwind.Fans StatusText | plain call)"
+    printf 'Plugin: %s, sets speeds: %s, drives fans now: %s, safety limit: %s °C\n' \
+        "$(dget /solwind/Fans solwind.Fans Plugin | plain prop)" "$(dget /solwind/Fans solwind.Fans CanSetSpeeds | plain prop)" \
+        "$(dget /solwind/Fans solwind.Fans Controlling | plain prop)" "$(dget /solwind/Fans solwind.Fans Safety | plain prop)"
     dtext "Profiles" /solwind/Fans solwind.Fans ProfileList
-    dprop "Fan settings" /solwind/Fans solwind.Fans FanSettings
-    dtext "Keyboard" /solwind/Keyboard solwind.Keyboard StatusText
-    dtext "Keyboard detection" /solwind/Keyboard solwind.Keyboard InfoText
-    dtext "Keyboard detection (raw)" /solwind/Keyboard solwind.Keyboard DetectionText
-    dprop "Temperatures" /solwind/Sensors solwind.Sensors Readings
-    dprop "Hardware names" /solwind/Sensors solwind.Sensors Hardware
-    dprop "Fan speeds of the first fan driver (RPM)" /solwind/Sensors solwind.Sensors Rpms
-else
-    echo 'solwindd is not running.'
+    # (the kernel's readings, which the safety limit also watches: usage, and why one isn't read)
+    dget /solwind/Sensors solwind.Sensors Readings | plain prop | python3 -I -c '
+import json, sys
+for l in sys.stdin:
+    try: r = json.loads(l)
+    except ValueError: continue
+    u = r.get("usage")
+    print("%s: %s%s" % (r.get("label"), "%s °C" % r["value"] if r.get("value") is not None else "no temperature",
+                        ", usage %.0f%%" % u if isinstance(u, (int, float)) else "") + (" (%s)" % r["note"] if r.get("note") else ""))' 2>/dev/null
 fi
-
-section "Plugins installed in the home folder"
-pdir=${XDG_DATA_HOME:-$HOME/.local/share}/solwind/plugins
-if [ -d "$pdir" ]; then
-    run "$pdir (file, mode, owner)" find "$pdir" \( -name '*.so' -o -name '*.json' \) -printf '%P %m %u\n'
-    # (what solwind plugin recorded: commit, repository, SDK)
-    run "solwind plugin's records" find "$pdir" -name '*.json' -exec cat {} +
-else
-    echo "none ($pdir doesn't exist)"
-fi
-
-section "Solwind windows (Quickshell instances)"
-# (a copy under the old name, Ccenter, counts too)
-have qs && qs list --all 2>&1 | grep -iE 'instance|config path|launch time|solwind|ccenter' | grep -B1 -A1 -iE '(solwind|ccenter)/shell'
-running=""
-if have qs; then
-    running=$(qs list --all 2>/dev/null | sed -n 's/.*Config path: \(.*\(solwind\|ccenter\)\/shell\.qml\)$/\1/Ip' | head -1)
-fi
-# An app of 0.5.x and older does the work itself: ask it (the newer UI only passes these on to solwindd, asked above)
-if [ -n "$running" ] && ! dbus_up; then
-    rdir=${running%/shell.qml}
-    run "Solwind status" qs ipc --any-display -p "$rdir" call cc status
-    run "Profiles" qs ipc --any-display -p "$rdir" call cc profiles
-    run "Keyboard" qs ipc --any-display -p "$rdir" call cc kbd
-    run "Keyboard detection" qs ipc --any-display -p "$rdir" call cc kbdInfo
-elif [ -z "$running" ]; then
-    echo 'No Solwind window app is running.'
-fi
-
-section "NBFC"
-if have nbfc; then
-    run "Version" nbfc --version
-    have systemctl && printf 'nbfc_service: %s, %s\n' "$(systemctl is-active nbfc_service 2>&1)" "$(systemctl is-enabled nbfc_service 2>&1)"
-    run "Status" nbfc status -a
-    run "Model name" nbfc get-model-name
-    [ -r /etc/nbfc/nbfc.json ] && run "Service config" cat /etc/nbfc/nbfc.json
-else
-    echo 'nbfc: NOT INSTALLED'
-fi
-
-section "Sensors (read from /sys here)"
-# The temperatures of the drivers Solwind uses (nothing else is woken up: NVMe, Wi-Fi, RAM sensors), every fan speed
+hb=$rtdir/solwind/fan-hand-back
+if [ -f "$hb" ]; then printf '\nHand-back after a crash: %s\n' "$(tr '\n' ' ' < "$hb")"
+else echo; echo 'Hand-back after a crash: none recorded'; fi
+# Every hwmon driver: its temperatures and fan speeds, and who may write its pwm files (a fan plugin's permission)
+echo; echo '--- hwmon (/sys/class/hwmon)'
 for h in /sys/class/hwmon/hwmon*; do
     [ -r "$h/name" ] || continue
-    n=$(cat "$h/name" 2>/dev/null); line=""
+    n=$(rd "$h/name"); line=""
     case "$n" in
-        coretemp|k10temp|zenpower|acpitz|i915|xe|amdgpu|nouveau)
+        coretemp|k10temp|zenpower|acpitz|i915|xe|amdgpu|nouveau|hp|msi_wmi_platform|msi_ec|asus|asus_wmi_sensors|dell_smm|thinkpad)
             for f in "$h"/temp*_input; do
                 [ -r "$f" ] || continue
-                l=$(cat "${f%_input}_label" 2>/dev/null) || l=${f##*/}
-                line="$line ${l:-${f##*/}}=$(cat "$f" 2>/dev/null)"
+                l=$(rd "${f%_input}_label")
+                # (the CPU's package temperature only, not every core)
+                case "$n:$l" in coretemp:Core*) continue ;; esac
+                line="$line ${l:-${f##*/}}=$(rd "$f")"
             done ;;
     esac
-    for f in "$h"/fan*_input; do [ -r "$f" ] && line="$line ${f##*/}=$(cat "$f" 2>/dev/null)"; done
+    for f in "$h"/fan*_input; do [ -r "$f" ] && line="$line ${f##*/}=$(rd "$f")"; done
+    for f in "$h"/pwm[0-9] "$h"/pwm[0-9]_enable; do
+        [ -e "$f" ] && line="$line ${f##*/}=$(rd "$f")[$(stat -c '%a %U' "$f" 2>/dev/null)]"
+    done
     [ -n "$line" ] && printf '%s (%s):%s\n' "${h##*/}" "$n" "$line"
 done
-printf 'CPU: %s, %s threads\n' "$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)" "$(nproc 2>/dev/null)"
-have lspci && run "Display devices" sh -c 'lspci -nn | grep -iE "vga|3d|display"'
-for d in /sys/bus/pci/devices/*; do
-    [ "$(cat "$d/vendor" 2>/dev/null)" = 0x10de ] || continue
-    case "$(cat "$d/class" 2>/dev/null)" in 0x03*) printf 'NVIDIA %s runtime power: %s\n' "${d##*/}" "$(cat "$d/power/runtime_status" 2>/dev/null)" ;; esac
-done
+if have nbfc && { [ -z "$up" ] || [ "$(dget /solwind/Fans solwind.Fans Plugin | plain prop)" = NBFC/nbfc ]; }; then
+    # (its fans are in solwindd's text above when it runs: then only NBFC's own state)
+    if [ -n "$up" ]; then run "NBFC $(nbfc --version 2>&1 | head -1)" nbfc status -s
+    else run "NBFC $(nbfc --version 2>&1 | head -1)" nbfc status -a; fi
+    have systemctl && printf 'nbfc_service: %s, %s\n' "$(systemctl is-active nbfc_service 2>&1)" "$(systemctl is-enabled nbfc_service 2>&1)"
+    pgrep -af 'polkit.*agent|hyprpolkit|polkit-gnome|polkit-kde|lxpolkit' >/dev/null 2>&1 \
+        && echo 'polkit agent: running (needed for the NBFC service buttons)' || echo 'polkit agent: none found (the NBFC service buttons need one)'
+fi
 
-section "Keyboard light (read from /sys here)"
-for d in /sys/class/leds/*kbd*; do
-    [ -e "$d" ] || continue
-    printf '\n%s: driver %s\n' "${d##*/}" "$(basename "$(readlink -f "$d/device/driver" 2>/dev/null)" 2>/dev/null)"
-    run "Files of ${d##*/}" ls -ln "$d/"
-done
+section "Keyboard light"
+if [ -n "$up" ]; then
+    printf '%s\n' "$(dcall /solwind/Keyboard solwind.Keyboard StatusText | plain call)"
+    # (its first lines, laptop, kernel, driver and light, are above already)
+    dcall /solwind/Keyboard solwind.Keyboard InfoText | plain call | sed -n '5,$p'
+    dtext "What solwindd found (raw)" /solwind/Keyboard solwind.Keyboard DetectionText
+else
+    for d in /sys/class/leds/*kbd*; do
+        [ -e "$d" ] || continue
+        printf '%s: driver %s\n' "${d##*/}" "$(basename "$(readlink -f "$d/device/driver" 2>/dev/null)" 2>/dev/null)"
+        for f in brightness max_brightness multi_index multi_intensity multi_max_intensity kbd_rgb_mode; do
+            [ -e "$d/$f" ] && printf '  %s = %s [%s]\n' "$f" "$(rd "$d/$f")" "$(stat -c '%a %U' "$d/$f" 2>/dev/null)"
+        done
+    done
+    [ -d /sys/devices/platform/hp-wmi/rgb_zones ] && run "HP four-zone files (rgb_zones)" ls -ln /sys/devices/platform/hp-wmi/rgb_zones/
+fi
 # USB keyboard controllers whose colours the kernel doesn't expose (ASUS Aura 0b05, ITE / Lenovo Legion 048d)
 for u in /sys/bus/usb/devices/*; do
-    case "$(cat "$u/idVendor" 2>/dev/null)" in 0b05|048d) ;; *) continue ;; esac
-    printf 'USB %s:%s %s\n' "$(cat "$u/idVendor")" "$(cat "$u/idProduct" 2>/dev/null)" "$(cat "$u/product" 2>/dev/null)"
+    case "$(rd "$u/idVendor")" in 0b05|048d) ;; *) continue ;; esac
+    printf 'USB %s:%s %s\n' "$(rd "$u/idVendor")" "$(rd "$u/idProduct")" "$(rd "$u/product")"
 done
-[ -d /sys/devices/platform/hp-wmi/rgb_zones ] && run "HP four-zone files (rgb_zones)" ls -ln /sys/devices/platform/hp-wmi/rgb_zones/
-[ -r /sys/module/hp_wmi/taint ] && run "hp_wmi module taint (O = out-of-tree)" cat /sys/module/hp_wmi/taint
-# Which hp_wmi is loaded matters: the keyboard files differ between the kernel's own and the extra module's versions
-if [ -d /sys/module/hp_wmi ]; then
-    command -v modinfo >/dev/null 2>&1 && run "hp_wmi module file" modinfo -F filename hp_wmi
-    [ -r /sys/module/hp_wmi/srcversion ] && run "hp_wmi srcversion" cat /sys/module/hp_wmi/srcversion
-fi
-[ -f /etc/udev/rules.d/90-solwind.rules ] && run "Permission rule" cat /etc/udev/rules.d/90-solwind.rules
-[ -f /etc/udev/rules.d/90-ccenter.rules ] && run "Old permission rule (Ccenter)" cat /etc/udev/rules.d/90-ccenter.rules
 
-section "Settings"
-[ -r "$cfg" ] && { printf '(%s)\n' "$cfg"; cat "$cfg"; } || echo "(no settings file: $cfg)"
+section "Drivers and permissions"
+# The modules the plugins use: loaded or not, and whether it is the kernel's own (taint O = an extra module)
+for m in hp_wmi msi_ec msi_wmi_platform asus_wmi asus_nb_wmi dell_smm_hwmon thinkpad_acpi acpi_call ec_sys; do
+    [ -d "/sys/module/$m" ] || continue
+    f=""; have modinfo && f=$(modinfo -F filename "$m" 2>/dev/null)
+    printf '%s: loaded, taint "%s", %s%s\n' "$m" "$(rd /sys/module/$m/taint)" "${f:-?}" \
+        "$([ -r /sys/module/$m/srcversion ] && printf ', srcversion %s' "$(rd /sys/module/$m/srcversion)")"
+done
+have dkms && run "DKMS" dkms status
+for r in /etc/udev/rules.d/90-solwind.rules /etc/udev/rules.d/91-solwind-fans.rules /usr/lib/udev/rules.d/90-solwind.rules; do
+    [ -f "$r" ] && run "$r" grep -v '^#' "$r"
+done
 
-section "Background service"
+section "Settings ($cfg)"
+[ -r "$cfg" ] && cat "$cfg" || echo "(no settings file)"
+
+section "Services"
 if have systemctl; then
-    run "Status" systemctl --user --no-pager status solwind.service
-    have journalctl && run "Journal (last 80 lines)" journalctl --user -u solwind.service -n 80 --no-pager
-    # the old name's service (Ccenter, before 0.4.0), if it is still there
-    old=$(systemctl --user is-enabled ccenter.service 2>/dev/null)
-    [ -n "$old" ] && [ "$old" != not-found ] \
-        && printf '\nOld ccenter.service: %s, %s (%s)\n' "$old" "$(systemctl --user is-active ccenter.service 2>&1)" \
-                  "$(systemctl --user show -p FragmentPath --value ccenter.service 2>&1)"
+    for u in solwind.service solwind-tray.service solwind-dev.service; do
+        s=$(systemctl --user show -p LoadState,ActiveState,SubState,Result,NRestarts,ExecMainStatus,ActiveEnterTimestamp,UnitFileState "$u" 2>/dev/null | tr '\n' ' ')
+        case "$s" in *LoadState=not-found*|"") continue ;; esac
+        printf '%s: %s\n' "$u" "$s"
+    done
+    have journalctl && run "solwindd's log since this boot (last 80 lines)" \
+        journalctl --user -b -u solwind.service -u solwind-dev.service -u solwind-tray.service -n 80 --no-pager -o short-monotonic
 fi
 
-section "App logs (latest runs, also ones that crashed; kept until reboot)"
-rt=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/quickshell/by-id
-n=0
+section "Window app"
+have qs && printf 'Quickshell: %s\n' "$(qs --version 2>&1 | head -1)"
+have pacman && printf 'Packages: %s\n' "$(pacman -Q quickshell quickshell-git caelestia-shell python-gobject 2>/dev/null | tr '\n' ' ')"
+[ -d /usr/lib/qt6/qml/Caelestia ] && echo 'Caelestia QML plugin: found' || echo 'Caelestia QML plugin: NOT FOUND (/usr/lib/qt6/qml/Caelestia)'
+have python3 && { python3 -I -c 'import gi; gi.require_version("Gio", "2.0")' 2>/dev/null && echo 'PyGObject: ok' || echo 'PyGObject: missing (no tray icon)'; }
+# The newest log of the window app (an instance whose lock file names .../solwind/shell.qml); kept until reboot
+rt=$rtdir/quickshell/by-id
+found=""
 if have qs && [ -d "$rt" ]; then
-    # newest first; an instance belongs to Solwind if its lock file names a .../solwind/shell.qml config (or the old
-    # name's .../ccenter/shell.qml)
     for d in $(ls -dt "$rt"/* 2>/dev/null); do
         [ -f "$d/log.qslog" ] || continue
-        tr -d '\000' < "$d/instance.lock" 2>/dev/null | grep -qiE '(solwind|ccenter)/shell\.qml' || continue
-        n=$((n + 1))
-        run "Log of instance ${d##*/} ($(date -r "$d/log.qslog" '+%Y-%m-%d %H:%M'), last 250 lines)" qs log -t 250 "$d/log.qslog"
-        [ $n -ge 3 ] && break
+        tr -d '\000' < "$d/instance.lock" 2>/dev/null | grep -qiE 'solwind/shell\.qml' || continue
+        found=1
+        run "Window log ($(date -r "$d/log.qslog" '+%Y-%m-%d %H:%M'), last 80 lines)" qs log -t 80 "$d/log.qslog"
+        break
     done
 fi
-[ $n -eq 0 ] && echo '(no Solwind logs found; they are cleared on reboot)'
+[ -n "$found" ] || echo '(no window log found; they are cleared on reboot)'
 } > "$out" 2>&1
 
 # Terminal colour codes (qs log) out
