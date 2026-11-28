@@ -7,7 +7,7 @@
             "kind": "fan",
             "description": "Fans through NBFC-Linux (nbfc set); its service and laptop configs",
             "tested": "HP Victus 16-r0xxx",
-            "commit": "8615713a0bb762d3045b06768661e9e14a467560",
+            "commit": "e6f828c07f31399592cd07e14749fe2ba0ed05aa",
             "fits": { "programs": ["nbfc"] }
         },
         {
@@ -15,14 +15,14 @@
             "kind": "fan",
             "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, without NBFC",
             "tested": "HP Victus 16-r0xxx (8BBD, driver patched for the board)",
-            "commit": "d43fca552d8223af816bb2cd354553334f189284",
+            "commit": "e6f828c07f31399592cd07e14749fe2ba0ed05aa",
             "fits": { "paths": ["/sys/devices/platform/hp-wmi/hwmon"], "vendors": ["HP"] }
         },
         {
             "id": "MSI/msi-fan",
             "kind": "fan",
             "description": "MSI fans: speeds through msi-wmi-platform's fan curves where the kernel has them, else readings and max fan through msi-ec",
-            "commit": "d43fca552d8223af816bb2cd354553334f189284",
+            "commit": "e6f828c07f31399592cd07e14749fe2ba0ed05aa",
             "fits": { "vendors": ["Micro-Star"] }
         },
         {
