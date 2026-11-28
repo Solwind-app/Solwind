@@ -58,7 +58,27 @@ KeyboardController::KeyboardController(const Paths &paths, Settings &settings, c
         const qint64 t = now();
         const qint64 gap = t - m_lastAwake;
         m_lastAwake = t;
-        if (gap > wakeGap) afterWake();
+        if (gap > wakeGap) afterWake("the clock jumped");
+        else if (!m_wakeReading) { m_awakeBrightness = m_brightness; seedHwChanged(); }
+    });
+    // A second look a few seconds after the fix: the firmware may light the keyboard after the first read
+    m_wakeVerify.setSingleShot(true);
+    m_wakeVerify.setInterval(3000);
+    connect(&m_wakeVerify, &QTimer::timeout, this, [this] {
+        if (m_wakeVerified || !m_control || !available() || !hasBrightness() || !m_writable || m_quitting) return;
+        m_wakeVerified = true;
+        const int wanted = m_wakeFixed;
+        readFiles({ dir() + u"/brightness"_s, dir() + u"/brightness_hw_changed"_s }, [this, wanted](const QStringList &c, const QList<bool> &ok) {
+            bool num = false;
+            const int b = c.value(0).trimmed().toInt(&num);
+            const QString hw = ok.value(1) ? c.value(1).trimmed() : u"none"_s;
+            const bool keyTurnedOff = hw == u"0"_s && m_hwSeen != u"0"_s;   // (pressed in these 3 s)
+            m_hwSeen = hw;
+            if (!ok.value(0) || !num || m_pendingBrightness || wanted == 0 || keyTurnedOff || b != 0) return;
+            std::fprintf(stderr, "[solwind] keyboard light still at brightness 0 after waking up; setting %d again\n", wanted);
+            m_lastFrame.clear();
+            setBrightness(wanted);
+        });
     });
     connect(&m_scheme, &CaelestiaScheme::changed, this, &KeyboardController::changed);
 }
@@ -116,6 +136,7 @@ void KeyboardController::parse(const QString &text)
     m_ruleOld = f.ruleOld;
 
     const bool newLight = f.plugin && !m_plugin;
+    if ((newLight || firstRead) && f.plugin && f.plugin->hasBrightness()) QTimer::singleShot(0, this, [this] { seedHwChanged(); });
     m_plugin = f.plugin;
     m_zones = f.zones;
     m_name = f.name;
@@ -124,6 +145,7 @@ void KeyboardController::parse(const QString &text)
     m_maxBrightness = f.maxBrightness;
     m_brightness = f.brightness;
     m_brightAt = now();
+    if (firstRead || newLight) m_awakeBrightness = m_brightness;
     // The light shows the chosen colour unless an effect is chosen: while one is selected (also when a write error
     // stopped it or there's no permission) it may still show one of the effect's frames; the chosen colour is kept
     // then. An effect saved on a light that has no effects (settings from another keyboard) doesn't count (K-14).
@@ -189,6 +211,7 @@ void KeyboardController::setBrightness(double b)
     if (!m_writable) { refresh(); return; }               // no permission: nothing changes; it may have been granted meanwhile
     const double v = js::max(0, js::min(m_maxBrightness, js::round(b)));
     m_brightness = std::isfinite(v) ? int(v) : 0;         // (callers give numbers; never int(NaN))
+    if (!m_wakeReading) m_awakeBrightness = m_brightness;
     queue(u"brightness"_s, QString::number(m_brightness));
     emit changed();
 }
@@ -549,6 +572,7 @@ void KeyboardController::restoreForQuit(std::function<void()> done, bool writeCo
     m_quitting = true;
     m_recover.stop();
     m_healthy.stop();
+    m_wakeVerify.stop();
     updateTimers();
     emit changed();
     if (pv.isEmpty() || !m_writable || !m_control || !writeColour) { done(); return; }
@@ -561,26 +585,69 @@ void KeyboardController::restoreForQuit(std::function<void()> done, bool writeCo
 // says 0, and every colour written afterwards is applied at that brightness (led-class-multicolor.c
 // multi_intensity_store): the light stays on with its last colour and an effect looks frozen. So after a wake-up the
 // light's brightness is read again; if it says 0 although it was on before sleeping and the key that turns it off
-// (Fn) wasn't used (brightness_hw_changed isn't "0"), the brightness from before is written back. A wake-up shows as
-// a jump of the wall clock between two runs of this check (timers don't count while asleep).
-void KeyboardController::afterWake()
+// (Fn) wasn't used (brightness_hw_changed didn't turn "0"; the module changes it only for the key), the brightness
+// from before is written back, and looked at again 3 s later. A wake-up is logind's PrepareForSleep(false), or a jump
+// of the wall clock between two runs of this check (timers don't count while asleep). Each one is logged.
+void KeyboardController::goingToSleep()
 {
-    const int before = m_brightness;
-    if (!m_control || !available() || !hasBrightness() || !m_writable || before == 0 || m_wakeReading) return;
+    if (m_wakeReading) return;
+    m_awakeBrightness = m_brightness;
+    seedHwChanged();
+}
+
+void KeyboardController::wokeUp()
+{
+    m_lastAwake = now();                                  // (the clock check doesn't run it a second time)
+    afterWake("logind");
+}
+
+// brightness_hw_changed as it is while awake (on start, every wake check, before sleeping): the key counts after a
+// wake-up only if it changed to "0" since then
+void KeyboardController::seedHwChanged()
+{
+    if (!available() || !hasBrightness()) return;
+    readFiles({ dir() + u"/brightness_hw_changed"_s }, [this](const QStringList &c, const QList<bool> &ok) {
+        if (m_wakeReading) return;
+        const QString hw = ok.value(0) ? c.value(0).trimmed() : u"none"_s;
+        // The key was pressed since the last look: its brightness is the one from before sleeping now
+        if (!m_hwSeen.isEmpty() && hw != m_hwSeen) {
+            bool num = false;
+            const int v = hw.toInt(&num);
+            if (num && v >= 0) m_awakeBrightness = v;
+        }
+        m_hwSeen = hw;
+    });
+}
+
+void KeyboardController::afterWake(const char *how)
+{
+    const int before = m_awakeBrightness;
+    if (!m_control || !available() || !hasBrightness() || !m_writable || m_wakeReading) return;
+    if (before == 0) {
+        std::fprintf(stderr, "[solwind] woke up (%s): the keyboard light was off before, nothing to fix\n", how);
+        return;
+    }
     m_wakeReading = true;
-    readFiles({ dir() + u"/brightness"_s, dir() + u"/brightness_hw_changed"_s }, [this, before](const QStringList &c, const QList<bool> &ok) {
+    readFiles({ dir() + u"/brightness"_s, dir() + u"/brightness_hw_changed"_s }, [this, before, how](const QStringList &c, const QList<bool> &ok) {
         m_wakeReading = false;
-        // (as `cat "$1/brightness"; cat "$1/brightness_hw_changed" 2>/dev/null || echo none`)
-        const QString out = (ok.value(0) ? c.value(0) : QString()) + (ok.value(1) ? c.value(1) : u"none\n"_s);
-        const QStringList v = js::trim(out).split(u'\n');
-        const double b = js::parseInt(v.value(0));
-        const QString hw = js::trim(v.value(1));
-        if (!std::isfinite(b) || m_pendingBrightness) return;
-        if (b == 0 && hw != u"0"_s) {
-            std::fprintf(stderr, "[solwind] after waking up the keyboard light says brightness 0; setting it back to %d\n", before);
+        bool num = false;
+        const int b = c.value(0).trimmed().toInt(&num);
+        const QString hw = ok.value(1) ? c.value(1).trimmed() : u"none"_s;
+        // The key (Fn) only counts if it changed brightness_hw_changed to 0 since it was last looked at
+        const bool keyTurnedOff = hw == u"0"_s && m_hwSeen != u"0"_s;
+        m_hwSeen = hw;
+        std::fprintf(stderr, "[solwind] woke up (%s): keyboard brightness before %d, now %s, brightness_hw_changed %s\n",
+                     how, before, ok.value(0) && num ? qPrintable(QString::number(b)) : "unreadable", qPrintable(hw));
+        if (!ok.value(0) || !num || m_pendingBrightness) return;
+        if (b == 0 && !keyTurnedOff) {
+            std::fprintf(stderr, "[solwind] setting the keyboard brightness back to %d\n", before);
+            m_lastFrame.clear();                          // an effect's next frame is written even if it's the same
             setBrightness(before);
+            m_wakeFixed = before;
+            m_wakeVerified = false;
+            m_wakeVerify.start();
         } else {
-            m_brightness = int(b);                        // (turned off with Fn, or nothing to fix)
+            m_brightness = b;                             // (turned off with Fn, or nothing to fix)
             m_brightAt = now();
             emit changed();
         }

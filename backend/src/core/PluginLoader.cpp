@@ -11,12 +11,30 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <cstdio>
+#include <exception>
 #include <sys/stat.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
 
 namespace {
+// A plugin that throws while it is set up counts as not loaded, instead of taking solwindd down with it. (Exceptions
+// must not leave a plugin's other calls: those run from the event loop, where Qt can't carry them.)
+template<typename F>
+auto guarded(QString *threw, F &&f) -> decltype(f())
+{
+    try {
+        return f();
+    } catch (const std::exception &e) {
+        *threw = u"threw an exception: %1"_s.arg(QString::fromLocal8Bit(e.what()));
+    } catch (...) {
+        *threw = u"threw an exception"_s;
+    }
+    std::fprintf(stderr, "solwindd: a plugin %s; not used\n", qPrintable(*threw));
+    return {};
+}
+
 // A plugin runs inside solwindd: nobody but you (or root, for an installed one) may be able to change it or a folder
 // it is in. `what`: "it" for the file, the folder's path for a folder.
 QString unsafe(const QString &path, const QString &what)
@@ -101,9 +119,10 @@ void PluginLoader::load(const QStringList &folders)
                 continue;
             }
             if (seen.contains(p.id)) { m_failures.append({ file, u"%1 is loaded already from another folder"_s.arg(p.id) }); delete loader; continue; }
-            p.instance = qobject_cast<SolwindPlugin *>(loader->instance());
+            QString threw;
+            p.instance = qobject_cast<SolwindPlugin *>(guarded(&threw, [&] { return loader->instance(); }));
             if (!p.instance) {
-                m_failures.append({ file, loader->errorString() });
+                m_failures.append({ file, threw.isEmpty() ? loader->errorString() : threw });
                 delete loader;
                 continue;
             }
@@ -122,7 +141,9 @@ QList<const KeyboardPlugin *> PluginLoader::keyboardPlugins()
     QList<const KeyboardPlugin *> out;
     for (Plugin &p : m_plugins) {
         if (p.kind != u"keyboard"_s) continue;
-        const QList<const KeyboardPlugin *> mine = p.instance->keyboardPlugins();
+        QString threw;
+        const QList<const KeyboardPlugin *> mine = guarded(&threw, [&] { return p.instance->keyboardPlugins(); });
+        if (!threw.isEmpty()) { m_failures.append({ p.file, threw }); continue; }
         p.used = !mine.isEmpty();
         out << mine;
     }
@@ -133,7 +154,10 @@ FanPlugin *PluginLoader::createFan(const PluginHost &host, QObject *parent, QStr
 {
     for (Plugin &p : m_plugins) {
         if (p.kind != u"fan"_s) continue;
-        if (FanPlugin *f = p.instance->createFan(host, parent)) {
+        QString threw;
+        FanPlugin *f = guarded(&threw, [&] { return p.instance->createFan(host, parent); });
+        if (!threw.isEmpty()) { m_failures.append({ p.file, threw }); continue; }
+        if (f) {
             p.used = true;
             if (id) *id = p.id;
             return f;

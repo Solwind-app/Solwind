@@ -14,8 +14,8 @@ QString path();                                  // "" without XDG_RUNTIME_DIR
 // Writes the command (atomically, only you can read or change it), or removes the file for an empty one. false and
 // `error` if that failed.
 bool record(const QStringList &command, QString *error = nullptr);
-// `solwindd --hand-back`: runs the recorded command (no shell; at most 15 s). Nothing when the unit's EXIT_STATUS is 3
-// (solwindd didn't start because something else drives the fans) or when there is no file. A file others could have
-// changed is refused. Exit code: 0 done or nothing to do, 1 refused or the command failed.
+// `solwindd --hand-back`: runs the recorded command (no shell; up to three tries, at most 25 s in all). Nothing when
+// the unit's EXIT_STATUS is 3 (solwindd didn't start because something else drives the fans) or when there is no file.
+// A file others could have changed is refused. Exit code: 0 done or nothing to do, 1 refused or the command failed.
 int run();
 }

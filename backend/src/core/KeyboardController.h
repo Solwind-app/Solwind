@@ -100,6 +100,10 @@ public:
     // Before quitting: back to the chosen static colour, pending writes done (K-25); then done (also at once).
     // write false: nothing more is written at all (the QML app is taking the light over)
     void restoreForQuit(std::function<void()> done, bool write = true);
+    // systemd-logind's PrepareForSleep (SleepWatch): the brightness before sleeping is kept, the fix after waking up
+    // runs at once. Without logind the jump of the wall clock still finds a wake-up (wakeGap).
+    void goingToSleep();
+    void wokeUp();
 
     // ---------- texts (K-39) ----------
     QString kindText() const;
@@ -138,7 +142,8 @@ private:
     void tryRecover();
     void restoreSavedEffect();
     void tick();
-    void afterWake();
+    void afterWake(const char *how);
+    void seedHwChanged();
     void permDone(int code, const QByteArray &out, const QByteArray &err);
     void updateTimers();
     QString colorPath(const QString &zone) const;
@@ -185,6 +190,11 @@ private:
     bool m_frameInFlight = false;
     qint64 m_brightAt = 0;
     bool m_brightReading = false, m_wakeReading = false;
+    // after waking up (K-33): the brightness while awake (a read after the wake-up can't change it), and the last
+    // brightness_hw_changed seen (the module changes it only for the key, so an old "0" isn't the key this time)
+    int m_awakeBrightness = 0, m_wakeFixed = 0;
+    QString m_hwSeen;
+    bool m_wakeVerified = true;
     // recovery (K-26)
     bool m_lostEffect = false, m_lightMissing = false;
     int m_recoverTries = 0;
@@ -194,6 +204,6 @@ private:
     qint64 m_lastAwake = 0;
     bool m_quitting = false;
 
-    QTimer m_flush, m_recover, m_healthy, m_effectTimer, m_saveSpeed, m_saveRange, m_wake, m_externalRetry;
+    QTimer m_flush, m_recover, m_healthy, m_effectTimer, m_saveSpeed, m_saveRange, m_wake, m_wakeVerify, m_externalRetry;
     Cmd m_perm;
 };

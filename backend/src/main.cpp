@@ -18,6 +18,8 @@
 #include "core/Paths.h"
 #include "core/Sensors.h"
 #include "core/Settings.h"
+#include "core/SleepWatch.h"
+#include "core/SystemdWatchdog.h"
 #include "core/UnixSignals.h"
 #include "dbus/BusGuard.h"
 #include "dbus/ClientHints.h"
@@ -76,6 +78,7 @@ int main(int argc, char **argv)
     // Signals first: a stop request during start-up (systemd stopping it right away) must still end in a clean quit.
     // The handler only queues it; it is acted on once the event loop runs.
     UnixSignals signals_;
+    SystemdWatchdog watchdog_;                    // (reads and clears systemd's variables before anything is started)
 
     // Never drive the fans while a Solwind QML app of 0.5.x or older does (an upgrade while it runs, an old copy);
     // checked again whenever a Quickshell instance starts (below)
@@ -95,7 +98,7 @@ int main(int argc, char **argv)
 
     const Paths paths = Paths::fromEnvironment();
     Settings settings(paths.settingsDir);
-    const bool loaded = settings.load();
+    const bool loaded = settings.load(control);
 
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
@@ -123,6 +126,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "solwindd: plugin %s %s (%s)\n", qPrintable(p.id), qPrintable(p.version), qPrintable(p.file));
     // (owned here, not by the application: destroyed in the reverse order of what it uses, as the built-in one was)
     QString fanPluginId;
+    QStringList recordedHandBack;                 // (before the fan plugin: it outlives every signal of it)
     std::unique_ptr<FanPlugin> fanPlugin(plugins.createFan(host, nullptr, &fanPluginId));
     std::optional<NoFanPlugin> noFan;
     FanPlugin &fan = fanPlugin ? *fanPlugin : noFan.emplace(host);
@@ -141,6 +145,9 @@ int main(int argc, char **argv)
     SampleHistory history;
     KeyboardController keyboard(paths, settings, i18n, control);
     keyboard.setPlugins(plugins.keyboardPlugins());
+    SleepWatch sleep(QDBusConnection::systemBus());
+    QObject::connect(&sleep, &SleepWatch::goingToSleep, &keyboard, &KeyboardController::goingToSleep);
+    QObject::connect(&sleep, &SleepWatch::wokeUp, &keyboard, &KeyboardController::wokeUp);
     KeyboardApi keyboardApi(keyboard, i18n);
     DaemonApi api(paths, settings, i18n, loaded, &hints);
     api.controlMode = control;
@@ -172,9 +179,24 @@ int main(int argc, char **argv)
     }
     // The only solwindd from here on: what the unit runs after it has gone (only what this fan plugin needs; in observe
     // mode nothing, the app next to it drives the fans)
+    // Without it a crash would leave the fans at their last manual speed, so they aren't taken over at all
     QString handBackError;
-    if (!HandBack::record(control ? fan.handBackCommand() : QStringList(), &handBackError))
-        std::fprintf(stderr, "solwindd: the fans' hand-back after a crash couldn't be recorded (%s)\n", qPrintable(handBackError));
+    if (!HandBack::record(control ? fan.handBackCommand() : QStringList(), &handBackError)) {
+        std::fprintf(stderr, "solwindd: the fans' hand-back after a crash couldn't be recorded (%s)%s\n",
+                     qPrintable(handBackError), control ? "; not starting, so the fans stay with the firmware" : "");
+        if (control) return Error;
+    }
+    // A plugin's command can change while it runs (the driver came back as another hwmon<n>): recorded again
+    recordedHandBack = control ? fan.handBackCommand() : QStringList();
+    if (control) {
+        QObject::connect(&fan, &FanPlugin::changed, &app, [&] {
+            const QStringList now = fan.handBackCommand();
+            if (now == recordedHandBack) return;
+            QString why;
+            if (HandBack::record(now, &why)) recordedHandBack = now;
+            else std::fprintf(stderr, "solwindd: the fans' new hand-back couldn't be recorded (%s)\n", qPrintable(why));
+        });
+    }
 
     // ---------- quitting (QT-1..QT-3) ----------
     // However it is asked for: pending settings written, nothing written to the fans any more, the fans Solwind drives
@@ -317,6 +339,7 @@ int main(int argc, char **argv)
     sensors.start();                              // only now: a second copy that exits with 3 reads nothing
     fan.start();
     keyboard.start();
+    watchdog_.start();
 
     std::fprintf(stderr, "solwindd %s started, %s mode (settings: %s%s)\n", SOLWIND_VERSION, control ? "control" : "observe",
                  qPrintable(settings.path()), loaded ? "" : ", not read: defaults");

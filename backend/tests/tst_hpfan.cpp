@@ -5,6 +5,7 @@
 #include "HpWmiFan.h"
 #include "TestHost.h"
 
+#include <QDir>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -150,11 +151,33 @@ private slots:
         QVERIFY(p->blockedReason().contains(u"NBFC"_s));
         percent(0, 70, p->blockedReason());
         QCOMPARE(file(u"pwm1"_s), 0);
+        // Handing back to the firmware is allowed all the same: it only stops the driver repeating our speed
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }), QString());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
         put(root() + u"/run/nbfc_service.pid"_s, "999999999");  // a pid file left behind
         p->setFast(true);
         QSignalSpy spy(p.get(), &FanPlugin::statusRead);
         QVERIFY(spy.wait(4000));
         QVERIFY(!p->readOnly());
+    }
+    // The driver loaded again as another hwmon<n> (and the sensor too): found again, written there
+    void driverMoved()
+    {
+        world();
+        plugin();
+        percent(0, 70);
+        const QString old = hw;
+        hw = root() + u"/sys/class/hwmon/hwmon9"_s;
+        QVERIFY(QDir().rename(old, hw));
+        QVERIFY(QDir().rename(root() + u"/sys/class/hwmon/hwmon4"_s, root() + u"/sys/class/hwmon/hwmon8"_s));
+        p->setFast(true);
+        QSignalSpy spy(p.get(), &FanPlugin::statusRead);
+        QVERIFY(spy.wait(4000));
+        QCOMPARE(spy.first().first().toBool(), true);
+        QCOMPARE(p->temp(), 51.0);
+        QVERIFY(p->handBackCommand().contains(hw + u"/pwm1_enable"_s));
+        percent(0, 80);
+        QCOMPARE(file(u"pwm1"_s), 204);
     }
     void leftoverManualModeGoesBack()
     {

@@ -1,11 +1,13 @@
 #include "HandBack.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QThread>
 
 #include <cstdio>
 #include <sys/stat.h>
@@ -36,11 +38,11 @@ bool HandBack::record(const QStringList &command, QString *error)
 {
     const QString file = path();
     auto fail = [&](const QString &why) { if (error) *error = why; return false; };
-    if (file.isEmpty()) return fail(u"XDG_RUNTIME_DIR isn't set"_s);
-    if (command.isEmpty()) {
-        if (QFile::exists(file) && !QFile::remove(file)) return fail(u"can't remove %1"_s.arg(file));
+    if (command.isEmpty()) {                              // (nothing to run after a crash: nothing to record)
+        if (!file.isEmpty() && QFile::exists(file) && !QFile::remove(file)) return fail(u"can't remove %1"_s.arg(file));
         return true;
     }
+    if (file.isEmpty()) return fail(u"XDG_RUNTIME_DIR isn't set"_s);
     for (const QString &a : command)
         if (a.contains(u'\n') || a.contains(QChar(0))) return fail(u"an argument with a line break"_s);
     const QString dir = QFileInfo(file).path();
@@ -78,16 +80,26 @@ int HandBack::run()
         std::fprintf(stderr, "solwindd: %s not found: fans not handed back\n", qPrintable(command[0]));
         return 1;
     }
-    QProcess p;
-    p.setProcessChannelMode(QProcess::ForwardedChannels);
-    p.start(exe, command.mid(1));
-    if (!p.waitForFinished(15000)) {
-        p.kill();
-        p.waitForFinished(2000);
-        std::fprintf(stderr, "solwindd: %s didn't finish in 15 s\n", qPrintable(command.join(u' ')));
-        return 1;
+    // Three tries a second apart: a command that fails once (a service busy restarting) would otherwise leave the
+    // fans at a fixed speed. All within the unit's 30 s for ExecStopPost.
+    QElapsedTimer clock;
+    clock.start();
+    for (int attempt = 1;; ++attempt) {
+        const int left = int(25000 - 2000 - clock.elapsed());   // (2 s for a kill)
+        QProcess p;
+        p.setProcessChannelMode(QProcess::ForwardedChannels);
+        p.start(exe, command.mid(1));
+        bool ok = false;
+        if (!p.waitForFinished(qMin(15000, qMax(1000, left)))) {
+            p.kill();
+            p.waitForFinished(2000);
+            std::fprintf(stderr, "solwindd: %s didn't finish in time\n", qPrintable(command.join(u' ')));
+        } else {
+            ok = p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+        }
+        std::fprintf(stderr, "solwindd: fans handed back (%s): %s\n", qPrintable(command.join(u' ')), ok ? "ok" : "failed");
+        if (ok) return 0;
+        if (attempt == 3 || clock.elapsed() > 21000) return 1;   // (no time left for one more)
+        QThread::sleep(std::chrono::seconds(1));
     }
-    const bool ok = p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
-    std::fprintf(stderr, "solwindd: fans handed back (%s): %s\n", qPrintable(command.join(u' ')), ok ? "ok" : "failed");
-    return ok ? 0 : 1;
 }

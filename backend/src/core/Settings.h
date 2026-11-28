@@ -67,7 +67,7 @@ public:
     QString path() const { return m_path; }
     // Reads the file (blocking). false: missing or not valid JSON (defaults are used, the file isn't touched until a
     // change is saved; an unreadable file is kept as settings.json.bad then)
-    bool load();
+    bool load(bool keepNewerCopy = true);   // keepNewerCopy false (observe mode): nothing is written, not even that copy
     const QJsonObject &data() const { return m_data; }
 
     // ---------- validation (SPEC.md ST-4, PR-2) ----------
@@ -98,8 +98,8 @@ public:
     void setKbd(const QJsonObject &patch);        // merged into kbd
     void setSafety(double v);
 
-    bool writePending() const { return m_saveTimer.isActive(); }
-    void flush();                                  // write a pending change now (before quitting)
+    bool writePending() const { return m_saveTimer.isActive() || m_dirty; }
+    void flush();                                  // write a pending change now (before quitting), also one that failed
 
     // JSON as Settings.qml writes it: JSON.stringify(data, null, 2) + "\n" (keys in Qt's order: sorted)
     static QByteArray toFileText(const QJsonObject &o);
@@ -118,4 +118,5 @@ private:
     QJsonObject m_data;
     QTimer m_saveTimer;
     bool m_unreadable = false;     // the file exists but couldn't be read: back it up before the first write
+    bool m_dirty = false;          // changed since the last write that worked (a failed one is tried again)
 };

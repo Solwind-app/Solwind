@@ -15,10 +15,15 @@
 #include <QMap>
 #include <QFile>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <csignal>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 using namespace Qt::StringLiterals;
 
@@ -401,14 +406,15 @@ private slots:
     }
 
     // What isn't loaded, and why: not a plugin, built for another SDK, no kind, a link, a file or a folder others can
-    // change, the same plugin a second time (the first folder wins); a fan plugin file that makes no fan plugin
+    // change, the same plugin a second time (the first folder wins); a fan plugin file that makes no fan plugin, one that
+    // throws while making it
     void pluginFolderChecks()
     {
         QTemporaryDir d;
         const QString root = d.path();
         FakeWorld::writeAt(root + u"/HP/notes.so"_s, "hello\n");
         QDir().mkpath(root + u"/Test"_s);
-        for (const QString &t : { u"oldsdk"_s, u"nokind"_s, u"emptyfan"_s })
+        for (const QString &t : { u"oldsdk"_s, u"nokind"_s, u"emptyfan"_s, u"throwfan"_s })
             QVERIFY(QFile::copy(QStringLiteral(TEST_PLUGINS) + u'/' + t + u".so"_s, root + u"/Test/"_s + t + u".so"_s));
         QDir().mkpath(root + u"/Links"_s);
         QVERIFY(QFile::link(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard-zones.so"_s, root + u"/Links/zones.so"_s));
@@ -434,12 +440,14 @@ private slots:
         QVERIFY(p->waitForStarted(3000));
         QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
         const VariantMapList list = qvariant_cast<VariantMapList>(getProperty(path, service, u"Plugins"_s));
-        QCOMPARE(list.size(), 2);
-        QCOMPARE(list[0].value(u"id"_s).toString(), u"Test/empty-fan"_s);       // (priority 1)
+        QCOMPARE(list.size(), 3);
+        QCOMPARE(list[0].value(u"id"_s).toString(), u"Test/throw-fan"_s);       // (priority 0: asked first, threw)
         QCOMPARE(list[0].value(u"used"_s).toBool(), false);
-        QCOMPARE(list[1].value(u"id"_s).toString(), u"HP/hp-wmi-keyboard"_s);
-        QCOMPARE(list[1].value(u"file"_s).toString(), root + u"/A/hp-wmi-keyboard.so"_s);
-        QCOMPARE(list[1].value(u"used"_s).toBool(), true);
+        QCOMPARE(list[1].value(u"id"_s).toString(), u"Test/empty-fan"_s);       // (priority 1)
+        QCOMPARE(list[1].value(u"used"_s).toBool(), false);
+        QCOMPARE(list[2].value(u"id"_s).toString(), u"HP/hp-wmi-keyboard"_s);
+        QCOMPARE(list[2].value(u"file"_s).toString(), root + u"/A/hp-wmi-keyboard.so"_s);
+        QCOMPARE(list[2].value(u"used"_s).toBool(), true);
         QMap<QString, QString> why;
         for (const QVariantMap &m : qvariant_cast<VariantMapList>(getProperty(path, service, u"PluginFailures"_s)))
             why.insert(m.value(u"file"_s).toString().mid(root.size() + 1), m.value(u"why"_s).toString());
@@ -452,7 +460,8 @@ private slots:
         QCOMPARE(why.value(u"Shared/HP/hp-wmi-rgb-zones.so"_s), u"others can change its folder "_s + root + u"/Shared"_s);
         QCOMPARE(why.value(u"Links/zones.so"_s), u"a link (install the file itself)"_s);
         QCOMPARE(why.value(u"GW/zones.so"_s), u"others can change it"_s);
-        QCOMPARE(why.size(), 8);
+        QCOMPARE(why.value(u"Test/throwfan.so"_s), u"threw an exception: boom"_s);
+        QCOMPARE(why.size(), 9);
         QCOMPARE(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Plugin"_s).toString(), QString());
         QVERIFY(signalProcess(*p, SIGTERM));
         expectCleanExit(*p);
@@ -466,6 +475,88 @@ private slots:
         QVERIFY2(!c.contains("nbfc set") && !c.contains("nbfc start") && !c.contains("nbfc stop")
                  && !c.contains("nbfc restart") && !c.contains("config -s"), c.constData());
         QVERIFY(!QFile::exists(m_home.path() + u"/solwind/settings.json"_s));
+    }
+
+    // The interfaces as clients see them are the ones in docs/dbus/*.xml (for code generators, and so a change to the
+    // API is never made by accident). After a deliberate change: SOLWIND_UPDATE_DBUS_XML=1 writes them again.
+    void introspectionMatchesTheDocs()
+    {
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        const bool update = qEnvironmentVariable("SOLWIND_UPDATE_DBUS_XML") == u"1"_s;
+        static const QRegularExpression iface(u"<interface name=\"(solwind\\.[A-Za-z]+)\">.*?</interface>"_s,
+                                              QRegularExpression::DotMatchesEverythingOption);
+        QStringList seen;
+        for (const QString &obj : { u"/solwind"_s, u"/solwind/Sensors"_s, u"/solwind/Fans"_s, u"/solwind/Keyboard"_s }) {
+            const QDBusReply<QString> xml = QDBusInterface(service, obj, u"org.freedesktop.DBus.Introspectable"_s).call(u"Introspect"_s);
+            QVERIFY2(xml.isValid(), qPrintable(obj));
+            const QRegularExpressionMatch m = iface.match(xml.value());
+            QVERIFY2(m.hasMatch(), qPrintable(obj));
+            const QString file = QStringLiteral(DBUS_XML_DIR) + u'/' + m.captured(1) + u".xml"_s;
+            const QByteArray text = "<!-- " + obj.toUtf8() + ", generated from solwindd: see backend/tests/tst_daemon.cpp -->\n"
+                                  + m.captured(0).toUtf8() + '\n';
+            seen << m.captured(1);
+            if (update) { FakeWorld::writeAt(file, text); continue; }
+            QFile f(file);
+            QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(file + u" is missing: SOLWIND_UPDATE_DBUS_XML=1"_s));
+            QVERIFY2(f.readAll() == text, qPrintable(m.captured(1) + u" differs from "_s + file
+                                                     + u" (a deliberate change: SOLWIND_UPDATE_DBUS_XML=1, and docs/DBUS.md)"_s));
+        }
+        QCOMPARE(seen, (QStringList{ u"solwind.Daemon"_s, u"solwind.Sensors"_s, u"solwind.Fans"_s, u"solwind.Keyboard"_s }));
+        QCOMPARE(QDBusInterface(service, path, service).property("ApiVersion").toUInt(), DaemonApi::currentApiVersion);
+        QDBusInterface(service, path, service).call(u"Quit"_s);
+        expectCleanExit(*p);
+    }
+
+    // systemd's watchdog (WatchdogSec=): "WATCHDOG=1" to $NOTIFY_SOCKET while the main thread runs; not for a
+    // WATCHDOG_PID of another process
+    void watchdogPings()
+    {
+        const QByteArray sock = QFile::encodeName(m_home.path() + u"/notify"_s);
+        const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        QVERIFY(fd >= 0);
+        sockaddr_un a = {};
+        a.sun_family = AF_UNIX;
+        std::memcpy(a.sun_path, sock.constData(), size_t(sock.size()));
+        QCOMPARE(::bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof a), 0);
+        auto received = [&] {
+            QByteArray all;
+            char buf[256];
+            ssize_t n;
+            while ((n = ::recv(fd, buf, sizeof buf, 0)) > 0) all += QByteArray(buf, n) + '|';
+            return all;
+        };
+        QProcessEnvironment env;
+        env.insert(u"NOTIFY_SOCKET"_s, QFile::decodeName(sock));
+        env.insert(u"WATCHDOG_USEC"_s, u"600000"_s);           // a ping every 200 ms
+        auto p = start(env);
+        QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+        QByteArray got;
+        QTRY_VERIFY_WITH_TIMEOUT((got += received()).count("WATCHDOG=1|") >= 3, 3000);
+        QCOMPARE(got.replace("WATCHDOG=1|", ""), QByteArray());
+        QDBusInterface(service, path, service).call(u"Quit"_s);
+        expectCleanExit(*p);
+
+        env.insert(u"WATCHDOG_PID"_s, u"1"_s);
+        p = start(env);
+        QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+        QTest::qWait(700);
+        QCOMPARE(received(), QByteArray());
+        QDBusInterface(service, path, service).call(u"Quit"_s);
+        expectCleanExit(*p);
+        ::close(fd);
+    }
+
+    // No place to record the fans' hand-back: a crash would leave them at a manual speed, so it doesn't start
+    void noHandBackNoControl()
+    {
+        QProcessEnvironment env;
+        env.insert(u"XDG_RUNTIME_DIR"_s, QString());
+        auto p = start(env);
+        QVERIFY(p->waitForFinished(8000));
+        QCOMPARE(p->exitCode(), 1);
+        QVERIFY(QString::fromUtf8(p->readAllStandardError()).contains(u"couldn't be recorded (XDG_RUNTIME_DIR isn't set); not starting"_s));
+        QVERIFY(!nameOwned());
     }
 
     void noSessionBus()

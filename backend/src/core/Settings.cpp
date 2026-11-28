@@ -120,7 +120,7 @@ Settings::Settings(const QString &dir, QObject *parent)
     connect(&m_saveTimer, &QTimer::timeout, this, &Settings::write);
 }
 
-bool Settings::load()
+bool Settings::load(bool keepNewerCopy)
 {
     m_unreadable = false;
     QFile f(m_path);
@@ -139,6 +139,13 @@ bool Settings::load()
     }
     m_data = doc->toObject();
     m_unreadable = false;
+    // Written by a newer Solwind: read as far as this one understands it; a copy stays, since writing it back
+    // drops what only the newer one knew
+    if (const int v = m_data.value(u"version"_s).toInt(1); v > 1 && keepNewerCopy) {
+        const QString keep = m_path + u".version%1"_s.arg(v);
+        if (!QFile::exists(keep) && QFile::copy(m_path, keep))
+            qWarning("solwindd: settings.json is of a newer Solwind (version %d); a copy was kept as %s", v, qPrintable(keep));
+    }
     return true;
 }
 
@@ -151,9 +158,16 @@ QByteArray Settings::toFileText(const QJsonObject &o)
 
 void Settings::write()
 {
+    // A failed write is tried again: after 5 s, then twice as long each time up to a minute
+    auto failed = [this](const QString &why) {
+        m_dirty = true;
+        m_saveTimer.setInterval(m_saveTimer.interval() < 5000 ? 5000 : std::min(60000, m_saveTimer.interval() * 2));
+        m_saveTimer.start();
+        emit writeFailed(why);
+    };
     if (!QDir().mkpath(m_dir)) {
         qWarning("solwindd: could not create the settings folder: %s", qPrintable(m_dir));
-        emit writeFailed(u"could not create "_s + m_dir);
+        failed(u"could not create "_s + m_dir);
         return;
     }
     // A file that was there but couldn't be read is about to be replaced: keep it as settings.json.bad (the QML app
@@ -168,15 +182,19 @@ void Settings::write()
     QSaveFile f(m_path);                          // temp file + rename: never a half-written settings.json
     if (!f.open(QIODevice::WriteOnly) || f.write(toFileText(m_data)) < 0 || !f.commit()) {
         qWarning("solwindd: could not write %s: %s", qPrintable(m_path), qPrintable(f.errorString()));
-        emit writeFailed(f.errorString());
+        failed(f.errorString());
+        return;
     }
+    m_dirty = false;
+    m_saveTimer.setInterval(500);
 }
 
 void Settings::flush()
 {
-    if (!m_saveTimer.isActive()) return;
+    if (!m_saveTimer.isActive() && !m_dirty) return;
     m_saveTimer.stop();
     write();
+    m_saveTimer.stop();                           // (quitting: not tried again after this)
 }
 
 void Settings::edit(const std::function<void(QJsonObject &)> &fn)
@@ -186,7 +204,9 @@ void Settings::edit(const std::function<void(QJsonObject &)> &fn)
     fn(d);
     d.insert(u"version"_s, 1);
     m_data = d;
-    m_saveTimer.start();
+    m_dirty = true;
+    // (each change starts the half second again; a retry that is waiting keeps its time)
+    if (m_saveTimer.interval() <= 500 || !m_saveTimer.isActive()) m_saveTimer.start();
     emit changed();
 }
 

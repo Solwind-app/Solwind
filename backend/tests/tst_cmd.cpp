@@ -2,9 +2,11 @@
 // Q-1, Q-2 (one at a time, a waiting command replaced by a newer one with the same key, "" never replaced).
 #include "core/Cmd.h"
 #include "core/CommandQueue.h"
+#include "core/HandBack.h"
 
 #include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -138,6 +140,31 @@ private slots:
         q.enqueue(u"y"_s, { u"true"_s }, [&](int, const QByteArray &, const QByteArray &) { next = true; });
         QTRY_COMPARE_WITH_TIMEOUT(code, 124, 3000);
         QTRY_VERIFY(next);                                    // the queue goes on after a timeout
+    }
+
+    // `solwindd --hand-back`: a command that fails is tried again, up to three times
+    void handBackRetries()
+    {
+        QTemporaryDir dir;
+        qputenv("SOLWIND_RUNTIME_DIR", QFile::encodeName(dir.path()));
+        const QString count = dir.path() + u"/count"_s;
+        // fails twice, then works
+        const QString script = u"n=$(cat \"$0\" 2>/dev/null || echo 0); n=$((n+1)); echo $n > \"$0\"; [ $n -ge $1 ]"_s;
+        auto runs = [&] { QFile f(count); return f.open(QIODevice::ReadOnly) ? f.readAll().trimmed().toInt() : 0; };
+        QVERIFY(HandBack::record({ u"sh"_s, u"-c"_s, script, count, u"3"_s }));
+        QCOMPARE(HandBack::run(), 0);
+        QCOMPARE(runs(), 3);
+        // never works: given up after the third try
+        QFile::remove(count);
+        QVERIFY(HandBack::record({ u"sh"_s, u"-c"_s, script, count, u"9"_s }));
+        QCOMPARE(HandBack::run(), 1);
+        QCOMPARE(runs(), 3);
+        // works at once: run once
+        QFile::remove(count);
+        QVERIFY(HandBack::record({ u"sh"_s, u"-c"_s, script, count, u"1"_s }));
+        QCOMPARE(HandBack::run(), 0);
+        QCOMPARE(runs(), 1);
+        qunsetenv("SOLWIND_RUNTIME_DIR");
     }
 };
 

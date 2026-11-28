@@ -443,6 +443,58 @@ private slots:
         QCOMPARE(content(d + u"/brightness"_s), u"0"_s);
     }
 
+    // An old "0" in brightness_hw_changed (the key turned it off long ago, Solwind turned it on again) isn't the key
+    void wakeIgnoresAnOldKeyPress()
+    {
+        const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
+        FakeWorld::writeAt(d + u"/brightness_hw_changed"_s, "0\n");
+        make();
+        QTest::qWait(200);                                       // (it has been looked at)
+        FakeWorld::writeAt(d + u"/brightness"_s, "0\n");
+        k->wokeUp();
+        QTRY_COMPARE_WITH_TIMEOUT(content(d + u"/brightness"_s), u"200"_s, 3000);
+    }
+    // The key turned it off shortly before sleeping (nothing read it yet): left off after waking up
+    void wakeLeavesAKeyPressBeforeSleep()
+    {
+        const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
+        FakeWorld::writeAt(d + u"/brightness_hw_changed"_s, "200\n");   // the key turned it on once
+        make();
+        QTest::qWait(200);
+        FakeWorld::writeAt(d + u"/brightness"_s, "0\n");
+        FakeWorld::writeAt(d + u"/brightness_hw_changed"_s, "0\n");     // and off now
+        k->goingToSleep();
+        QTest::qWait(200);
+        k->wokeUp();
+        QTest::qWait(500);
+        QCOMPARE(content(d + u"/brightness"_s), u"0"_s);
+    }
+    // A read between waking up and the fix (a client's Refresh) doesn't make it forget the brightness from before
+    void wakeAfterARefresh()
+    {
+        const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
+        make();
+        k->goingToSleep();
+        FakeWorld::writeAt(d + u"/brightness"_s, "0\n");
+        bool read = false;
+        k->refresh([&] { read = true; });
+        QTRY_VERIFY(read);
+        QCOMPARE(k->brightness(), 0);
+        k->wokeUp();
+        QTRY_COMPARE_WITH_TIMEOUT(content(d + u"/brightness"_s), u"200"_s, 3000);
+    }
+    // The firmware lit it after the fix's read and the module said 0 again: set once more 3 s later
+    void wakeLooksAgain()
+    {
+        const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
+        make();
+        FakeWorld::writeAt(d + u"/brightness"_s, "0\n");
+        k->wokeUp();
+        QTRY_COMPARE_WITH_TIMEOUT(content(d + u"/brightness"_s), u"200"_s, 3000);
+        FakeWorld::writeAt(d + u"/brightness"_s, "0\n");
+        QTRY_COMPARE_WITH_TIMEOUT(content(d + u"/brightness"_s), u"200"_s, 5000);
+    }
+
     // ---------- quitting, observe mode ----------
     void quitGoesBackToTheStaticColour()
     {

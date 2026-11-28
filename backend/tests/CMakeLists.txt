@@ -40,8 +40,8 @@ endforeach()
 
 # Daemon tests start solwindd: always on a private session bus of their own (dbus-run-session), never the user's
 # Plugin files for tst_daemon's loader checks (testplugins/<name>.so): built for another SDK (oldsdk), no kind in its
-# metadata (nokind), a fan plugin file that makes no fan plugin (emptyfan)
-foreach(p oldsdk nokind emptyfan)
+# metadata (nokind), a fan plugin file that makes no fan plugin (emptyfan) or throws while making it (throwfan)
+foreach(p oldsdk nokind emptyfan throwfan)
     configure_file(testplugins/${p}/plugin.json.in "${CMAKE_CURRENT_BINARY_DIR}/testplugins/${p}/plugin.json" @ONLY)
     add_library(tst_${p} MODULE testplugins/${p}/Plugin.cpp)
     target_include_directories(tst_${p} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/testplugins/${p}")
@@ -50,8 +50,9 @@ foreach(p oldsdk nokind emptyfan)
                           SKIP_BUILD_RPATH ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 endforeach()
 solwind_test(tst_daemon)
-target_compile_definitions(tst_daemon PRIVATE SOLWINDD_PATH="$<TARGET_FILE:solwindd>" TEST_PLUGINS="${CMAKE_CURRENT_BINARY_DIR}/testplugins")
-add_dependencies(tst_daemon solwindd tst_oldsdk tst_nokind tst_emptyfan ${SOLWIND_PLUGINS})
+target_compile_definitions(tst_daemon PRIVATE SOLWINDD_PATH="$<TARGET_FILE:solwindd>" TEST_PLUGINS="${CMAKE_CURRENT_BINARY_DIR}/testplugins"
+                           DBUS_XML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/dbus")
+add_dependencies(tst_daemon solwindd tst_oldsdk tst_nokind tst_emptyfan tst_throwfan ${SOLWIND_PLUGINS})
 find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
 add_test(NAME daemon COMMAND ${DBUS_RUN_SESSION} -- env SOLWIND_TEST_PRIVATE_BUS=1 $<TARGET_FILE:tst_daemon>)
 solwind_test(tst_controld)

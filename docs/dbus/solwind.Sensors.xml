@@ -1,0 +1,16 @@
+<!-- /solwind/Sensors, generated from solwindd: see backend/tests/tst_daemon.cpp -->
+<interface name="solwind.Sensors">
+    <property name="Readings" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+    </property>
+    <property name="Hardware" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+    </property>
+    <property name="Cpu" type="d" access="read"/>
+    <property name="Gpu" type="d" access="read"/>
+    <property name="HasGpu" type="b" access="read"/>
+    <property name="Rpms" type="ad" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;double&gt;"/>
+    </property>
+    <property name="RpmWorks" type="b" access="read"/>
+  </interface>

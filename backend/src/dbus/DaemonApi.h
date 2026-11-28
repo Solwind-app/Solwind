@@ -21,6 +21,8 @@ class DaemonApi : public QObject, protected QDBusContext
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "solwind.Daemon")
     Q_PROPERTY(QString Version READ version CONSTANT SCRIPTABLE true)
+    // The interface's own version (docs/DBUS.md "Versions"): one more for every change to what clients can call
+    Q_PROPERTY(uint ApiVersion READ apiVersion CONSTANT SCRIPTABLE true)
     // The settings clients show (the daemon owns settings.json; clients don't read it)
     Q_PROPERTY(QString Language READ language)               // the language texts are in: "tr" | "en"
     Q_PROPERTY(QString SavedLanguage READ savedLanguage)     // the saved choice: "tr" | "en" | "" (the system's)
@@ -36,10 +38,12 @@ class DaemonApi : public QObject, protected QDBusContext
 public:
     static constexpr const char *serviceName = "solwind.Daemon";
     static constexpr const char *objectPath = "/solwind";
+    static constexpr uint currentApiVersion = 2;          // 1: Solwind 1.0.0; 2: ApiVersion itself (after 1.0.0)
 
     DaemonApi(const Paths &paths, Settings &settings, const I18n &i18n, bool settingsLoaded,
               ClientHints *hints = nullptr, QObject *parent = nullptr);
     QString version() const;
+    uint apiVersion() const { return currentApiVersion; }
     QString language() const;
     QString savedLanguage() const;
     bool notifyEnabled() const;

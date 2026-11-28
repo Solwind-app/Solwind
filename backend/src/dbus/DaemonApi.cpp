@@ -48,6 +48,7 @@ QVariantMap DaemonApi::Status() const
 {
     QVariantMap m{
         { u"version"_s, version() },
+        { u"apiVersion"_s, apiVersion() },
         { u"pid"_s, QCoreApplication::applicationPid() },
         { u"settingsPath"_s, m_settings.path() },
         { u"settingsLoaded"_s, m_settingsLoaded },

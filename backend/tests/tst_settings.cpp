@@ -296,6 +296,46 @@ private slots:
         QCOMPARE(s.fanOf(u"HP"_s, 0)->fixed, 0.3);              // the array entry stays
         QCOMPARE(s.fanOf(u"HP"_s, 1)->fixed, 0.6);
     }
+    // A write that failed is tried again (5 s later), and by flush(); nothing is lost meanwhile
+    void failedWriteRetried()
+    {
+        QTemporaryDir tmp;
+        const QString dir = tmp.path() + u"/solwind"_s;
+        writeFile(dir, "in the way");                       // a file where the folder should be: can't be made
+        Settings s(dir);
+        QSignalSpy failed(&s, &Settings::writeFailed);
+        s.setSafety(80);
+        QTRY_COMPARE(failed.size(), 1);
+        QVERIFY(s.writePending());
+        QVERIFY(QFile::remove(dir));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(dir + u"/settings.json"_s), 8000);
+        QVERIFY(!s.writePending());
+        Settings back(dir);
+        QVERIFY(back.load());
+        QCOMPARE(back.safety(), 80.0);
+        // flush() after a failure: written then, not left for a retry
+        QVERIFY(QDir(dir).removeRecursively());
+        writeFile(dir, "in the way");
+        s.setSafety(85);
+        QTRY_COMPARE(failed.size(), 2);
+        QVERIFY(QFile::remove(dir));
+        s.flush();
+        QVERIFY(!s.writePending());
+        QVERIFY(back.load());
+        QCOMPARE(back.safety(), 85.0);
+    }
+    // A file of a newer Solwind: read, and a copy kept before it is written back
+    void newerVersionKept()
+    {
+        QTemporaryDir tmp;
+        writeFile(tmp.path() + u"/settings.json"_s, "{\"version\": 2, \"safety\": 75, \"future\": true}\n");
+        Settings s(tmp.path());
+        QVERIFY(s.load());
+        QCOMPARE(s.safety(), 75.0);
+        QFile kept(tmp.path() + u"/settings.json.version2"_s);
+        QVERIFY(kept.open(QIODevice::ReadOnly));
+        QVERIFY(kept.readAll().contains("\"future\": true"));
+    }
     void writesBatchedAndAtomic()
     {
         QTemporaryDir tmp;

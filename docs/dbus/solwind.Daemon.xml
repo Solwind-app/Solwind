@@ -1,0 +1,40 @@
+<!-- /solwind, generated from solwindd: see backend/tests/tst_daemon.cpp -->
+<interface name="solwind.Daemon">
+    <property name="Version" type="s" access="read"/>
+    <property name="ApiVersion" type="u" access="read"/>
+    <property name="Language" type="s" access="read"/>
+    <property name="SavedLanguage" type="s" access="read"/>
+    <property name="NotifyEnabled" type="b" access="read"/>
+    <property name="NotifyProfile" type="b" access="read"/>
+    <property name="TrayEnabled" type="b" access="read"/>
+    <property name="Mode" type="s" access="read"/>
+    <property name="Plugins" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+    </property>
+    <property name="PluginFailures" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+    </property>
+    <method name="Status">
+      <arg type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
+    <method name="Watch">
+      <arg name="topic" type="s" direction="in"/>
+    </method>
+    <method name="Unwatch">
+      <arg name="topic" type="s" direction="in"/>
+    </method>
+    <method name="SetNotify">
+      <arg name="key" type="s" direction="in"/>
+      <arg name="on" type="b" direction="in"/>
+    </method>
+    <method name="SetLanguage">
+      <arg name="lang" type="s" direction="in"/>
+    </method>
+    <method name="SetUi">
+      <arg name="key" type="s" direction="in"/>
+      <arg name="on" type="b" direction="in"/>
+    </method>
+    <method name="Quit">
+    </method>
+  </interface>

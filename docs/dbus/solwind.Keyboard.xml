@@ -1,0 +1,108 @@
+<!-- /solwind/Keyboard, generated from solwindd: see backend/tests/tst_daemon.cpp -->
+<interface name="solwind.Keyboard">
+    <property name="Available" type="b" access="read"/>
+    <property name="Ready" type="b" access="read"/>
+    <property name="Backend" type="s" access="read"/>
+    <property name="Name" type="s" access="read"/>
+    <property name="Driver" type="s" access="read"/>
+    <property name="Zones" type="i" access="read"/>
+    <property name="Dmi" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+    </property>
+    <property name="Kernel" type="s" access="read"/>
+    <property name="Notes" type="as" access="read"/>
+    <property name="Rgb" type="b" access="read"/>
+    <property name="HasBrightness" type="b" access="read"/>
+    <property name="EffectsAllowed" type="b" access="read"/>
+    <property name="Tested" type="b" access="read"/>
+    <property name="Writable" type="b" access="read"/>
+    <property name="RuleAt" type="s" access="read"/>
+    <property name="RuleLegacy" type="b" access="read"/>
+    <property name="RuleOld" type="b" access="read"/>
+    <property name="PermBusy" type="b" access="read"/>
+    <property name="Error" type="s" access="read"/>
+    <property name="MaxBrightness" type="i" access="read"/>
+    <property name="Brightness" type="i" access="read"/>
+    <property name="Color" type="s" access="read"/>
+    <property name="ColorF" type="ad" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;double&gt;"/>
+    </property>
+    <property name="Effect" type="s" access="read"/>
+    <property name="Source" type="s" access="read"/>
+    <property name="Colors" type="as" access="read"/>
+    <property name="Speed" type="d" access="read"/>
+    <property name="Period" type="d" access="read"/>
+    <property name="MinLevel" type="d" access="read"/>
+    <property name="MaxLevel" type="d" access="read"/>
+    <property name="ThemeCount" type="i" access="read"/>
+    <property name="ThemeColors" type="as" access="read"/>
+    <property name="EffectActive" type="b" access="read"/>
+    <property name="Paused" type="b" access="read"/>
+    <property name="CycleIndex" type="i" access="read"/>
+    <property name="KindText" type="s" access="read"/>
+    <property name="SupportText" type="s" access="read"/>
+    <property name="NoPermissionText" type="s" access="read"/>
+    <property name="NoteTexts" type="as" access="read"/>
+    <method name="Refresh">
+    </method>
+    <method name="StatusText">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="InfoText">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="DetectionText">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="SetColor">
+      <arg type="s" direction="out"/>
+      <arg name="hex" type="s" direction="in"/>
+    </method>
+    <method name="SetBrightness">
+      <arg type="s" direction="out"/>
+      <arg name="percent" type="i" direction="in"/>
+    </method>
+    <method name="SetEffect">
+      <arg type="s" direction="out"/>
+      <arg name="name" type="s" direction="in"/>
+    </method>
+    <method name="SetSource">
+      <arg type="s" direction="out"/>
+      <arg name="name" type="s" direction="in"/>
+    </method>
+    <method name="SetSpeed">
+      <arg type="s" direction="out"/>
+      <arg name="percent" type="i" direction="in"/>
+    </method>
+    <method name="SetThemeCount">
+      <arg type="s" direction="out"/>
+      <arg name="n" type="i" direction="in"/>
+    </method>
+    <method name="SetRange">
+      <arg type="s" direction="out"/>
+      <arg name="low" type="i" direction="in"/>
+      <arg name="high" type="i" direction="in"/>
+    </method>
+    <method name="SetColors">
+      <arg name="colors" type="as" direction="in"/>
+    </method>
+    <method name="SetColorF">
+      <arg name="r" type="d" direction="in"/>
+      <arg name="g" type="d" direction="in"/>
+      <arg name="b" type="d" direction="in"/>
+    </method>
+    <method name="SetBrightnessRaw">
+      <arg name="level" type="d" direction="in"/>
+    </method>
+    <method name="SetSpeedF">
+      <arg name="v" type="d" direction="in"/>
+    </method>
+    <method name="SetRangeF">
+      <arg name="low" type="d" direction="in"/>
+      <arg name="high" type="d" direction="in"/>
+    </method>
+    <method name="GrantPermission">
+    </method>
+    <method name="RevokePermission">
+    </method>
+  </interface>

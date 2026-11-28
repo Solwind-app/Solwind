@@ -1,0 +1,117 @@
+<!-- /solwind/Fans, generated from solwindd: see backend/tests/tst_daemon.cpp -->
+<interface name="solwind.Fans">
+    <property name="Plugin" type="s" access="read"/>
+    <property name="CanSetSpeeds" type="b" access="read"/>
+    <property name="HasService" type="b" access="read"/>
+    <property name="Running" type="b" access="read"/>
+    <property name="ReadOnly" type="b" access="read"/>
+    <property name="Temp" type="d" access="read"/>
+    <property name="Fans" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+    </property>
+    <property name="ConfigId" type="s" access="read"/>
+    <property name="FileConfigId" type="s" access="read"/>
+    <property name="NoConfig" type="b" access="read"/>
+    <property name="ConfigPending" type="b" access="read"/>
+    <property name="BootEnabled" type="b" access="read"/>
+    <property name="Configs" type="as" access="read"/>
+    <property name="ConfigList" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+    </property>
+    <property name="ConfigCurves" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+    </property>
+    <property name="Recommended" type="as" access="read"/>
+    <property name="FanSettings" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+    </property>
+    <property name="Global" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+    </property>
+    <property name="GlobalOn" type="b" access="read"/>
+    <property name="Restored" type="b" access="read"/>
+    <property name="Profiles" type="aa{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+    </property>
+    <property name="ActiveProfile" type="s" access="read"/>
+    <property name="ReservedNames" type="as" access="read"/>
+    <property name="BoostUntil" type="x" access="read"/>
+    <property name="BoostBlocked" type="s" access="read"/>
+    <property name="Safety" type="d" access="read"/>
+    <property name="SafetyHeld" type="ai" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;int&gt;"/>
+    </property>
+    <property name="Controlling" type="b" access="read"/>
+    <property name="Holding" type="b" access="read"/>
+    <property name="AdminBusy" type="b" access="read"/>
+    <property name="Message" type="s" access="read"/>
+    <property name="MessageError" type="b" access="read"/>
+    <signal name="Sampled">
+      <arg name="sample" type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </signal>
+    <method name="Recommend">
+      <arg type="b" direction="out"/>
+      <arg name="found" type="as" direction="out"/>
+    </method>
+    <method name="History">
+      <arg type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+    </method>
+    <method name="StatusText">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="ProfileList">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="CurrentProfile">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="BoostStatus">
+      <arg type="s" direction="out"/>
+    </method>
+    <method name="SetFan">
+      <arg name="fan" type="i" direction="in"/>
+      <arg name="st" type="a{sv}" direction="in"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In1" value="QVariantMap"/>
+    </method>
+    <method name="SetGlobal">
+      <arg name="st" type="a{sv}" direction="in"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.In0" value="QVariantMap"/>
+    </method>
+    <method name="SetGlobalOn">
+      <arg name="on" type="b" direction="in"/>
+    </method>
+    <method name="ApplyProfile">
+      <arg type="s" direction="out"/>
+      <arg name="name" type="s" direction="in"/>
+      <arg name="notify" type="b" direction="in"/>
+    </method>
+    <method name="SaveProfile">
+      <arg name="name" type="s" direction="in"/>
+    </method>
+    <method name="RemoveProfile">
+      <arg name="name" type="s" direction="in"/>
+    </method>
+    <method name="SetBoost">
+      <arg name="minutes" type="x" direction="in"/>
+    </method>
+    <method name="SetSafety">
+      <arg name="celsius" type="i" direction="in"/>
+    </method>
+    <method name="StartService">
+    </method>
+    <method name="StopService">
+    </method>
+    <method name="RestartService">
+    </method>
+    <method name="SetReadOnly">
+      <arg name="on" type="b" direction="in"/>
+    </method>
+    <method name="SetBoot">
+      <arg name="on" type="b" direction="in"/>
+    </method>
+    <method name="ApplyConfig">
+      <arg name="name" type="s" direction="in"/>
+    </method>
+  </interface>

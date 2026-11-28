@@ -6,7 +6,11 @@ solwindd (Solwind's background service) is on the **session bus** as `solwind.Da
 - **Changes** are methods. solwindd checks every argument. The safety limit, handing the fans back and the rest stay its own, whatever a client sends.
 - **Texts** (status texts, messages, profile labels) are in the user's Solwind language (`Language`).
 - Numbers that aren't known are `NaN` (a temperature while a sensor sleeps, a fan speed the driver doesn't report).
-- solwindd isn't D-Bus activated. If nobody runs it, the name has no owner; `solwind` starts it.
+- solwindd isn't D-Bus activated. If nobody runs it, the name has no owner; `solwind` starts it. Watch `NameOwnerChanged` for `solwind.Daemon` to notice it starting and stopping.
+- **Who may call:** any program of the same user on the session bus; there is no other check. The fan limits are solwindd's own: the safety limit (70–100 °C) runs every fan with a Fixed or Curve setting at 100% above it, and some fan plugins keep a lowest speed whatever is sent (HP: about 2000 RPM).
+- **Several clients:** there is one state for everybody. The last change wins, and every client sees it through `PropertiesChanged`.
+- **Out of range:** fan settings (`SetFan`, `SetGlobal`, ...) and `SetSafety` refuse a value out of range with `solwind.Error.Usage`. The keyboard's levels (`SetBrightness`, `SetSpeed`, `SetRange`, `SetThemeCount`, the `...F` and `...Raw` forms) are clamped into range; a value that isn't a number is refused.
+- **Machine-readable:** [`docs/dbus/`](dbus/) has the introspection XML of every interface (for `gdbus-codegen`, `qdbusxml2cpp` and the like). A test checks it against solwindd, so it is always the current interface.
 
 Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64, `d` double, `as` string array, `a{sv}` a map, `aa{sv}` a list of maps.
 
@@ -24,6 +28,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 | Property | Type | |
 |---|---|---|
 | `Version` | s | solwindd's version |
+| `ApiVersion` | u | This interface's version (see "Versions" below). Missing in Solwind 1.0.0: read it as 1 then |
 | `Mode` | s | `control`, or `observe` (only reads, refuses every change) |
 | `Language` | s | The language texts are in: `tr` or `en` |
 | `SavedLanguage` | s | The saved choice: `tr`, `en`, or `""` (the system's) |
@@ -34,7 +39,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 
 | Method | Arguments → answer | |
 |---|---|---|
-| `Status` | → a{sv} | `version`, `pid`, `mode`, `settingsPath`, `settingsLoaded`, `sysRoot`, `nbfcPollMs`, `sensorsActive`, `sensorsFast` |
+| `Status` | → a{sv} | `version`, `apiVersion`, `pid`, `mode`, `settingsPath`, `settingsLoaded`, `sysRoot`, `nbfcPollMs`, `sensorsActive`, `sensorsFast` |
 | `Watch` / `Unwatch` | s | What your client shows: `window` (solwindd reads faster) or `fans` (it reads the sensors). Forgotten by itself when your connection closes. |
 | `SetNotify` | s key, b on | key: `enabled` or `profile` |
 | `SetLanguage` | s | `tr`, `en`, or `""` |
@@ -151,4 +156,11 @@ busctl --user call solwind.Daemon /solwind/Keyboard solwind.Keyboard SetColor s 
 busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2 mode i 1 fixed d 0.4
 ```
 
-The interface can grow; I try not to change what's here in a way that breaks a client. `Version` says which solwindd answers.
+## Versions
+
+`ApiVersion` goes up by one with every change to what clients can call or read; the list below says what came when. The interface only grows: nothing listed here is removed or changes its meaning under the same interface name. If that ever has to happen, it becomes a new interface (`solwind.Fans2`, ...) next to the old one.
+
+| ApiVersion | Solwind | Changes |
+|---|---|---|
+| 1 | 1.0.0 | The interface as above, without `ApiVersion` |
+| 2 | after 1.0.0 | `ApiVersion`, and `apiVersion` in `Status` |

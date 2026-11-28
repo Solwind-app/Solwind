@@ -28,6 +28,10 @@ Environment=SOLWIND_APP_DIR=@APPDIR@
 # keeps them), unless it didn't start (exit 3) because something else drives them
 ExecStopPost=-@LIBDIR@/solwindd --hand-back
 TimeoutStopSec=30
+# A solwindd that hangs (a driver call that never returns) stops pinging: systemd ends it with SIGABRT after 30 s,
+# ExecStopPost hands the fans back and Restart= starts it again
+WatchdogSec=30
+NotifyAccess=main
 Restart=on-failure
 RestartSec=3
 RestartPreventExitStatus=3

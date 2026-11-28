@@ -98,6 +98,8 @@ add_library(solwind_core STATIC
     src/core/SensorReader.cpp
     src/core/Sensors.cpp
     src/core/Settings.cpp
+    src/core/SleepWatch.cpp
+    src/core/SystemdWatchdog.cpp
     src/core/UnixSignals.cpp
     src/dbus/BusGuard.cpp
     src/dbus/ClientHints.cpp
