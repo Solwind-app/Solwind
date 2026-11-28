@@ -23,7 +23,7 @@ bool Reading::operator==(const Reading &o) const
         && same(usage, o.usage);
 }
 
-// ---------- names (Sensors.qml cleanCpu / cleanGpu / parseHw) ----------
+// ---------- names ----------
 
 // "13th Gen Intel(R) Core(TM) i7-13700H" -> "Intel Core i7-13700H"
 QString SensorParser::cleanCpu(const QString &n)
@@ -77,7 +77,7 @@ void SensorParser::parseHw(const QString &txt)
     hw = h;
 }
 
-// ---------- one round (Sensors.qml parse) ----------
+// ---------- one round ----------
 
 void SensorParser::parse(const QString &txt, qint64 nowMs)
 {
@@ -233,7 +233,7 @@ Sensors::Sensors(const Paths &paths, QObject *parent) : QObject(parent)
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_worker, &SensorWorker::roundRead, this, [this](const QString &txt, quint64 generation) {
         m_busy = false;
-        if (!m_active) return;                    // turned off while it was reading: no fresh values after P-3
+        if (!m_active) return;                    // turned off while it was reading: no fresh values once it is off
         // Started before the sensors were turned off (and on again): not a fresh round. Read again now instead.
         if (generation != m_generation) { poll(); return; }
         const SensorParser before = m_p;

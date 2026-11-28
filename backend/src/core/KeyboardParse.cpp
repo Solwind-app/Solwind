@@ -35,7 +35,7 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
         } else if ((k == u"v"_s || k == u"w"_s || k == u"x"_s) && p.size() >= 2 && byName.contains(p[1])) {
             const auto [zone, i] = byName.value(p[1]);
             KbdLight &l = zone ? rgbZones[i] : leds[i];
-            // (a missing file name is "undefined" in the QML: a key nobody reads)
+            // (a line without a file name: a key nobody reads)
             const QString file = p.size() >= 3 ? p[2] : u"undefined"_s;
             if (k == u"v"_s) l.v.insert(file, p.mid(3).join(u'|'));
             else (k == u"w"_s ? l.w : l.x).insert(file);
@@ -64,7 +64,7 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
     const bool oneDriver = std::all_of(numbered.begin(), numbered.end(), [&](const KbdLight &l) { return l.driver == numbered[0].driver; });
     c.zoned = !named.isEmpty() ? named : !numbered.isEmpty() && oneDriver ? numbered : QList<KbdLight>();
     auto inZoned = [&](const KbdLight &l) {
-        // (the QML compares objects: the same entry, not just the same name)
+        // (the same entry, not just the same name)
         return std::any_of(c.zoned.begin(), c.zoned.end(), [&](const KbdLight &z) { return z.path == l.path && z.name == l.name && z.v == l.v; });
     };
     for (const KbdLight &l : leds) if (l.name.endsWith(u"::kbd_backlight"_s)) { c.single = l; break; }

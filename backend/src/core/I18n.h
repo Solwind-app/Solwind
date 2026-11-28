@@ -6,7 +6,7 @@
 
 #include <functional>
 
-// The UI language, as services/I18n.qml does it (SPEC.md I-1): strings in the code are English; translations come
+// The UI language, as services/I18n.qml does it: strings in the code are English; translations come
 // from the same services/translations.js the QML app uses (built into the daemon), key = the English text.
 // Language: the saved choice (settings ui.lang) if any, else the system locale (tr* -> Turkish, else English).
 class I18n

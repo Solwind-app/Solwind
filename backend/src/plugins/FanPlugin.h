@@ -11,15 +11,15 @@
 
 class FanService;
 
-// What a fan plugin offers the core (ARCH-PLAN.md "Plugin contracts"). A plugin only reads the fans' state and
+// What a fan plugin offers the core. A plugin only reads the fans' state and
 // carries out three kinds of command: a speed, "back to automatic", "everything back to automatic". Every decision -
 // curves, the safety limit, "did it take", handing fans back, max fan - is made by the core (FanController), never
-// here (ARCH-PLAN rule 2). Writing is allowed only when the core sees `trust() == WriteTested` (rule 4).
+// here. Writing is allowed only when the core sees `trust() == WriteTested` (rule 4).
 class FanPlugin : public QObject
 {
     Q_OBJECT
 public:
-    // Trust level (ARCH-PLAN rule 4): a new plugin is ReadOnly until someone with that hardware has tested it
+    // Trust level: a new plugin is ReadOnly until someone with that hardware has tested it
     enum class Trust { ReadOnly, Untested, WriteTested };
 
     struct Fan {
@@ -58,7 +58,7 @@ public:
     virtual QString configId() const = 0; // fan settings are saved per this id (NBFC: the config the fans belong to)
     virtual double temp() const = 0;      // the driver's own temperature (NaN if none)
     virtual const QList<Fan> &fans() const = 0;
-    // "Did the driver see it yet?" is judged by counting reads, not by the clock (SPEC.md N-9, C-3)
+    // "Did the driver see it yet?" is judged by counting reads, not by the clock
     virtual quint64 pollSeq() const = 0;  // reads started so far
     virtual quint64 statusSeq() const = 0;   // the number of the read last finished
     // Why speeds can't be written now, in the UI language ("" = they can): not running, read-only, or - withHolding -
@@ -75,7 +75,7 @@ public:
     // stopped or crashed (HandBack). Empty: nothing holds the fans once solwindd is gone (the firmware has them).
     virtual QStringList handBackCommand() const { return {}; }
     // After quitting without being able to hand the fans back (the driver doesn't run): true if the driver will set
-    // fixed speeds again by itself when it starts (NBFC: /var/lib/nbfc/state.json, SPEC.md QT-3)
+    // fixed speeds again by itself when it starts (NBFC: /var/lib/nbfc/state.json)
     virtual void willRestoreFixedSpeeds(std::function<void(bool)> done) = 0;
 
     // ---------- words for messages (the UI language, from PluginHost::t) ----------
@@ -90,7 +90,7 @@ signals:
     void statusRead(bool ok);             // after every read
     void changed();
     void configIdChanged();
-    void serviceLost();                   // it stopped answering, and nothing the user did explains it (SPEC.md L-2)
+    void serviceLost();                   // it stopped answering, and nothing the user did explains it
     // The firmware (or the driver) took these fans back on purpose, and they must be left to it: e.g. a power profile
     // change that loads the factory curve. fan -1: all of them; reason: one line in the UI language. The core stops
     // driving them (their setting becomes Auto, so it doesn't fight the firmware) and tells the clients why. Without

@@ -93,7 +93,7 @@ int main(int argc, char **argv)
     notifier.enabled = [&] { return settings.notifyOn(u"enabled"_s); };
     ClientHints hints(bus);
     Sensors sensors(paths);
-    // The plugins (PLUGIN-PLAN.md): none is built in. Without a fan plugin the fan side runs on NoFanPlugin (no fans,
+    // The plugins: none is built in. Without a fan plugin the fan side runs on NoFanPlugin (no fans,
     // every change refused with that reason); without a keyboard plugin no light is driven.
     CoreHost host(i18n, paths);
     PluginLoader plugins;
@@ -190,7 +190,7 @@ int main(int argc, char **argv)
         else std::fprintf(stderr, "solwindd: the fans' new hand-back couldn't be recorded (%s)\n", qPrintable(why));
     });
 
-    // ---------- quitting (QT-1..QT-3) ----------
+    // ---------- quitting ----------
     // However it is asked for: pending settings written, nothing written to the fans any more, the fans Solwind drives
     // back to automatic, then exit. At most 20 s (like the terminal supervisor): a hanging command doesn't keep it.
     bool quitting = false;
@@ -214,7 +214,7 @@ int main(int argc, char **argv)
         fan.setQuitting(true);
         settings.flush();
         watchdog.start();
-        // The keyboard back to its static colour and the fans back to automatic, side by side (deliberate: the QML
+        // The keyboard back to its static colour and the fans back to automatic, side by side (
         // did the keyboard first, and a light that hangs must not keep the fans from being handed back); exit once both
         // are done
         auto left = std::make_shared<int>(2);
@@ -258,7 +258,7 @@ int main(int argc, char **argv)
     PropertyPublisher keyboardProps(bus, QString::fromLatin1(KeyboardApi::path), u"solwind.Keyboard"_s, &keyboardApi);
     PropertyPublisher daemonProps(bus, QString::fromLatin1(DaemonApi::objectPath), u"solwind.Daemon"_s, &api);
     QObject::connect(&keyboard, &KeyboardController::changed, &app, [&] { keyboardProps.publish(); });
-    // How often (SPEC.md P-1, P-2): fast while a window is open or Solwind drives fans; the sensors are read while
+    // How often: fast while a window is open or Solwind drives fans; the sensors are read while
     // the fan page is open, Solwind drives fans in Fixed/Curve mode (the safety limit watches the GPU too), or
     // notifications are on (the critical temperature warning needs them)
     auto pace = [&] {
@@ -283,8 +283,8 @@ int main(int argc, char **argv)
         keyboardProps.publish();
         daemonProps.publish();
     });
-    // Another config: the old one's settings don't belong to these fans (CF-1); the new one's are restored on the
-    // next read. Emitted inside the status read, before the fans are taken over (N-8, N-14).
+    // Another config: the old one's settings don't belong to these fans; the new one's are restored on the
+    // next read. Emitted inside the status read, before the fans are taken over.
     QObject::connect(&fan, &FanPlugin::configIdChanged, &app, [&] { fans.forgetFans(); fanState.unrestore(); });
     // The firmware took fans back on purpose: left to it, and said (FanPlugin::handedBack)
     QObject::connect(&fan, &FanPlugin::handedBack, &app, [&](int which, const QString &reason) {
@@ -296,7 +296,7 @@ int main(int argc, char **argv)
     });
     QObject::connect(&fan, &FanPlugin::statusRead, &app, [&](bool ok) {
         if (ok) {
-            // N-12: max fan's end, the loop, the graph; the saved settings right after (the QML's Qt.callLater)
+            // Max fan's end, the loop, the graph; the saved settings right after (once this read is done)
             fans.checkBoost();
             fans.control();
             QList<double> speeds;

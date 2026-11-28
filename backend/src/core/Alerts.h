@@ -11,7 +11,7 @@ class FanPlugin;
 class I18n;
 class Notifier;
 
-// Watches for events and sends notifications - port of services/Alerts.qml (SPEC.md NT-2..NT-6)
+// Watches for events and sends notifications
 class Alerts : public QObject
 {
     Q_OBJECT
@@ -22,8 +22,8 @@ public:
     std::function<double()> sensorGpu;
     std::function<qint64()> now;
 
-    // After every NBFC status read and every sensor round: the hottest temperature may have changed (NT-2 runs only
-    // when it did, like the QML's onHotChanged)
+    // After every NBFC status read and every sensor round: the hottest temperature may have changed (the critical warning runs only
+    // when it did)
     void update();
 
 private:

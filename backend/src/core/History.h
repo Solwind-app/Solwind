@@ -4,7 +4,7 @@
 
 #include <limits>
 
-// The graph's data: the last 10 minutes, one sample per successful NBFC status read (SPEC.md H-1). Not saved.
+// The graph's data: the last 10 minutes, one sample per successful NBFC status read. Not saved.
 class SampleHistory
 {
 public:

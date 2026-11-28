@@ -63,7 +63,7 @@ public slots:
     //   fanPollMs (nbfcPollMs: its API 1 name, the same), sensorsActive, sensorsFast (how often it reads now) }
     Q_SCRIPTABLE QVariantMap Status() const;
     // What the calling client shows: "window" (a window is open) or "fans" (the fan page is open). The daemon reads
-    // as often as that needs (SPEC.md P-2); a client that goes away is forgotten by itself.
+    // as often as that needs; a client that goes away is forgotten by itself.
     Q_SCRIPTABLE void Watch(const QString &topic);
     Q_SCRIPTABLE void Unwatch(const QString &topic);
     // Notifications (settings notify.<key>): "enabled" (all of them) or "profile" (a profile changed from a terminal)

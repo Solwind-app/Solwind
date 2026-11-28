@@ -10,7 +10,7 @@ class FanPlugin;
 class I18n;
 class Notifier;
 
-// Fan settings and profiles - port of services/FanState.qml (SPEC.md §4 ST-1..ST-3, §5 F-1..F-8, PR-1..PR-11).
+// Fan settings and profiles.
 // The one source of the fans' settings: what the clients show and change, restored at start for the config the fans
 // belong to, saved per config in settings.json.
 class FanState : public QObject
@@ -20,7 +20,7 @@ public:
     FanState(FanPlugin &plugin, FanController &control, Settings &settings, const I18n &i18n, Notifier &notifier,
              QObject *parent = nullptr);
 
-    // A built-in or user profile (PR-1, PR-2). Built-ins: `name` is the id saved as active, `label` is translated
+    // A built-in or user profile. Built-ins: `name` is the id saved as active, `label` is translated
     struct ProfileEntry {
         QString name;
         QString label;
@@ -34,7 +34,7 @@ public:
         QString text;
     };
 
-    // ---------- the defaults (ST-2, ST-3) ----------
+    // ---------- the defaults ----------
     static QList<CurvePoint> defaultCurve();
     static FanSt autoSt();
     static FanSt full(const FanSt &s);   // a curve with fewer than 2 points becomes the default curve
@@ -46,11 +46,11 @@ public:
     bool restored() const { return m_restored; }
     QString notReadYet() const;           // the answer while the fans weren't read yet
 
-    // Startup and every status read (deferred): the saved settings of the config the fans belong to (F-1..F-4)
+    // Startup and every status read (deferred): the saved settings of the config the fans belong to
     void restore();
     void unrestore() { m_restored = false; }                     // another config: restored on the next read
 
-    // ---------- changes from clients (F-5..F-8) ----------
+    // ---------- changes from clients ----------
     void setFan(int i, const FanSt &st);
     void setGlobal(const FanSt &st);
     void setGlobalOn(bool on);
@@ -59,7 +59,7 @@ public:
     // setting is on: every fan. Nothing before the saved settings are restored.
     void handedBack(int fan);
 
-    // ---------- profiles (PR-1..PR-10) ----------
+    // ---------- profiles ----------
     QList<ProfileEntry> builtins() const;
     QList<ProfileEntry> allProfiles() const;
     QString displayName(const ProfileEntry &p) const;
@@ -74,9 +74,9 @@ public:
     // By any name it answers to (UI, terminal, tray); fromClient: a terminal / keybind, notified if notify.profile
     Result applyByName(const QString &name, bool fromClient);
     QString profileList() const;
-    // `solwind status` (statusText); gpu: the discrete GPU's temperature, NaN if none (FanState.qml takes Sensors.gpu)
+    // `solwind status` (statusText); gpu: the discrete GPU's temperature, NaN if none
     QString statusText(double gpu) const;
-    // SaveProfile from a client: name trimmed, 1..32 characters, not a built-in's (UI-7); "" = saved, else why not
+    // SaveProfile from a client: name trimmed, 1..32 characters, not a built-in's; "" = saved, else why not
     QString saveProfile(const QString &name);
     QString removeProfile(const QString &name);                 // "" = removed (built-ins can't be)
 

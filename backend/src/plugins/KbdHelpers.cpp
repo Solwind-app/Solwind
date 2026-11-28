@@ -1,5 +1,5 @@
 // What the keyboard light plugins share (SDK, libsolwind-sdk): QML's colour helpers to the bit, the multicolor LED
-// class's format and colour, and the default colour value (Keyboard.qml's intensity(), SPEC.md K-13, K-14, K-20).
+// class's format and colour, and the default colour value .
 #include "core/JsCompat.h"
 #include "plugins/KeyboardPlugin.h"
 
@@ -53,7 +53,7 @@ namespace kbd {
 // s.trim().split(/\s+/)
 QStringList words(const QString &s) { return js::trim(s).split(spaces()); }
 
-// colour x level per hardware channel, clamped (Keyboard.qml intensity(), K-20; frame() leaves it unrounded)
+// colour x level per hardware channel, clamped (frame() leaves it unrounded)
 QString intensity(const QColor &c, double level, const KbdFormat &f)
 {
     const double p[3] = { c.redF(), c.greenF(), c.blueF() };

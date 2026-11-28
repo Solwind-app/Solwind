@@ -14,7 +14,7 @@
 #include <functional>
 #include <limits>
 
-// One temperature tile (SPEC.md S-7). Texts are left to the client: `note` is a code, `threads` a number as text.
+// One temperature tile. Texts are left to the client: `note` is a code, `threads` a number as text.
 struct Reading {
     QString label;                 // CPU | GPU | iGPU
     QString model;                 // cleaned hardware name ("" if unknown)
@@ -30,8 +30,7 @@ struct HwNames {
     bool operator==(const HwNames &) const = default;
 };
 
-// The parsing and state of services/Sensors.qml (SPEC.md S-4..S-11, P-3), with the clock passed in, so it can be
-// checked against the QML (.dev/phase2diff.sh) and tested without waiting.
+// The parsing and state of the sensor readings, with the clock passed in, so it can be tested without waiting.
 class SensorParser
 {
 public:
@@ -39,21 +38,21 @@ public:
     static QString cleanGpu(const QString &n);
     void parseHw(const QString &txt);                 // hwinfo.sh output
     void parse(const QString &txt, qint64 nowMs);     // one sensors.sh round
-    void deactivate();                                // not read any more: no stale values (P-3)
+    void deactivate();                                // not read any more: no stale values
     // Sensors.poll(): is this round a GPU round? (advances the round counter, keeps the back-off below 10 min)
     bool nextRoundReadsGpu(bool fast, qint64 nowMs);
 
     double gpu() const;
     double cpu() const;
     bool hasGpu() const;
-    // NBFC's fan i next to the first fan driver's fan i; only when the counts match (S-10)
+    // NBFC's fan i next to the first fan driver's fan i; only when the counts match
     double rpm(int i, int nbfcFans) const;
 
     HwNames hw;
     QList<Reading> readings;
     QList<double> rpms;
     bool rpmWorks = false;
-    // nvidia-smi back-off (S-9)
+    // nvidia-smi back-off
     int tick = 0;
     double lastNv = std::numeric_limits<double>::quiet_NaN();
     double lastNvUsage = std::numeric_limits<double>::quiet_NaN();
@@ -62,12 +61,12 @@ public:
     QString lastNvNote;
     int nvFails = 0;
     qint64 nvRetryAt = 0;
-    std::function<void(const QString &)> log;         // the QML's console.log lines
+    std::function<void(const QString &)> log;         // what is logged
 };
 
 class SensorWorker;
 
-// CPU / GPU / iGPU temperatures, hardware names, fan RPM (services/Sensors.qml). Reads in a worker thread every
+// CPU / GPU / iGPU temperatures, hardware names, fan RPM. Reads in a worker thread every
 // 3 s (fast) or 5 s while active; the GPU every round when fast, else every 4th round (nvidia-smi is expensive).
 class Sensors : public QObject
 {

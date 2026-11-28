@@ -6,7 +6,7 @@
 
 #include <functional>
 
-// Desktop notifications (SPEC.md NT-1), sent the way `notify-send -a Solwind -u <urgency> -i <icon> <title> <body>`
+// Desktop notifications, sent the way `notify-send -a Solwind -u <urgency> -i <icon> <title> <body>`
 // (libnotify 0.8.9) sends them - measured on a private bus: Notify("Solwind", 0, "", title, body, [],
 // {image-path: icon, urgency: byte, sender-pid: int64}, -1). The call doesn't wait for the answer.
 class Notifier : public QObject

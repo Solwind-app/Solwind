@@ -7,7 +7,7 @@
 #include <QSet>
 #include <QString>
 
-// What clients are showing, so the daemon reads as often as today's app did (SPEC.md P-2) and no more:
+// What clients are showing, so the daemon reads as often as today's app did and no more:
 //   "window"  a window is open    -> NBFC every 2 s, sensors in fast mode
 //   "fans"    the fan page is open -> sensors are read
 // A client says so with Watch(topic) and stops with Unwatch(topic). If it goes away (closed, crashed), its topics

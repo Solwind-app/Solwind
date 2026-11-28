@@ -37,7 +37,7 @@ FanState::FanState(FanPlugin &plugin, FanController &control, Settings &settings
 {
 }
 
-// ---------- defaults (ST-2, ST-3) ----------
+// ---------- defaults ----------
 
 QList<CurvePoint> FanState::defaultCurve() { return { { 45, 20 }, { 55, 40 }, { 65, 60 }, { 75, 80 }, { 85, 100 } }; }
 
@@ -60,7 +60,7 @@ FanSt FanState::full(const FanSt &s)
     return o;
 }
 
-// ---------- restore (F-1..F-4) ----------
+// ---------- restore ----------
 
 void FanState::restore()
 {
@@ -81,7 +81,7 @@ void FanState::restore()
     }
     m_fanSt = sts;
     const auto g = m_settings.globalOf(id);
-    if (g) m_globalSt = full(g->st);                      // (otherwise the previous one stays, as in the QML)
+    if (g) m_globalSt = full(g->st);                      // (otherwise the previous one stays)
     m_globalOn = g && g->on;
     if (m_globalOn) m_control.applyTarget(-1, m_globalSt);
     else for (int i : saved) m_control.applyTarget(i, m_fanSt[i]);
@@ -89,7 +89,7 @@ void FanState::restore()
     emit changed();
 }
 
-// ---------- changes (F-5..F-8) ----------
+// ---------- changes ----------
 
 void FanState::setFan(int i, const FanSt &st)
 {
@@ -157,7 +157,7 @@ QList<FanState::ProfileEntry> FanState::builtins() const
         e.profile.global = std::move(g);
         return e;
     };
-    // The same curve on all fans via Global, following the hotter of CPU and GPU (PR-1)
+    // The same curve on all fans via Global, following the hotter of CPU and GPU
     return {
         entry(u"auto"_s, u"NBFC Auto"_s, u"auto_mode"_s, std::nullopt),
         entry(u"quiet"_s, u"Quiet"_s, u"volume_off"_s,
@@ -204,7 +204,7 @@ QString FanState::activeName() const
     return QString();
 }
 
-// Every name a profile answers to: id, English label and its translations (case-insensitive) - PR-4
+// Every name a profile answers to: id, English label and its translations (case-insensitive)
 QStringList FanState::namesOf(const ProfileEntry &p) const
 {
     if (!p.builtin) return { lower(p.name) };
@@ -275,7 +275,7 @@ FanState::Result FanState::applyByName(const QString &name, bool fromClient)
     const QString key = lower(js::trim(name));
     const QList<ProfileEntry> all = allProfiles();
     // The exact name of a user profile first (older settings may hold two names that only differ in case), then any
-    // case. Not for a name a built-in answers to: older versions let a user profile be called "quiet" too (PR-9)
+    // case. Not for a name a built-in answers to: older versions let a user profile be called "quiet" too
     const ProfileEntry *p = nullptr;
     if (!reservedName(name))
         for (const ProfileEntry &x : all) if (!x.builtin && x.name == js::trim(name)) { p = &x; break; }
@@ -298,8 +298,8 @@ QString FanState::profileList() const
     return lines.join(u'\n');
 }
 
-// The fan lines are formatted in one pass: FanState.qml's chained .arg() made the Turkish "%%5" a placeholder again
-// when a value before it was 0 or 1, and the speeds came out wrong (SPEC.md §21e, a deliberate fix)
+// The fan lines are formatted in one pass: a chained .arg() would make the Turkish "%%5" a placeholder again
+// when a value before it is 0 or 1, and the speeds would come out wrong
 QString FanState::statusText(double gpu) const
 {
     const QStringList modes{ m_i18n.t(u"Auto"_s), m_i18n.t(u"Fixed"_s), m_i18n.t(u"Curve"_s) };

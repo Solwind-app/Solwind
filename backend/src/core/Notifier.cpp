@@ -26,7 +26,7 @@ void Notifier::send(const QString &title, const QString &body, Urgency urgency, 
         if (r.type() == QDBusMessage::ErrorMessage) qWarning("solwindd: could not send a notification: %s", qPrintable(r.errorMessage()));
         return;
     }
-    // Not waited for (notify-send ran detached in the QML app); a missing notification server is logged once
+    // Not waited for; a missing notification server is logged once
     auto *w = new QDBusPendingCallWatcher(m_bus.asyncCall(m), this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *call) {
         if (call->isError() && !m_warned) {

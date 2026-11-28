@@ -6,7 +6,7 @@
 #include <QObject>
 #include <QString>
 
-// Commands run one after another on one Cmd (SPEC.md Q-1, Q-2). Each entry has a key: a new command removes the
+// Commands run one after another on one Cmd. Each entry has a key: a new command removes the
 // waiting ones with the same key and goes to the end (a newer speed for a fan replaces one that hasn't run yet).
 // The key "" is never replaced. The command that is already running is never affected.
 class CommandQueue : public QObject

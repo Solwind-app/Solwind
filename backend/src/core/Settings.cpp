@@ -132,7 +132,7 @@ bool Settings::load()
     }
     QString why;
     const auto doc = js::parseJson(f.readAll(), &why);
-    if (doc && !doc->isObject()) why = u"not a JSON object"_s;   // (an array too: the QML took it, then broke on it)
+    if (doc && !doc->isObject()) why = u"not a JSON object"_s;   // (an array too)
     if (!why.isEmpty()) {
         qWarning("solwindd: could not read settings.json, using defaults: %s", qPrintable(why));
         return false;
@@ -217,7 +217,7 @@ QJsonObject Settings::cfg(const QString &configId) const
     return objectOr(objectOr(m_data.value(u"configs"_s)).value(k));
 }
 
-// Runs fn on the config's entry inside d and stores it back (Settings.qml slot())
+// Runs fn on the config's entry inside d and stores it back 
 static void editSlot(QJsonObject &d, const QString &configId, const std::function<void(QJsonObject &)> &fn)
 {
     const QString k = configId.isEmpty() ? u"default"_s : configId;

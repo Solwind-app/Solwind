@@ -21,7 +21,7 @@ void CommandQueue::pump()
     m_runner.setMergedChannels(e.merged);
     m_runner.go(e.cmd, [this, done = std::move(e.done)](int code, const QByteArray &out, const QByteArray &err) {
         if (done) done(code, out, err);
-        // Qt.callLater(pump): the next one starts from the event loop, not inside this callback
+        // The next one starts from the event loop, not inside this callback
         QTimer::singleShot(0, this, &CommandQueue::pump);
     });
 }

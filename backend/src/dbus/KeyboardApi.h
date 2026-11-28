@@ -12,7 +12,7 @@ class KeyboardController;
 
 // D-Bus: /solwind/Keyboard, interface solwind.Keyboard - the keyboard light: what was found, its colour, brightness,
 // effect and permission. Changes come as PropertiesChanged. The methods check what the terminal commands checked
-// (shell.qml kbd*, SPEC.md §20) with the same messages, and answer the same texts ("Color: #FF0000", ...).
+// (solwind kbd ...) with the same messages, and answer the same texts ("Color: #FF0000", ...).
 // Errors: solwind.Error.Usage (a wrong argument), solwind.Error.Failed (refused now: no light, not RGB, no permission,
 // effects not available, quitting). Messages in the UI language.
 class KeyboardApi : public QObject, protected QDBusContext
@@ -117,7 +117,7 @@ public slots:
     Q_SCRIPTABLE QString SetThemeCount(int n);               // 3..6 (clamped)
     Q_SCRIPTABLE QString SetRange(int low, int high);        // breathing levels, percent
     Q_SCRIPTABLE void SetColors(const QStringList &colors);  // 1..6 colours "#rrggbb"
-    // The UI's controls (colour wheel, sliders) as Keyboard.qml took them: no rounding to percent or 8 bits, and no
+    // The UI's controls (colour wheel, sliders) as they are: no rounding to percent or 8 bits, and no
     // checks beyond its own (it shows them only where they work); no answer text
     Q_SCRIPTABLE void SetColorF(double r, double g, double b);   // 0..1 each
     Q_SCRIPTABLE void SetBrightnessRaw(double level);            // in the light's own steps, 0..MaxBrightness

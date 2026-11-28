@@ -9,7 +9,7 @@
 #include <utility>
 
 // Until 0.5.x the settings file was validated by JavaScript (services/Settings.qml), and the daemon must read it the
-// same way (SPEC.md ST-4): a value the old app accepted is accepted, one it dropped is dropped. These are the few
+// same way: a value the old app accepted is accepted, one it dropped is dropped. These are the few
 // JavaScript rules those validators depend on.
 namespace js {
 

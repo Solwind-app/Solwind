@@ -31,25 +31,25 @@ public:
     std::function<qint64()> now;          // the clock (tests)
 
     // ---------- settings ----------
-    double safety() const { return m_safety; }           // at this temperature Fixed/Curve fans go to 100% (C-7)
+    double safety() const { return m_safety; }           // at this temperature Fixed/Curve fans go to 100%
     void setSafety(double v) { m_safety = v; }
     static constexpr int safetyHyst = 3;                  // released this far below the limit
     static constexpr int rampDown = 5;                    // % per round at most when slowing down
 
     // ---------- control ----------
-    // idx = fan index, -1 = all current fans; st.mode 0 hands the fan back to the driver's automatic control (C-2)
+    // idx = fan index, -1 = all current fans; st.mode 0 hands the fan back to the driver's automatic control
     void applyTarget(int idx, const FanSt &st);
-    void control();                                       // after every successful status read (C-1..C-11)
-    void checkBoost();                                    // after every successful status read (B-5)
-    void forgetFans();                                    // another config: the old one's settings don't apply (CF-1)
+    void control();                                       // after every successful status read
+    void checkBoost();                                    // after every successful status read
+    void forgetFans();                                    // another config: the old one's settings don't apply
 
-    // Max fan (B-1..B-4): minutes > 0 for that long, < 0 until turned off, 0 off. false if it can't be turned on now
+    // Max fan: minutes > 0 for that long, < 0 until turned off, 0 off. false if it can't be turned on now
     bool setBoost(qint64 minutes);
     bool boosting() const { return m_boostUntil != 0; }
     qint64 boostUntil() const { return m_boostUntil; }  // 0 off, -1 until turned off, else the end (ms)
     QString boostBlocked() const;                         // why it can't be turned on now ("" = it can)
 
-    // Fans in Fixed/Curve mode (sensors are needed, P-1), and whether Solwind drives fans at all (fast pace)
+    // Fans in Fixed/Curve mode (the sensors are needed), and whether Solwind drives fans at all (fast pace)
     bool hasTargets() const;                              // a fan has a Fixed/Curve setting
     bool needsSensors() const { return hasTargets(); }
     bool controlling() const { return needsSensors() || boosting(); }
@@ -59,7 +59,7 @@ public:
     bool hot(int fan) const;                              // held at 100% by the safety limit
     bool quitting() const { return m_quitting; }
 
-    // Quit (QT-2, QT-3): nothing is written any more; owned fans go back to automatic first, then done()
+    // Quit: nothing is written any more; owned fans go back to automatic first, then done()
     struct QuitResult {
         bool fixedSpeedsSaved = false;    // the driver isn't running, and sets fixed speeds again when it starts
         bool handBackFailed = false;      // the driver didn't take "everything back to automatic"
@@ -69,17 +69,17 @@ public:
 
     // ---------- the maths ----------
     static double curveAt(const FanSt &st, double t);
-    // Speed up at once; slow down only when the temperature is st.hyst °C below the curve, by at most rampDown (C-9)
+    // Speed up at once; slow down only when the temperature is st.hyst °C below the curve, by at most rampDown
     double curveLevel(int fan, const FanSt &st, double t) const;
-    double sourceTemp(int fan, const QString &src) const;   // C-6: cpu (the driver's) | gpu | max, GPU falls back
+    double sourceTemp(int fan, const QString &src) const;   // cpu (the driver's) | gpu | max; no GPU: the CPU
     double hottest(int fan) const { return sourceTemp(fan, QStringLiteral("max")); }
     double level(int fan) const;
     void setLevel(int fan, double v) { m_fans[fan].level = v; }   // (tests)
 
 signals:
-    void commandFailed(const QString &msg);               // a speed could not be written (C-11)
-    void releaseFailed(const QString &msg);               // a fan could not be handed back (C-12)
-    void boostEnded();                                    // a timed max fan run ended (B-5)
+    void commandFailed(const QString &msg);               // a speed could not be written
+    void releaseFailed(const QString &msg);               // a fan could not be handed back
+    void boostEnded();                                    // a timed max fan run ended
     void changed();                                       // targets, max fan or held fans changed
 
 private:

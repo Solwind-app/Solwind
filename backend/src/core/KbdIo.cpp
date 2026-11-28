@@ -46,7 +46,7 @@ void KbdIo::write(const QStringList &pv, quint64 tag)
         }
         const QByteArray path = QFile::encodeName(pv[i]);
         const QByteArray value = pv[i + 1].toUtf8() + '\n';
-        // (a signal can interrupt a call: this process also runs programs, unlike the QML's awk; tried again then)
+        // (a signal can interrupt a call: this process also runs programs; tried again then)
         int fd;
         do fd = ::open(path.constData(), O_WRONLY | O_TRUNC | O_CLOEXEC);
         while (fd < 0 && errno == EINTR);

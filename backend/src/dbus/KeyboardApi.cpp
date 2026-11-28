@@ -160,7 +160,7 @@ QString KeyboardApi::SetBrightness(int percent)
     return m_i18n.t(u"Brightness: %1%"_s).arg(p);
 }
 
-// The colour list (the UI's colour editor): 1..6 colours "#rrggbb" (the QML took any list; a wrong colour here would
+// The colour list (the UI's colour editor): 1..6 colours "#rrggbb" (a wrong colour here would
 // break the effect, so it is checked)
 void KeyboardApi::SetColors(const QStringList &colors)
 {

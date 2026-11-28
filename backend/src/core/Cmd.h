@@ -9,7 +9,7 @@
 #include <functional>
 
 // Runs one command at a time without blocking: go({"nbfc", "status", "-a"}, [](int code, out, err) { ... }).
-// SPEC.md X-1..X-5 (utils/Cmd.qml): the callback runs exactly once - also when the command can't be started
+// The callback runs exactly once - also when the command can't be started
 // (code 127, err "failed to start: <program>") or runs longer than the timeout (SIGTERM, SIGKILL 2 s later if it
 // is still there, code 124). A program killed by a signal never reads as success. Standard input is /dev/null.
 // Not while busy (the call gets 125 at once). A Cmd that is destroyed kills its program and runs no callback any more

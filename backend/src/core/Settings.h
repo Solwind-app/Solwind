@@ -17,7 +17,7 @@ struct CurvePoint {
     bool operator==(const CurvePoint &) const = default;
 };
 
-// One fan's setting ("st" in SPEC.md §4)
+// One fan's setting ("st" in the settings file)
 struct FanSt {
     int mode = 0;                  // 0 auto, 1 fixed, 2 curve
     double fixed = 0.5;            // 0..1
@@ -25,7 +25,7 @@ struct FanSt {
     bool smooth = true;            // straight lines between points (else steps)
     QString src = QStringLiteral("cpu");   // cpu | gpu | max
     int hyst = 3;                  // 0..10 °C
-    QJsonObject toJson() const;    // the stored form; `curve` is null without two points (as Settings.qml writes it)
+    QJsonObject toJson() const;    // the stored form; `curve` is null without two points 
     bool operator==(const FanSt &) const = default;
 };
 
@@ -35,7 +35,7 @@ struct GlobalSetting {
     QJsonObject toJson() const;
 };
 
-// A user profile (SPEC.md PR-2)
+// A user profile
 struct Profile {
     QString name;
     QMap<QString, FanSt> fans;               // fan number as a string ("0", "1", ...)
@@ -43,7 +43,7 @@ struct Profile {
     QJsonObject toJson() const;
 };
 
-// Saved keyboard settings (SPEC.md K-30), already validated
+// Saved keyboard settings, already validated
 struct KbdSettings {
     QString effect;                // static | breathing | cycle
     QString source;                // single | multi | theme
@@ -55,8 +55,8 @@ struct KbdSettings {
     QString color;                 // "#rrggbb" or ""
 };
 
-// ~/.config/solwind/settings.json: the same file and format as Settings.qml (0.5.x), so going back keeps working.
-// Everything read is validated where it is read (as Settings.qml does); everything else in the file is kept as it is.
+// ~/.config/solwind/settings.json. Everything read is validated where it is read; everything else in the file is
+// kept as it is.
 // Changes are written 500 ms after the last one, atomically (temp file + rename). Created on the first change.
 class Settings : public QObject
 {
@@ -70,7 +70,7 @@ public:
     bool load();
     const QJsonObject &data() const { return m_data; }
 
-    // ---------- validation (SPEC.md ST-4, PR-2) ----------
+    // ---------- validation ----------
     static std::optional<FanSt> cleanSt(const QJsonValue &st);
     static QString cleanName(const QJsonValue &n);
     static std::optional<Profile> cleanProfile(const QJsonValue &p);
@@ -103,7 +103,7 @@ public:
     bool writePending() const { return m_saveTimer.isActive() || m_dirty; }
     void flush();                                  // write a pending change now (before quitting), also one that failed
 
-    // JSON as Settings.qml writes it: JSON.stringify(data, null, 2) + "\n" (keys in Qt's order: sorted)
+    // The file's text: JSON indented by 2 + "\n" (keys in Qt's order: sorted)
     static QByteArray toFileText(const QJsonObject &o);
 
 signals:

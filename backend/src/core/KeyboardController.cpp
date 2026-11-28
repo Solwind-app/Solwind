@@ -96,7 +96,7 @@ void KeyboardController::start()
     refresh();
 }
 
-// ---------- reading (K-18) ----------
+// ---------- reading ----------
 
 // One read at a time. A request during a read gets a fresh read right after it (its callback runs after that one),
 // so no callback is lost and none gets a state read before it asked
@@ -130,7 +130,7 @@ void KeyboardController::parse(const QString &text)
     if (f.dmi) m_dmi = *f.dmi;
     if (f.kernel) m_kernel = *f.kernel;
     const bool firstRead = !m_ready;
-    if (!m_ready) loadSaved();                            // the saved effect settings, on the first read (K-19)
+    if (!m_ready) loadSaved();                            // the saved effect settings, on the first read
     m_ruleAt = f.ruleAt;
     m_ruleLegacy = f.ruleLegacy;
 
@@ -147,19 +147,19 @@ void KeyboardController::parse(const QString &text)
     if (firstRead || newLight) m_awakeBrightness = m_brightness;
     // The light shows the chosen colour unless an effect is chosen: while one is selected (also when a write error
     // stopped it or there's no permission) it may still show one of the effect's frames; the chosen colour is kept
-    // then. An effect saved on a light that has no effects (settings from another keyboard) doesn't count (K-14).
+    // then. An effect saved on a light that has no effects (settings from another keyboard) doesn't count.
     const KbdSettings saved = m_settings.kbd();
     const bool fromHw = !effectsAllowed() || (m_effect == u"static"_s && saved.effect == u"static"_s);
     // At start-up a static light gets the saved colour again instead of being read back: the module writes colour x
     // brightness to the hardware and reads that scaled value back as the colour after a reboot, so it would darken
-    // a little more on every reboot. Not while it's off (Fn): writing a colour must not turn it on (K-15).
+    // a little more on every reboot. Not while it's off (Fn): writing a colour must not turn it on.
     const bool applySaved = firstRead && fromHw && !saved.color.isEmpty() && m_brightness > 0 && m_plugin
                          && m_plugin->atStart() == KeyboardPlugin::AtStart::WhenStaticAndOn;
     m_format = f.format;
     if (fromHw && !applySaved && f.shownColor) m_color = *f.shownColor;
     m_notes = f.notes;
 
-    // K-16: a colour that can't be read back (ASUS TUF) is applied once at start; K-15 above
+    // A colour that can't be read back (ASUS TUF) is applied once at start; one that can, above
     if ((!m_ready || newLight) && m_plugin && m_plugin->atStart() == KeyboardPlugin::AtStart::Always && m_writable && !saved.color.isEmpty())
         queue(u"color"_s, colorValue(m_color, 1));
     if (applySaved && m_writable) queue(u"color"_s, colorValue(m_color, 1));
@@ -191,7 +191,7 @@ void KeyboardController::readFiles(const QStringList &files, std::function<void(
     QMetaObject::invokeMethod(m_io, [io = m_io, files, tag] { io->read(files, tag); }, Qt::QueuedConnection);
 }
 
-// ---------- writing (K-20..K-25) ----------
+// ---------- writing ----------
 
 QString KeyboardController::colorValue(const QColor &c, double level) const
 {
@@ -302,7 +302,7 @@ void KeyboardController::writeFailed(const QString &why)
     refresh([this] { scheduleRecover(); });               // the real value and permission, read again
 }
 
-// ---------- recovery (K-26) ----------
+// ---------- recovery ----------
 // After a write error (the module was reloaded, the light went away, permission changed) the light is looked for
 // again: after 2, 4, 8, 16, 32 s, then every minute while it is missing. Once it's there and writable, a stopped
 // effect comes back, or the chosen colour is written again; the error goes once that works. A light that is there but
@@ -343,7 +343,7 @@ void KeyboardController::tryRecover()
     emit changed();
 }
 
-// ---------- effects (K-27..K-32) ----------
+// ---------- effects ----------
 
 void KeyboardController::setEffect(const QString &e)
 {
@@ -546,7 +546,7 @@ void KeyboardController::updateTimers()
     if (effectActive()) {
         const int iv = int(js::max(40, js::min(100, period() * 1000 / 80)) * (m_zones.size() > 1 ? 2 : 1));
         if (!m_effectTimer.isActive()) { m_effectTimer.setInterval(iv); m_effectTimer.start(); }
-        else if (m_effectTimer.interval() != iv) m_effectTimer.setInterval(iv);   // (restarts it, as QML's Timer)
+        else if (m_effectTimer.interval() != iv) m_effectTimer.setInterval(iv);   // (restarts it)
     } else {
         m_effectTimer.stop();
     }
@@ -578,7 +578,7 @@ void KeyboardController::restoreForQuit(std::function<void()> done)
     write(pv, [done](const QString &) { done(); });
 }
 
-// ---------- after the computer wakes up (K-33) ----------
+// ---------- after the computer wakes up ----------
 // Going to sleep, the LED core turns the light off through the driver, and the HP module then keeps brightness 0
 // (hp-wmi.c hp_kbd_set_brightness, LED_OFF path). On waking up the firmware lights it again, but the module still
 // says 0, and every colour written afterwards is applied at that brightness (led-class-multicolor.c
@@ -653,7 +653,7 @@ void KeyboardController::afterWake(const char *how)
     });
 }
 
-// ---------- write permission (K-34..K-36) ----------
+// ---------- write permission ----------
 // Only when the user asks, through the system password dialog. The rule template ships with the app
 // (dist/90-solwind.rules); @UID@ becomes the user who authenticated (PKEXEC_UID, set by pkexec itself), so only that
 // user gets write access. The rendered rule is written to a root-owned file first and checked line by line
@@ -754,7 +754,7 @@ void KeyboardController::permDone(int code, const QByteArray &out, const QByteAr
     refresh([this] { m_paused = false; updateTimers(); emit changed(); });
 }
 
-// ---------- texts (K-39) ----------
+// ---------- texts ----------
 
 QString KeyboardController::kindText() const
 {

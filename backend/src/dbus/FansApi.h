@@ -112,7 +112,7 @@ public:
 
     static QVariantMap sampleMap(qint64 t, double cpu, double gpu, double fan);
     static QVariantMap stMap(const FanSt &st);
-    // A fan setting from a client, checked as strictly as the UI's editor (SPEC.md UI-2, UI-3): mode 0..2, fixed 0..1,
+    // A fan setting from a client, checked as strictly as the UI's editor: mode 0..2, fixed 0..1,
     // 2..12 curve points with whole t 30..100 rising by at least 1 °C and whole s 0..100, src cpu|gpu|max, whole hyst
     // 0..10. Missing fields get the defaults; unknown fields are refused. nullopt + why if it isn't valid.
     static std::optional<FanSt> stFromClient(const QVariantMap &m, QString *why);

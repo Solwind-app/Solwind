@@ -18,12 +18,12 @@
 class I18n;
 class Settings;
 
-// The keyboard light - port of services/Keyboard.qml (SPEC.md §16, K-14..K-39) on top of the keyboard plugins:
+// The keyboard light, on top of the keyboard plugins:
 // detection (one read at a time), the chosen colour and brightness, writing (colour first, then brightness), software
 // effects (breathing, colour cycle), recovery after a write error, the brightness fix after waking up, granting and
 // removing the write permission (pkexec), the texts of `solwind kbd`.
 // control false (tests, probes): it only reads, nothing is ever written, no effect runs.
-// Deliberate differences (SPEC.md §21d): writes go through a thread of the daemon instead of an awk process (no
+// Deliberate differences: writes go through a thread of the daemon instead of an awk process (no
 // lost writes while it restarts; nothing is created in /sys; an effect skips a frame while the last one is still being
 // written), and once quitting has begun nothing is written but the static colour.
 class KeyboardController : public QObject
@@ -35,10 +35,10 @@ public:
     void setPlugins(const QList<const KeyboardPlugin *> &plugins) { m_plugins = plugins; m_io->setPlugins(plugins); }
     ~KeyboardController() override;
 
-    void start();                                         // the first read (Keyboard.qml: Component.onCompleted)
+    void start();                                         // the first read
     std::function<qint64()> now;                          // the clock (tests)
 
-    // ---------- what was found (K-6..K-13, K-17) ----------
+    // ---------- what was found ----------
     const KeyboardPlugin *plugin() const { return m_plugin; }
     QString backend() const { return m_plugin ? m_plugin->id() : QString(); }
     bool available() const { return m_plugin; }
@@ -81,29 +81,29 @@ public:
     QList<QColor> themeColors() const;
     QList<QColor> cycle() const;                          // the colours the effect goes through
 
-    // ---------- actions (Keyboard.qml) ----------
-    void refresh(std::function<void()> done = nullptr);   // K-18
-    void setBrightness(double b);                         // K-21
-    void setColor(const QColor &c);                       // K-21 (also "#rrggbb" through QColor::fromString)
-    void setEffect(const QString &e);                     // K-28
-    bool setSource(const QString &s);                     // K-28
+    // ---------- actions ----------
+    void refresh(std::function<void()> done = nullptr);
+    void setBrightness(double b);
+    void setColor(const QColor &c);                       // (also "#rrggbb" through QColor::fromString)
+    void setEffect(const QString &e);
+    bool setSource(const QString &s);
     void setThemeCount(double n);
     void setColors(const QStringList &list);
     void setSpeed(double v);
     void setRange(double lo, double hi);
-    void grantPermission();                               // K-34, K-36
-    void revokePermission();                              // K-35, K-36
+    void grantPermission();
+    void revokePermission();
     bool permissionFilesSafe() const;                     // grant only runs files nobody else can have changed
-    QStringList permissionCommand(bool grant) const;      // the pkexec command line (also compared with the QML's)
+    QStringList permissionCommand(bool grant) const;      // the pkexec command line
     void flushSaves();
-    // Before quitting: back to the chosen static colour, pending writes done (K-25); then done (also at once)
+    // Before quitting: back to the chosen static colour, pending writes done; then done (also at once)
     void restoreForQuit(std::function<void()> done);
     // systemd-logind's PrepareForSleep (SleepWatch): the brightness before sleeping is kept, the fix after waking up
     // runs at once. Without logind the jump of the wall clock still finds a wake-up (wakeGap).
     void goingToSleep();
     void wokeUp();
 
-    // ---------- texts (K-39) ----------
+    // ---------- texts ----------
     QString kindText() const;
     QString infoText() const;
     QString supportText() const;
@@ -111,9 +111,9 @@ public:
     QString noPermissionText() const;
     QString statusText() const;
 
-    // ---------- the maths (pure, as in Keyboard.qml; also for the differential check) ----------
+    // ---------- the maths (pure) ----------
     QString colorValue(const QColor &c, double level) const;
-    QString frame(const QColor &c, double level) const;   // K-31
+    QString frame(const QColor &c, double level) const;
     static QColor mix(const QColor &a, const QColor &b, double f);
     static QColor mixHsv(const QColor &a, const QColor &b, double f);
     static QColor vivid(const QColor &c);
@@ -128,7 +128,7 @@ signals:
     void wrote(const QStringList &pathsAndValues, const QString &error);   // (tests: every batch, in order)
 
 private:
-    friend struct KeyboardProbe;                          // (tests/phase4_probe.cpp: sets the state the QML is given)
+    friend struct KeyboardProbe;                          // (tst_keyboard: reaches the recovery timers)
     void parse(const QString &text);
     void loadSaved();
     void queue(const QString &kind, const QString &value);
@@ -180,24 +180,24 @@ private:
     bool m_paused = false;
     int m_cycleIndex = 0, m_themeCount = 3;
 
-    // reads (K-18)
+    // reads
     QList<std::function<void()>> m_readWaiting, m_readCurrent;
     bool m_reading = false, m_readAgain = false;
-    // writes (K-22)
+    // writes
     std::optional<QString> m_pendingColor, m_pendingBrightness;
     bool m_frameInFlight = false;
     qint64 m_brightAt = 0;
     bool m_brightReading = false, m_wakeReading = false;
-    // after waking up (K-33): the brightness while awake (a read after the wake-up can't change it), and the last
+    // after waking up: the brightness while awake (a read after the wake-up can't change it), and the last
     // brightness_hw_changed seen (the module changes it only for the key, so an old "0" isn't the key this time)
     int m_awakeBrightness = 0, m_wakeFixed = 0;
     QString m_hwSeen;
     bool m_wakeVerified = true;
-    // recovery (K-26)
+    // recovery
     bool m_lostEffect = false, m_lightMissing = false;
     int m_recoverTries = 0;
-    // effects (K-31)
-    double m_t0 = 0;                                      // (a double, as the QML property: setSpeed keeps the phase)
+    // effects
+    double m_t0 = 0;                                      // (a double: setSpeed keeps the phase)
     QString m_lastFrame;
     qint64 m_lastAwake = 0;
     bool m_quitting = false;

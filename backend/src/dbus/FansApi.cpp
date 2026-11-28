@@ -261,7 +261,7 @@ std::optional<FanSt> FansApi::stFromClient(const QVariantMap &m, QString *why)
 }
 
 // Changes are refused once quitting has begun: nothing would be written any more, and a client must not be told it's
-// done (deliberate: the QML app had no such moment, it was gone)
+// done
 bool FansApi::changeRefused()
 {
     if (m_control.quitting()) {
@@ -300,7 +300,7 @@ VariantMapList FansApi::History() const
 QString FansApi::StatusText() const { return m_state.statusText(m_sensors.state().gpu()); }
 QString FansApi::ProfileList() const { return m_state.profileList(); }
 
-// (shell.qml's currentProfile / boostStatus of 0.5.x, the terminal's texts)
+// (the terminal's texts: solwind profile, solwind boost)
 QString FansApi::CurrentProfile() const
 {
     const QString n = m_state.activeName();
@@ -386,7 +386,7 @@ void FansApi::SetSafety(int celsius)
     if (changeRefused()) return;
     if (celsius < Settings::safetyMin || celsius > Settings::safetyMax)
         return usage(u"the safety limit is %1..%2 °C"_s.arg(Settings::safetyMin).arg(Settings::safetyMax));
-    m_control.setSafety(celsius);                          // used from the next status read on, as in the QML
+    m_control.setSafety(celsius);                          // used from the next status read on
     m_settings.setSafety(celsius);
 }
 
@@ -400,8 +400,8 @@ void FansApi::ApplyConfig(const QString &name)
 {
     if (changeRefused() || noService()) return;
     if (name.isEmpty()) return usage(u"no config name"_s);
-    if (name == m_fan.configId()) return;                 // already the one (UI-6)
-    // Only one of the listed configs, as the QML UI offered (deliberate): `nbfc config -s` also takes a file path,
+    if (name == m_fan.configId()) return;                 // already the one
+    // Only one of the listed configs: `nbfc config -s` also takes a file path,
     // and a config decides what NBFC writes to the embedded controller
     if (!configs().contains(name)) return usage(u"not a known config: %1"_s.arg(name));
     svc()->applyConfig(name);
