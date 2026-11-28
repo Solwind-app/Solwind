@@ -42,7 +42,7 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
         } else if (k == u"usb"_s) {
             usb.append({ at(1), at(2), at(3) });
         } else if (k == u"rule"_s && at(1) == u"etc"_s) {
-            if (rule.isEmpty()) rule = at(2) == u"legacy"_s ? u"etc-legacy"_s : at(2) == u"old"_s ? u"etc-old"_s : u"etc"_s;
+            if (rule.isEmpty()) rule = at(2) == u"legacy"_s ? u"etc-legacy"_s : u"etc"_s;
         } else if (k == u"rule"_s && at(1) == u"lib"_s) {
             ruleLib = u"lib"_s;
             if (at(2) == u"legacy"_s) libLegacy = true;
@@ -50,7 +50,6 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
     }
     r.ruleAt = rule.startsWith(u"etc"_s) ? u"etc"_s : ruleLib;
     r.ruleLegacy = rule == u"etc-legacy"_s || libLegacy;
-    r.ruleOld = rule == u"etc-old"_s;
 
     // Numbered zone lights of one driver are one keyboard too, never a single light (that would write one zone only)
     KbdCandidates c;

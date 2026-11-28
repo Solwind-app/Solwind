@@ -181,13 +181,9 @@ QString FanState::displayName(const ProfileEntry &p) const
     return p.builtin ? m_i18n.t(p.label) : p.name;
 }
 
-// Older versions saved the built-in profiles by their Turkish names (PR-3)
 QString FanState::activeId() const
 {
-    static const QHash<QString, QString> legacy{ { u"NBFC Otomatik"_s, u"auto"_s }, { u"Sessiz"_s, u"quiet"_s },
-                                                 { u"Dengeli"_s, u"balanced"_s }, { u"Performans"_s, u"performance"_s } };
-    const QString a = m_settings.activeOf(m_plugin.configId());
-    return legacy.value(a, a);
+    return m_settings.activeOf(m_plugin.configId());
 }
 
 QString FanState::activeName() const

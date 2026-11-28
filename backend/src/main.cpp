@@ -1,7 +1,7 @@
 // solwindd: Solwind's background service. Runs as the user (never as root), owns the D-Bus name solwind.Daemon.
-// Control mode (default): restores the saved fan settings and drives the fans through the NBFC plugin, with the
-// safety limit, max fan, profiles and the NBFC service actions; quitting hands the fans back. Observe mode
-// (--observe): reads only - no fan command, no settings write, no notification - so it can run next to the QML app.
+// Restores the saved fan settings and drives the fans through the fan plugin, with the safety limit, max fan,
+// profiles and the plugin's service actions; drives the keyboard light through the keyboard plugins; quitting hands
+// the fans back.
 #include "cli/CallClient.h"
 #include "core/Alerts.h"
 #include "core/CoreHost.h"
@@ -14,7 +14,6 @@
 #include "core/NoFanPlugin.h"
 #include "core/Notifier.h"
 #include "core/PluginLoader.h"
-#include "core/OldAppGuard.h"
 #include "core/Paths.h"
 #include "core/Sensors.h"
 #include "core/Settings.h"
@@ -70,35 +69,16 @@ int main(int argc, char **argv)
     cli.setApplicationDescription(u"Solwind background service (fans and keyboard light). Control it with: solwind"_s);
     cli.addHelpOption();
     cli.addVersionOption();
-    const QCommandLineOption observeOpt(u"observe"_s, u"Only read: never write to fans or settings (next to the QML app)."_s);
-    cli.addOption(observeOpt);
     cli.process(app);
-    const bool control = !cli.isSet(observeOpt);
 
     // Signals first: a stop request during start-up (systemd stopping it right away) must still end in a clean quit.
     // The handler only queues it; it is acted on once the event loop runs.
     UnixSignals signals_;
     SystemdWatchdog watchdog_;                    // (reads and clears systemd's variables before anything is started)
 
-    // Never drive the fans while a Solwind QML app of 0.5.x or older does (an upgrade while it runs, an old copy);
-    // checked again whenever a Quickshell instance starts (below)
-    if (control) {
-        const OldAppGuard::Result old = OldAppGuard::findNow();
-        if (!old.ok) {
-            std::fprintf(stderr, "solwindd: could not check whether the QML Solwind app runs (%s); try again, or start "
-                                 "solwindd with --observe\n", qPrintable(old.error));
-            return Error;
-        }
-        if (!old.path.isEmpty()) {
-            std::fprintf(stderr, "solwindd: the QML Solwind app runs (%s) and drives the fans; quit it first, or start "
-                                 "solwindd with --observe\n", qPrintable(old.path));
-            return AlreadyRunning;
-        }
-    }
-
     const Paths paths = Paths::fromEnvironment();
     Settings settings(paths.settingsDir);
-    const bool loaded = settings.load(control);
+    const bool loaded = settings.load();
 
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) {
@@ -135,25 +115,20 @@ int main(int argc, char **argv)
     fans.cpuTemp = [&] { return sensors.state().cpu(); };
     fans.setSafety(std::isfinite(settings.safety()) ? settings.safety() : 90);
     FanState fanState(fan, fans, settings, i18n, notifier);
-    // Notifications only in control mode: in observe mode the QML app next to it sends its own
-    std::optional<Alerts> alerts;
-    if (control) {
-        alerts.emplace(fan, fans, i18n, notifier);
-        alerts->sensorCpu = [&] { return sensors.state().cpu(); };
-        alerts->sensorGpu = [&] { return sensors.state().gpu(); };
-    }
+    Alerts alerts(fan, fans, i18n, notifier);
+    alerts.sensorCpu = [&] { return sensors.state().cpu(); };
+    alerts.sensorGpu = [&] { return sensors.state().gpu(); };
     SampleHistory history;
-    KeyboardController keyboard(paths, settings, i18n, control);
+    KeyboardController keyboard(paths, settings, i18n);
     keyboard.setPlugins(plugins.keyboardPlugins());
     SleepWatch sleep(QDBusConnection::systemBus());
     QObject::connect(&sleep, &SleepWatch::goingToSleep, &keyboard, &KeyboardController::goingToSleep);
     QObject::connect(&sleep, &SleepWatch::wokeUp, &keyboard, &KeyboardController::wokeUp);
     KeyboardApi keyboardApi(keyboard, i18n);
     DaemonApi api(paths, settings, i18n, loaded, &hints);
-    api.controlMode = control;
     api.loader = &plugins;
     SensorsApi sensorsApi(sensors);
-    FansApi fansApi(fan, fanPluginId, sensors, history, fans, fanState, i18n, settings, control);
+    FansApi fansApi(fan, fanPluginId, sensors, history, fans, fanState, i18n, settings);
     // The objects first, then the name: a client that sees the name can call them right away
     const struct { const char *path; QObject *obj; } objects[] = {
         { DaemonApi::objectPath, &api }, { SensorsApi::path, &sensorsApi }, { FansApi::path, &fansApi },
@@ -177,26 +152,23 @@ int main(int argc, char **argv)
                      qPrintable(bus.lastError().message()));
         return Error;
     }
-    // The only solwindd from here on: what the unit runs after it has gone (only what this fan plugin needs; in observe
-    // mode nothing, the app next to it drives the fans)
+    // The only solwindd from here on: what the unit runs after it has gone (only what this fan plugin needs).
     // Without it a crash would leave the fans at their last manual speed, so they aren't taken over at all
     QString handBackError;
-    if (!HandBack::record(control ? fan.handBackCommand() : QStringList(), &handBackError)) {
-        std::fprintf(stderr, "solwindd: the fans' hand-back after a crash couldn't be recorded (%s)%s\n",
-                     qPrintable(handBackError), control ? "; not starting, so the fans stay with the firmware" : "");
-        if (control) return Error;
+    if (!HandBack::record(fan.handBackCommand(), &handBackError)) {
+        std::fprintf(stderr, "solwindd: the fans' hand-back after a crash couldn't be recorded (%s); not starting, so "
+                             "the fans stay with the firmware\n", qPrintable(handBackError));
+        return Error;
     }
     // A plugin's command can change while it runs (the driver came back as another hwmon<n>): recorded again
-    recordedHandBack = control ? fan.handBackCommand() : QStringList();
-    if (control) {
-        QObject::connect(&fan, &FanPlugin::changed, &app, [&] {
-            const QStringList now = fan.handBackCommand();
-            if (now == recordedHandBack) return;
-            QString why;
-            if (HandBack::record(now, &why)) recordedHandBack = now;
-            else std::fprintf(stderr, "solwindd: the fans' new hand-back couldn't be recorded (%s)\n", qPrintable(why));
-        });
-    }
+    recordedHandBack = fan.handBackCommand();
+    QObject::connect(&fan, &FanPlugin::changed, &app, [&] {
+        const QStringList now = fan.handBackCommand();
+        if (now == recordedHandBack) return;
+        QString why;
+        if (HandBack::record(now, &why)) recordedHandBack = now;
+        else std::fprintf(stderr, "solwindd: the fans' new hand-back couldn't be recorded (%s)\n", qPrintable(why));
+    });
 
     // ---------- quitting (QT-1..QT-3) ----------
     // However it is asked for: pending settings written, nothing written to the fans any more, the fans Solwind drives
@@ -227,8 +199,7 @@ int main(int argc, char **argv)
         // are done
         auto left = std::make_shared<int>(2);
         auto oneDone = [&, left] { if (--*left == 0) QCoreApplication::exit(exitCode); };
-        // (stepping aside for the QML app: the light is its now, nothing is written into its start)
-        keyboard.restoreForQuit(oneDone, code != AlreadyRunning);
+        keyboard.restoreForQuit(oneDone);
         fans.quit([&, oneDone](const FanController::QuitResult &r) {
             if (r.handBackFailed) {
                 // Nothing watches the temperature after this but the config's critical limit: said even with
@@ -264,21 +235,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "solwindd: %s, quitting\n", qPrintable(why));
         quit(Error);
     });
-    OldAppGuard oldApp;
-    if (control) {
-        QObject::connect(&oldApp, &OldAppGuard::found, &app, [&](const QString &p) {
-            std::fprintf(stderr, "solwindd: a Solwind app of 0.5.x or older started (%s) and drives the fans: handing "
-                                 "them back to it and quitting\n", qPrintable(p));
-            quit(AlreadyRunning);
-        });
-        QObject::connect(&oldApp, &OldAppGuard::checkFailed, &app, [&](const QString &why) {
-            std::fprintf(stderr, "solwindd: a Quickshell instance started and it could not be checked whether it is an "
-                                 "old Solwind app (%s); carrying on\n", qPrintable(why));
-        });
-        oldApp.start();
-    }
-
-    // ---------- reading, and (control mode) driving ----------
+    // ---------- reading and driving ----------
     PropertyPublisher sensorsProps(bus, QString::fromLatin1(SensorsApi::path), u"solwind.Sensors"_s, &sensorsApi);
     PropertyPublisher fansProps(bus, QString::fromLatin1(FansApi::path), u"solwind.Fans"_s, &fansApi);
     PropertyPublisher keyboardProps(bus, QString::fromLatin1(KeyboardApi::path), u"solwind.Keyboard"_s, &keyboardApi);
@@ -291,11 +248,11 @@ int main(int argc, char **argv)
         const bool window = hints.has(u"window"_s);
         fan.setFast(window || fans.controlling());
         sensors.setFast(window || fans.controlling());
-        sensors.setActive(hints.has(u"fans"_s) || fans.needsSensors() || (control && settings.notifyOn(u"enabled"_s)));
+        sensors.setActive(hints.has(u"fans"_s) || fans.needsSensors() || settings.notifyOn(u"enabled"_s));
     };
     QObject::connect(&hints, &ClientHints::changed, &app, pace);
     QObject::connect(&sensors, &Sensors::changed, &app, [&] {
-        if (alerts) alerts->update();
+        alerts.update();
         sensorsProps.publish();
         fansProps.publish();
     });
@@ -309,25 +266,21 @@ int main(int argc, char **argv)
         keyboardProps.publish();
         daemonProps.publish();
     });
-    if (control) {
-        // Another config: the old one's settings don't belong to these fans (CF-1); the new one's are restored on the
-        // next read. Emitted inside the status read, before the fans are taken over (N-8, N-14).
-        QObject::connect(&fan, &FanPlugin::configIdChanged, &app, [&] { fans.forgetFans(); fanState.unrestore(); });
-    }
+    // Another config: the old one's settings don't belong to these fans (CF-1); the new one's are restored on the
+    // next read. Emitted inside the status read, before the fans are taken over (N-8, N-14).
+    QObject::connect(&fan, &FanPlugin::configIdChanged, &app, [&] { fans.forgetFans(); fanState.unrestore(); });
     QObject::connect(&fan, &FanPlugin::statusRead, &app, [&](bool ok) {
         if (ok) {
             // N-12: max fan's end, the loop, the graph; the saved settings right after (the QML's Qt.callLater)
-            if (control) {
-                fans.checkBoost();
-                fans.control();
-            }
+            fans.checkBoost();
+            fans.control();
             QList<double> speeds;
             for (const auto &f : fan.fans()) speeds << f.current;
             const auto &s = history.record(QDateTime::currentMSecsSinceEpoch(), fan.temp(), sensors.state().gpu(), speeds);
             emit fansApi.Sampled(FansApi::sampleMap(s.t, s.cpu, s.gpu, s.fan));
-            if (control) QTimer::singleShot(0, &fanState, [&] { if (!fans.quitting()) fanState.restore(); });
+            QTimer::singleShot(0, &fanState, [&] { if (!fans.quitting()) fanState.restore(); });
         }
-        if (alerts) alerts->update();
+        alerts.update();
         fansProps.publish();
     });
     api.extraStatus = [&] {
@@ -341,8 +294,8 @@ int main(int argc, char **argv)
     keyboard.start();
     watchdog_.start();
 
-    std::fprintf(stderr, "solwindd %s started, %s mode (settings: %s%s)\n", SOLWIND_VERSION, control ? "control" : "observe",
-                 qPrintable(settings.path()), loaded ? "" : ", not read: defaults");
+    std::fprintf(stderr, "solwindd %s started (settings: %s%s)\n", SOLWIND_VERSION, qPrintable(settings.path()),
+                 loaded ? "" : ", not read: defaults");
     const int rc = app.exec();
     settings.flush();
     if (bus.isConnected()) bus.unregisterService(name);

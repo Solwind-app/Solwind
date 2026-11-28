@@ -277,10 +277,10 @@ private slots:
     void watchTopics()
     {
         std::unique_ptr<QProcess> p;
-        startAndWait(p, { u"--observe"_s });
+        startAndWait(p);
         QDBusInterface api(service, path, service);
         auto status = [&] { return QDBusReply<QVariantMap>(api.call(u"Status"_s)).value(); };
-        QCOMPARE(status().value(u"mode"_s).toString(), u"observe"_s);
+        QCOMPARE(status().value(u"mode"_s).toString(), u"control"_s);
         QCOMPARE(status().value(u"nbfcPollMs"_s).toInt(), 5000);
         QCOMPARE(status().value(u"sensorsFast"_s).toBool(), false);
         const QDBusMessage bad = api.call(u"Watch"_s, u"bogus"_s);
@@ -467,9 +467,10 @@ private slots:
         expectCleanExit(*p);
     }
 
-    void observeModeWritesNothing()
+    void nothingWrittenUnasked()
     {
-        // Whatever ran in these tests: no command that changes NBFC, and no settings file
+        // Whatever ran in these tests (no saved settings, no change asked for): no command that changes NBFC, and no
+        // settings file
         const QByteArray c = m_world.calls();
         QVERIFY(c.contains("systemctl is-enabled nbfc_service"));   // the daemons' calls are in this log
         QVERIFY2(!c.contains("nbfc set") && !c.contains("nbfc start") && !c.contains("nbfc stop")

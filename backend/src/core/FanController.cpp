@@ -149,18 +149,20 @@ void FanController::control()
         if (std::isfinite(H) && H >= m_safety) m_hot.insert(i, true);
         else if (std::isfinite(H) && H < m_safety - safetyHyst) m_hot.insert(i, false);
         if (m_hot.value(i, false) != wasHot) hotChanged = true;
-        if (m_hot.value(i, false)) { pct = 100; m_level.insert(i, 100); }
-        else if (st.mode == 1) { pct = st.fixed * 100; m_level.remove(i); }
-        else if (std::isfinite(T)) { pct = curveLevel(i, st, T); m_level.insert(i, pct); m_noTempSince.remove(i); }
+        // No temperature: a moment is normal (a read in between); for longer a curve can't follow the heat and the
+        // safety limit can't act, so the fan runs at full speed (a Fixed fan too: nothing would notice it overheat)
+        const double needed = st.mode == 1 ? H : T;
+        bool noTempLong = false;
+        if (std::isfinite(needed)) m_noTempSince.remove(i);
         else {
-            // No temperature for a curve: a moment is normal (a read in between), for longer the fan can't follow the
-            // heat, so it runs at full speed rather than stay at its last level
             const qint64 since = m_noTempSince.value(i, -1);
-            if (since < 0 || t < since) { m_noTempSince.insert(i, t); continue; }
-            if (t - since < noTempMs) continue;
-            pct = 100;
-            m_level.insert(i, 100);
+            if (since < 0 || t < since) m_noTempSince.insert(i, t);
+            else noTempLong = t - since >= noTempMs;
         }
+        if (m_hot.value(i, false) || noTempLong) { pct = 100; m_level.insert(i, 100); }
+        else if (st.mode == 1) { pct = st.fixed * 100; m_level.remove(i); }
+        else if (std::isfinite(T)) { pct = curveLevel(i, st, T); m_level.insert(i, pct); }
+        else continue;                                    // (a curve keeps its last level for that moment)
         if (!std::isfinite(pct)) continue;
         const int p = int(std::max(0.0, std::min(100.0, js::round(pct))));
         const auto sent = m_lastSent.constFind(i);

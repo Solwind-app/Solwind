@@ -154,14 +154,14 @@ PageBase {
                     id: safetyRow
                     icon: "local_fire_department"
                     label: I18n.t("Safety limit (Fixed/Curve fans go to 100% above it)")
-                    value: (Nbfc.safety - 70) / 30
-                    readout: Math.round(70 + value * 30) + "°C"
-                    onMoved: v => { Nbfc.safety = Math.round(70 + v * 30); Settings.setSafety(Nbfc.safety) }
+                    value: (Nbfc.safety - 70) / 25
+                    readout: Math.round(70 + value * 25) + "°C"
+                    onMoved: v => { Nbfc.safety = Math.round(70 + v * 25); Settings.setSafety(Nbfc.safety) }
                 }
                 // The slider loses its binding once dragged
                 Connections {
                     target: Nbfc
-                    function onSafetyChanged() { safetyRow.value = (Nbfc.safety - 70) / 30 }
+                    function onSafetyChanged() { safetyRow.value = (Nbfc.safety - 70) / 25 }
                 }
             }
         }

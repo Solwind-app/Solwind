@@ -1,9 +1,8 @@
 // solwindd in control mode, end to end: the process on a private D-Bus session (dbus-run-session), the fake nbfc,
 // a fake notification server in this test process. Restoring saved settings, the D-Bus control methods and their
-// errors, max fan, quitting (D-Bus, SIGTERM) with the fans handed back, observe mode refusing writes, the guard
-// against the QML app (TRANSITION), notifications (NT-2, NT-3, NT-7, QT-3). Nothing real is touched.
+// errors, max fan, quitting (D-Bus, SIGTERM) with the fans handed back, notifications (NT-2, NT-3, NT-7, QT-3).
+// Nothing real is touched.
 #include "TestEnv.h"
-#include "core/OldAppGuard.h"
 #include "dbus/DBusUtil.h"
 #include "dbus/DaemonApi.h"
 
@@ -206,7 +205,7 @@ private slots:
     }
     // A crash: the fans stay where solwindd left them until the systemd unit runs `solwindd --hand-back`, which runs
     // what the fan plugin recorded at start (NBFC: nbfc set -a). Not after exit 3, not from a file others could change;
-    // without a fan plugin, or in observe mode, nothing is recorded and nothing is run.
+    // without a fan plugin nothing is recorded and nothing is run.
     void handBackAfterACrash()
     {
         const QString file = runtime + u"/solwind/fan-hand-back"_s;
@@ -252,16 +251,6 @@ private slots:
         const qsizetype calls = w->calls().count("nbfc set");
         QCOMPARE(handBack(), 0);
         QCOMPARE(w->calls().count("nbfc set"), calls);
-        // Observe mode records nothing either (the app next to it drives the fans)
-        w->pluginPath = QStringLiteral(PLUGINS_DIR);
-        startAndWait(p);
-        QVERIFY(QFile::exists(file));
-        QVERIFY(signalProcess(*p, SIGTERM));
-        expectExit(*p, 0);
-        startAndWait(p, { u"--observe"_s });
-        QVERIFY(!QFile::exists(file));
-        QVERIFY(signalProcess(*p, SIGTERM));
-        expectExit(*p, 0);
     }
     void controlMethods()
     {
@@ -308,6 +297,8 @@ private slots:
         QCOMPARE(call(u"SetBoost"_s, { qlonglong(0) }).type(), QDBusMessage::ReplyMessage);
         QTRY_VERIFY_WITH_TIMEOUT(!fanIs(0, false, 100), 6000);
         QCOMPARE(call(u"SetSafety"_s, { 69 }).errorName(), u"solwind.Error.Usage"_s);
+        QCOMPARE(call(u"SetSafety"_s, { 96 }).errorName(), u"solwind.Error.Usage"_s);
+        QCOMPARE(call(u"SetSafety"_s, { 95 }).type(), QDBusMessage::ReplyMessage);
         QCOMPARE(call(u"SetSafety"_s, { 80 }).type(), QDBusMessage::ReplyMessage);
         QCOMPARE(prop(u"Safety"_s).toDouble(), 80.0);
         // Refused while NBFC is read-only
@@ -390,97 +381,6 @@ private slots:
         QCOMPARE(d.value(u"ui"_s).toObject(), (QJsonObject{ { u"tray"_s, false }, { u"lang"_s, u"tr"_s } }));
         QCOMPARE(d.value(u"notify"_s).toObject(), (QJsonObject{ { u"profile"_s, false } }));
     }
-    void observeRefusesAndWritesNothing()
-    {
-        settings("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");
-        std::unique_ptr<QProcess> p;
-        startAndWait(p, { u"--observe"_s });
-        QTRY_VERIFY_WITH_TIMEOUT(prop(u"Running"_s).toBool(), 6000);
-        QCOMPARE(dprop(u"Mode"_s).toString(), u"observe"_s);    // (the UI says so)
-        QTest::qWait(1500);
-        QCOMPARE(call(u"SetFan"_s, { 0, st(1, 0.3) }).errorName(), u"solwind.Error.Observe"_s);
-        QCOMPARE(call(u"ApplyProfile"_s, { u"quiet"_s, false }).errorName(), u"solwind.Error.Observe"_s);
-        QCOMPARE(call(u"StopService"_s).errorName(), u"solwind.Error.Observe"_s);
-        // NBFC goes away: the QML app next to it says so, not this one
-        QCOMPARE(w->run(u"nbfc"_s, { u"stop"_s }), 0);
-        QTRY_VERIFY_WITH_TIMEOUT(!prop(u"Running"_s).toBool(), 12000);
-        QTest::qWait(1000);
-        QVERIFY(signalProcess(*p, SIGTERM));
-        expectExit(*p, 0);
-        QVERIFY2(!w->calls().contains("nbfc set"), w->calls().constData());   // the saved 40% was not applied
-        QVERIFY(notes.sent.isEmpty());                          // no notifications either
-    }
-    void refusesToStartNextToTheQmlApp()
-    {
-        // (an old app in the fake world: a real /usr/local/share/solwind may be the client UI of 1.0 by now)
-        w->write(u"old/solwind/shell.qml"_s, "//@ pragma AppId solwind\nimport Quickshell\n");
-        w->write(u"qs-list.json"_s, u"[{\"config_path\": \"%1/old/solwind/shell.qml\", \"pid\": 1}]"_s.arg(w->cct()).toUtf8());
-        settings("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");
-        auto p = start();
-        QVERIFY(p->waitForFinished(8000));
-        QCOMPARE(p->exitCode(), 3);
-        QVERIFY(!w->calls().contains("nbfc"));                  // didn't even read
-        auto o = start({ u"--observe"_s });                     // observe mode may run next to it
-        QVERIFY(o->waitForStarted(3000));
-        QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
-        QVERIFY(signalProcess(*o, SIGTERM));
-        expectExit(*o, 0);
-    }
-    void knowsTheQmlAppByItsAppId()
-    {
-        // In a folder of any name (a clone called Ccenter-Caelestia); Caelestia's own shell next to it is no reason
-        w->write(u"Ccenter-Caelestia/shell.qml"_s, "//@ pragma AppId ccenter\nimport Quickshell\n");
-        w->write(u"caelestia/shell.qml"_s, "//@ pragma UseQApplication\nimport Quickshell\n");
-        const QString list = u"[{\"config_path\": \"%1/caelestia/shell.qml\", \"pid\": 5}, {\"config_path\": \"%1/Ccenter-Caelestia/shell.qml\", \"pid\": 6}]"_s.arg(w->cct());
-        w->write(u"qs-list.json"_s, list.toUtf8());
-        auto p = start();
-        QVERIFY(p->waitForFinished(8000));
-        QCOMPARE(p->exitCode(), 3);
-        w->write(u"qs-list.json"_s, u"[{\"config_path\": \"%1/caelestia/shell.qml\", \"pid\": 5}]"_s.arg(w->cct()).toUtf8());
-        std::unique_ptr<QProcess> q;
-        startAndWait(q);                                        // Caelestia alone: starts
-        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
-        expectExit(*q, 0);
-    }
-    void startsNextToTheClientUi()
-    {
-        // The UI as solwindd's client (phase 5) has the marker line: no reason to step aside, even in a folder called
-        // solwind with the app's AppId. The same file without it is still the QML app.
-        const QByteArray client = "//@ pragma AppId solwind\n// solwindd-client: drives nothing itself\nimport Quickshell\n";
-        w->write(u"solwind/shell.qml"_s, client);
-        w->write(u"solwind/services/Nbfc.qml"_s, "pragma Singleton\nimport Quickshell\nimport QtQuick\nimport Solwind\n");
-        w->write(u"qs-list.json"_s, u"[{\"config_path\": \"%1/solwind/shell.qml\", \"pid\": 7}]"_s.arg(w->cct()).toUtf8());
-        std::unique_ptr<QProcess> q;
-        startAndWait(q);
-        QDBusInterface api(service, u"/solwind"_s, service);
-        QCOMPARE(QDBusReply<QVariantMap>(api.call(u"Status"_s)).value().value(u"mode"_s).toString(), u"control"_s);
-        // The marker must be the line itself: indented or later than the first 4096 bytes it doesn't count
-        QVERIFY(!OldAppGuard::isQmlApp(w->cct() + u"/solwind/shell.qml"_s));
-        w->write(u"other/shell.qml"_s, "//@ pragma AppId solwind\n  // solwindd-client: x\n");
-        QVERIFY(OldAppGuard::isQmlApp(w->cct() + u"/other/shell.qml"_s));
-        w->write(u"late/shell.qml"_s, "//@ pragma AppId solwind\n" + QByteArray(4100, ' ') + "\n// solwindd-client: x\n");
-        QVERIFY(OldAppGuard::isQmlApp(w->cct() + u"/late/shell.qml"_s));
-        // The marker next to the old services (a half-copied install), or with none, is still the QML app
-        w->write(u"half/solwind/shell.qml"_s, client);
-        w->write(u"half/solwind/services/Nbfc.qml"_s, "pragma Singleton\nimport Quickshell\nimport Quickshell.Io\nimport QtQuick\nimport qs.utils\n");
-        QVERIFY(OldAppGuard::isQmlApp(w->cct() + u"/half/solwind/shell.qml"_s));
-        w->write(u"bare/solwind/shell.qml"_s, client);
-        QVERIFY(OldAppGuard::isQmlApp(w->cct() + u"/bare/solwind/shell.qml"_s));
-        // An old copy starting next to it is still found: the daemon steps aside
-        w->write(u"old/solwind/shell.qml"_s, "//@ pragma AppId solwind\nimport Quickshell\n");
-        w->write(u"qs-list.json"_s, u"[{\"config_path\": \"%1/solwind/shell.qml\", \"pid\": 7}, {\"config_path\": \"%1/old/solwind/shell.qml\", \"pid\": 8}]"_s
-                                        .arg(w->cct()).toUtf8());
-        FakeWorld::writeAt(runtime + u"/quickshell/by-id/n3wqshell/log.qslog"_s, "");   // (its Quickshell entries)
-        expectExit(*q, 3);
-    }
-    void noStartWhenItCantTell()
-    {
-        w->write(u"qs-fail"_s, "");
-        auto p = start();
-        QVERIFY(p->waitForFinished(8000));
-        QCOMPARE(p->exitCode(), 1);                             // fails safe (and is restarted by a service)
-        QVERIFY(!w->calls().contains("nbfc"));
-    }
     void refusesChangesWhileQuitting()
     {
         settings("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");
@@ -548,41 +448,6 @@ private slots:
             QCOMPARE(r.errorMessage(), why);
         }
         QVERIFY(!w->calls().contains("nbfc set"));              // none of them reached the fans
-        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
-        expectExit(*p, 0);
-    }
-    void stepsAsideWhenTheQmlAppStarts_data()
-    {
-        QTest::addColumn<QString>("entry");
-        QTest::newRow("new by-pid link") << u"by-pid/23456"_s;
-        QTest::newRow("pid of a stale link: only by-id") << u"by-id/x7k2qochnt/log.qslog"_s;
-    }
-    void stepsAsideWhenTheQmlAppStarts()
-    {
-        QFETCH(QString, entry);
-        settings("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");
-        std::unique_ptr<QProcess> p;
-        startAndWait(p);
-        QTRY_VERIFY_WITH_TIMEOUT(fanIs(0, false, 40), 8000);
-        // The QML app starts: Quickshell makes its entries, and qs list shows it
-        w->write(u"qs-list.json"_s, "[{\"config_path\": \"/home/u/dev/Ccenter/shell.qml\", \"pid\": 2}]");
-        FakeWorld::writeAt(runtime + u"/quickshell/"_s + entry, "");
-        expectExit(*p, 3);
-        QVERIFY(fanIs(0, true));                                // handed back to it
-    }
-    // Since 1.0: a check that fails later (qs list broken) is only reported; fan control goes on
-    void carriesOnWhenALaterCheckFails()
-    {
-        settings("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");
-        std::unique_ptr<QProcess> p;
-        startAndWait(p);
-        QTRY_VERIFY_WITH_TIMEOUT(fanIs(0, false, 40), 8000);
-        w->write(u"qs-fail"_s, "");
-        FakeWorld::writeAt(runtime + u"/quickshell/by-id/brokenqs/log.qslog"_s, "");
-        QTest::qWait(6000);                                     // (3 tries, a second apart)
-        QCOMPARE(p->state(), QProcess::Running);
-        QVERIFY(nameOwned() && fanIs(0, false, 40));
-        QFile::remove(w->cct() + u"/qs-fail"_s);
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
     }
@@ -654,18 +519,6 @@ private slots:
         QCOMPARE(r.errorMessage(), u"No write permission: Keyboard tab > 'Grant permission' (or: sudo make udev)"_s);
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
-        // Observe mode: nothing changes, nothing is written
-        QVERIFY(QDir(d).removeRecursively());
-        const QString d2 = kbdLight();
-        settings("{\"kbd\": {\"color\": \"#0000ff\"}}");
-        startAndWait(p, { u"--observe"_s });
-        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
-        QCOMPARE(kcall(u"SetColor"_s, { u"#00ff00"_s }).errorName(), u"solwind.Error.Observe"_s);
-        QTest::qWait(300);
-        QCOMPARE(content(d2 + u"/multi_intensity"_s), u"10 20 30"_s);
-        QVERIFY(signalProcess(*p, SIGTERM));
-        expectExit(*p, 0);
-        QCOMPARE(content(d2 + u"/multi_intensity"_s), u"10 20 30"_s);
     }
     void notificationsFromTheDaemon()
     {

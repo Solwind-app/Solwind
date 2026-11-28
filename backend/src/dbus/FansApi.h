@@ -17,8 +17,8 @@ class SampleHistory;
 // D-Bus: /solwind/Fans, interface solwind.Fans - NBFC's state, the configs, the graph's history, and (control mode)
 // the fans' settings, profiles, max fan, the safety limit and the NBFC service actions. Changes come as
 // PropertiesChanged; every new graph sample also as Sampled.
-// Errors: solwind.Error.Usage (a wrong argument: exit 2 in the terminal), solwind.Error.Failed (refused now: exit 1),
-// solwind.Error.Observe (the daemon only reads, it doesn't drive fans). Messages are in the UI language.
+// Errors: solwind.Error.Usage (a wrong argument: exit 2 in the terminal), solwind.Error.Failed (refused now: exit 1).
+// Messages are in the UI language.
 class FansApi : public QObject, protected QDBusContext
 {
     Q_OBJECT
@@ -68,7 +68,7 @@ public:
     static constexpr const char *path = "/solwind/Fans";
     // fan: the active fan plugin (NoFanPlugin if none is installed), pluginId its plugin's id ("" = none)
     FansApi(FanPlugin &fan, const QString &pluginId, const Sensors &sensors, const SampleHistory &history, FanController &control,
-            FanState &state, const I18n &i18n, Settings &settings, bool controlMode, QObject *parent = nullptr);
+            FanState &state, const I18n &i18n, Settings &settings, QObject *parent = nullptr);
 
     QString plugin() const { return m_pluginId; }
     bool hasService() const;
@@ -131,7 +131,7 @@ public slots:
     Q_SCRIPTABLE void RemoveProfile(const QString &name);    // a user profile, by its exact name
     // Max fan: minutes > 0 for that long, < 0 until turned off, 0 off (always possible)
     Q_SCRIPTABLE void SetBoost(qlonglong minutes);
-    Q_SCRIPTABLE void SetSafety(int celsius);                // 70..100
+    Q_SCRIPTABLE void SetSafety(int celsius);                // 70..95
 
     // NBFC service actions: they ask for the admin password (pkexec) and run in the background; Message / AdminBusy
     // follow them
@@ -160,5 +160,4 @@ private:
     FanState &m_state;
     const I18n &m_i18n;
     Settings &m_settings;
-    bool m_controlMode;
 };

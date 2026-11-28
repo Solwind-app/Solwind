@@ -306,6 +306,25 @@ private slots:
         QVERIFY(r.c.hot(0));
         QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
     }
+    // A Fixed fan with no temperature at all for 15 s: nothing would notice it overheat, so full speed; its setting
+    // again once one is read
+    void fixedWithNoTemperatureForLong()
+    {
+        Rig r(1);
+        r.p.autoFinish = true;
+        r.temp(NaN);
+        r.p.driverTemp = NaN;
+        r.c.applyTarget(0, fixedSt(0.3));
+        QCOMPARE(r.p.log.last(), u"spd 0 30"_s);
+        r.t += 14000; r.round();
+        QCOMPARE(r.p.log.last(), u"spd 0 30"_s);              // a moment: its setting
+        r.t += 2000; r.round();
+        QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+        r.temp(50); r.round();
+        QCOMPARE(r.p.log.last(), u"spd 0 30"_s);
+        r.temp(NaN); r.t += 1000; r.round();                  // the 15 s start again
+        QCOMPARE(r.p.log.last(), u"spd 0 30"_s);
+    }
     void safetyWatchesTheGpuEvenForCpuCurves()
     {
         Rig r(1);

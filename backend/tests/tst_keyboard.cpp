@@ -1,7 +1,7 @@
 // KeyboardController against fake /sys trees (SPEC.md §16): the colour restored at start (K-15, K-16), writing (colour
 // first, then brightness; turning a dark light on; the brightness read again after Fn; no permission, K-20..K-22),
 // effects only where tested (K-12, K-27), a write error stopping the effect and the recovery (K-24, K-26), the fix
-// after waking up (K-33), quitting (K-25), observe mode, the permission actions (K-34..K-36, never run: the fake pkexec
+// after waking up (K-33), quitting (K-25), a read-only controller, the permission actions (K-34..K-36, never run: the fake pkexec
 // only logs), one read at a time (K-18), the theme's colours following Caelestia's scheme, a light no plugin takes.
 // The plugins: HP's three, and one of the tests' own. Real threads and timers.
 #include "HpWmiKeyboard.h"
@@ -495,7 +495,7 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(content(d + u"/brightness"_s), u"200"_s, 5000);
     }
 
-    // ---------- quitting, observe mode ----------
+    // ---------- quitting, read-only ----------
     void quitGoesBackToTheStaticColour()
     {
         const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
@@ -513,7 +513,7 @@ private slots:
         QCOMPARE(frames.count(), 0);                             // nothing written after it
         QCOMPARE(settings->kbd().effect, u"breathing"_s);        // the effect resumes on the next start
     }
-    void observeWritesNothing()
+    void readOnlyWritesNothing()
     {
         const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
         saved("{\"effect\": \"static\", \"color\": \"#ff0000\"}");   // (a light that is on: the start would write it)

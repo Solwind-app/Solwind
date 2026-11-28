@@ -67,7 +67,7 @@ public:
     QString path() const { return m_path; }
     // Reads the file (blocking). false: missing or not valid JSON (defaults are used, the file isn't touched until a
     // change is saved; an unreadable file is kept as settings.json.bad then)
-    bool load(bool keepNewerCopy = true);   // keepNewerCopy false (observe mode): nothing is written, not even that copy
+    bool load();
     const QJsonObject &data() const { return m_data; }
 
     // ---------- validation (SPEC.md ST-4, PR-2) ----------
@@ -84,7 +84,9 @@ public:
     bool uiOn(const QString &key) const;          // ui.<key>, default on
     QString uiLang() const;                       // "tr" | "en" | "" (follow the system)
     KbdSettings kbd() const;
-    double safety() const;                        // 70..100, NaN if not set or invalid
+    // The safety limit a user may choose (°C). At most 95: above it the limit would hardly ever act
+    static constexpr int safetyMin = 70, safetyMax = 95;
+    double safety() const;                        // safetyMin..safetyMax, NaN if not set or invalid
 
     // ---------- writing ----------
     void setFan(const QString &configId, int fan, const FanSt &st);

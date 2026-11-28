@@ -154,15 +154,9 @@ QString KeyboardScan::scan(const Paths &paths)
     }
 
     const QByteArray f = enc(paths.udev(QStringLiteral("/etc/udev/rules.d/90-solwind.rules")));
-    const QByteArray o = enc(paths.udev(QStringLiteral("/etc/udev/rules.d/90-ccenter.rules")));
-    if (legacyRule(f) || legacyRule(o)) out << "rule|etc|legacy";
-    else if (isFile(o)) out << "rule|etc|old";
+    if (legacyRule(f)) out << "rule|etc|legacy";
     else if (isFile(f)) out << "rule|etc|current";
-    for (const char *l : { "/usr/lib/udev/rules.d/90-solwind.rules", "/usr/lib/udev/rules.d/90-ccenter.rules",
-                           "/usr/local/lib/udev/rules.d/90-ccenter.rules" }) {
-        const QByteArray p = enc(paths.udev(QString::fromLatin1(l)));
-        if (!isFile(p)) continue;
-        out << (legacyRule(p) ? "rule|lib|legacy" : "rule|lib");
-    }
+    const QByteArray l = enc(paths.udev(QStringLiteral("/usr/lib/udev/rules.d/90-solwind.rules")));
+    if (isFile(l)) out << (legacyRule(l) ? "rule|lib|legacy" : "rule|lib");
     return QString::fromUtf8(out.join('\n') + '\n');
 }

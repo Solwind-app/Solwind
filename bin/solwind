@@ -7,15 +7,12 @@
 # <this script's folder>/.. (a source checkout, built with `make` into <checkout>/build); <prefix>/share/solwind and
 # <prefix>/lib/solwind (make install: /usr/local/bin -> /usr/local/share/solwind, /usr/local/lib/solwind);
 # /usr/share/solwind and /usr/lib/solwind.
-# Exit codes: 0 done, 1 error, 2 wrong usage, 3 not started (it already runs, or an old Solwind app drives the fans),
-# 4 not running.
+# Exit codes: 0 done, 1 error, 2 wrong usage, 3 not started (it already runs), 4 not running.
 
 set -u
 
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}
-# Solwind was called Ccenter before 0.4.0: until the first start copies its settings over, the old file is read
 settings=$cfg/solwind/settings.json
-[ -e "$settings" ] || settings=$cfg/ccenter/settings.json
 
 # Message language: SOLWIND_LANG, else the language chosen in the app (settings.json), else the system locale
 lang=${SOLWIND_LANG:-}
@@ -177,34 +174,20 @@ unit_ours() {
     esac
     return 1
 }
-# Coming from Ccenter (the old name, before 0.4.0): before the first start its settings are copied over once. A copy,
-# not a move: the old file stays where it was. solwindd reads only the new file.
-copy_old_settings() {
-    if [ -e "$cfg/solwind/settings.json" ] || [ ! -f "$cfg/ccenter/settings.json" ]; then return 0; fi
-    if mkdir -p "$cfg/solwind" && cp "$cfg/ccenter/settings.json" "$cfg/solwind/settings.json.part" \
-       && mv "$cfg/solwind/settings.json.part" "$cfg/solwind/settings.json"; then
-        err "solwind: settings copied from Ccenter (Solwind's old name): $cfg/ccenter -> $cfg/solwind" \
-            "solwind: ayarlar Ccenter'den (Solwind'in eski adı) kopyalandı: $cfg/ccenter -> $cfg/solwind"
-    else
-        rm -f "$cfg/solwind/settings.json.part"
-        err "solwind: could not copy the settings from $cfg/ccenter; starting with default settings" \
-            "solwind: ayarlar $cfg/ccenter klasöründen kopyalanamadı; varsayılan ayarlarla başlıyor"
-    fi
-}
 # Wait (at most ~10 s) until solwindd answers. 0 = it does
 wait_up() {
     n=0
     while [ "$n" -lt 50 ]; do up && return 0; sleep 0.2; n=$((n + 1)); done
     return 1
 }
-# Why it didn't start: exit 3 = an old Solwind app drives the fans (solwindd checks at start), else its log.
+# Why it didn't start: exit 3 = another solwindd already holds the D-Bus name, else its log.
 # Sets start_failed to the exit code this command ends with (the window still opens: it says the service isn't running,
 # which matters when Solwind was started from the menu, with no terminal to show this)
 start_failed=""
 not_started() {    # $1: the unit (or "" without systemd), $2: its exit code if known
     if [ "${2:-}" = 3 ]; then
-        err "solwind: not started: a Solwind app of 0.5.x or older (or Ccenter) is running and drives the fans; quit it first" \
-            "solwind: başlatılmadı: 0.5.x ya da daha eski bir Solwind uygulaması (ya da Ccenter) çalışıyor ve fanları sürüyor; önce onu kapat"
+        err "solwind: not started: another solwindd already runs (the D-Bus name solwind.Daemon is taken)" \
+            "solwind: başlatılmadı: başka bir solwindd zaten çalışıyor (D-Bus adı solwind.Daemon alınmış)"
         start_failed=3
         return 1
     fi
@@ -218,7 +201,6 @@ not_started() {    # $1: the unit (or "" without systemd), $2: its exit code if 
 # (systemd-run); SOLWIND_NO_SYSTEMD=1 (tests) in the background with this environment
 start_daemon() {
     up && return 0
-    copy_old_settings
     if unit_ours; then
         systemctl --user start solwind.service 2>/dev/null \
             || { not_started solwind.service "$(systemctl --user show -p ExecMainStatus --value solwind.service 2>/dev/null)"; return 1; }
@@ -291,19 +273,9 @@ open_window() {
     exit 1
 }
 
-# quit [--pid PID]: the window (if it runs) and solwindd quit; waits (at most ~30 s) until solwindd is gone, so the
-# fans have been handed back when it returns. (--pid: the service of 0.5.x and older stopped the window app this
-# way; kept for an upgrade while such a unit is still loaded)
+# quit: the window (if it runs) and solwindd quit; waits (at most ~30 s) until solwindd is gone, so the fans have
+# been handed back when it returns
 quit_all() {
-    if [ "${1:-}" = --pid ]; then
-        pid=${2:-}
-        [ -n "$pid" ] || exit 0
-        is_int "$pid" || usage_error "Usage: solwind quit [--pid <process id>]" "Kullanım: solwind quit [--pid <süreç no>]"
-        qs ipc --pid "$pid" call cc quit >/dev/null 2>&1 || exit 0
-        n=0
-        while [ "$n" -lt 50 ] && [ -e "/proc/$pid" ]; do sleep 0.2; n=$((n + 1)); done
-        exit 0
-    fi
     ui=0; ui_running && ui=1
     if ! up && [ $ui = 0 ]; then
         err "solwind: Solwind isn't running" "solwind: Solwind çalışmıyor"
@@ -337,9 +309,6 @@ case "${1:-}" in
         fi
         exec env SOLWIND_BACKGROUND=1 QML_IMPORT_PATH="$lib/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" SOLWIND_LIB="$lib" SOLWIND_SELF="$self" \
             qs -p "$dir" -n ;;
-    --migrate)
-        # (the service, before solwindd starts: the Ccenter settings copy above)
-        copy_old_settings; exit 0 ;;
     hide|toggle)
         need_qs
         if ui_running; then ui_ipc call cc "$1" >/dev/null; exit 0; fi

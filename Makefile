@@ -7,8 +7,6 @@
 #   sudo make uninstall-udev   removes that permission
 #                              No plugin comes with Solwind (without one it only reads the sensors): solwind plugins
 #                              lists them, solwind plugin install <name> downloads, builds and installs one (no sudo)
-#   make remove-old            (without sudo) removes an install in your home folder made by the old install.sh
-#                              (Solwind 0.4.0, or Ccenter, its old name); make install asks for it when it finds one
 # Updating: git pull, make, solwind quit, sudo make install, solwind plugin update (a plugin is loaded only by the
 # Solwind it was built for), then start it again (make install says how).
 # Packaging: make DESTDIR=/package/root PREFIX=/usr install   (the checks against the running system are skipped)
@@ -50,8 +48,6 @@ KBD_LEDS = /sys/class/leds/*::kbd_backlight /sys/class/leds/*::kbd_backlight_* /
 KBD_ZONES = /sys/devices/platform/hp-wmi/rgb_zones/zone*
 # The rule gives access to one user: the one running "sudo make udev" (SUDO_UID), or UDEV_UID=<id>
 UDEV_UID ?= $(SUDO_UID)
-# Old Makefiles (Ccenter) put the rule here; it is removed when the permission is set again or removed
-OLD_RULES = /usr/lib/udev/rules.d/90-ccenter.rules /usr/local/lib/udev/rules.d/90-ccenter.rules
 
 # /usr and /usr/local are on every PATH and XDG_DATA_DIRS: the menu entry uses the short command and the theme icon;
 # anywhere else full paths
@@ -87,7 +83,7 @@ RESET_PERMS = rp() { [ -e "$$1" ] || return 0; case "$$(stat -c "%u %a" "$$1")" 
 LIVE = [ -z "$(DESTDIR)" ] && [ "$$(id -u)" = 0 ]
 
 
-.PHONY: all build help install uninstall udev uninstall-udev remove-old
+.PHONY: all build help install uninstall udev uninstall-udev
 
 all: build
 
@@ -112,7 +108,6 @@ help:
 	@echo "  sudo make uninstall        remove it (your settings stay)"
 	@echo "  sudo make udev             keyboard light permission for you (optional)"
 	@echo "  sudo make uninstall-udev   remove that permission"
-	@echo "  make remove-old            (without sudo) remove an install in your home folder made by the old install.sh"
 
 install:
 	@[ -x $(BUILD)/solwindd ] && [ -f $(BUILD)/libsolwind-sdk.so ] && [ -x $(BUILD)/solwind-plugin ] && [ -f $(BUILD)/sdk-install/SolwindSdkConfig.cmake ] \
@@ -188,7 +183,7 @@ uninstall:
 
 # Keyboard light permission: the rule for one user, applied right away (packagers: the rule needs a user id, so it
 # can't be shipped in a package; users grant it from the app instead). The rendered rule is checked line by line
-# before it is put in place; the rule under the old name (Ccenter's) goes.
+# before it is put in place.
 udev:
 	@$(CHECK_PATHS)
 	@case "$(UDEV_UID)" in ""|*[!0-9]*) echo "Run it as: sudo make udev   (or UDEV_UID=<user id>)" >&2; exit 1 ;; esac
@@ -199,9 +194,6 @@ udev:
 	@# earlier versions made the files writable for everyone (0666): reset them first
 	@if $(LIVE); then $(RESET_PERMS); fi
 	mv $(UDEVDIR)/90-solwind.rules.new $(UDEVDIR)/90-solwind.rules
-	rm -f $(UDEVDIR)/90-ccenter.rules
-	@if $(LIVE); then for f in $(OLD_RULES); do \
-		if [ -f "$$f" ] && head -n 1 "$$f" | grep -q '^# Ccenter: '; then echo "rm -f $$f"; rm -f "$$f"; fi; done; fi
 	@if $(LIVE) && command -v udevadm >/dev/null; then \
 		udevadm control --reload-rules && udevadm trigger --action=change --subsystem-match=leds \
 			&& udevadm trigger --action=change --subsystem-match=platform --sysname-match=hp-wmi && udevadm settle; \
@@ -210,11 +202,5 @@ udev:
 uninstall-udev:
 	@$(CHECK_PATHS)
 	@if $(LIVE) && [ -f $(UDEVDIR)/91-solwind-fans.rules ]; then $(RESET_FAN_PERMS); fi
-	rm -f $(UDEVDIR)/90-solwind.rules $(UDEVDIR)/90-ccenter.rules $(UDEVDIR)/91-solwind-fans.rules
-	@if $(LIVE); then for f in $(OLD_RULES); do \
-		if [ -f "$$f" ] && head -n 1 "$$f" | grep -q '^# Ccenter: '; then echo "rm -f $$f"; rm -f "$$f"; fi; done; fi
+	rm -f $(UDEVDIR)/90-solwind.rules $(UDEVDIR)/91-solwind-fans.rules
 	@if $(LIVE); then command -v udevadm >/dev/null && udevadm control --reload-rules; $(RESET_PERMS); fi
-
-# Runs as you (not root): it changes only your home folder
-remove-old:
-	@sh dist/remove-old.sh

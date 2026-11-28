@@ -6,8 +6,8 @@
 //   {"fn": "mixHsv", "a", "b", "f"}  {"fn": "vivid", "c"}  {"fn": "theme", "primary", "secondary", "tertiary", "accents", "count"}
 //   {"fn": "tick", "text", "effect", "source", "colors", "color", "speed", "min", "max", "t0", "now", "theme": {...}}
 //   {"fn": "range", "min", "max", "steps": [[lo, hi], ...]}   {"fn": "speed", "t0", "now", "speed", "v"}
-// A colour is "#rrggbb" or [r, g, b] (Qt.rgba). Nothing is written to any light (a fresh controller per call, observe
-// mode, its settings in a temporary folder; HOME should point at a scratch folder for the theme's scheme.json).
+// A colour is "#rrggbb" or [r, g, b] (Qt.rgba). Nothing is written to any light (a fresh read-only controller per call,
+// its settings in a temporary folder; HOME should point at a scratch folder for the theme's scheme.json).
 // The keyboard plugins: HP's three (since P2 the only ones; the harness gives the QML copy the same set).
 #include "HpWmiKeyboard.h"
 #include "HpWmiKeyboardZones.h"
@@ -93,7 +93,7 @@ struct KeyboardProbe {
             { u"brightness"_s, k->brightness() }, { u"maxIntensity"_s, mi }, { u"channels"_s, ch },
             { u"color"_s, QJsonArray{ c.redF(), c.greenF(), c.blueF() } }, { u"hex"_s, Qml::hex(c) },
             { u"notes"_s, QJsonArray::fromStringList(k->notes()) }, { u"ruleAt"_s, k->ruleAt() },
-            { u"ruleLegacy"_s, k->ruleLegacy() }, { u"ruleOld"_s, k->ruleOld() }, { u"dmi"_s, QJsonArray::fromStringList(k->dmi()) },
+            { u"ruleLegacy"_s, k->ruleLegacy() }, { u"dmi"_s, QJsonArray::fromStringList(k->dmi()) },
             { u"kernel"_s, k->kernel() }, { u"rgb"_s, k->rgb() }, { u"hasBrightness"_s, k->hasBrightness() },
             { u"effectsAllowed"_s, k->effectsAllowed() }, { u"tested"_s, k->tested() }, { u"ready"_s, k->ready() },
             { u"effect"_s, k->effect() }, { u"source"_s, k->source() }, { u"colors"_s, QJsonArray::fromStringList(k->colors()) },

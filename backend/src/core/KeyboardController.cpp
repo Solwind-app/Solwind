@@ -133,7 +133,6 @@ void KeyboardController::parse(const QString &text)
     if (!m_ready) loadSaved();                            // the saved effect settings, on the first read (K-19)
     m_ruleAt = f.ruleAt;
     m_ruleLegacy = f.ruleLegacy;
-    m_ruleOld = f.ruleOld;
 
     const bool newLight = f.plugin && !m_plugin;
     if ((newLight || firstRead) && f.plugin && f.plugin->hasBrightness()) QTimer::singleShot(0, this, [this] { seedHwChanged(); });
@@ -270,7 +269,7 @@ void KeyboardController::writeNext()
 
 void KeyboardController::write(const QStringList &pv, std::function<void(const QString &)> done, bool frame)
 {
-    if (!m_control) { if (done) done(QString()); return; }   // observe mode: never written
+    if (!m_control) { if (done) done(QString()); return; }   // read-only controller: never written
     const quint64 tag = ++m_tag;
     if (frame) m_frameInFlight = true;
     m_writes.insert(tag, [this, frame, done, pv](const QString &err) {
@@ -556,7 +555,7 @@ void KeyboardController::updateTimers()
     else if (!wake) m_wake.stop();
 }
 
-void KeyboardController::restoreForQuit(std::function<void()> done, bool writeColour)
+void KeyboardController::restoreForQuit(std::function<void()> done)
 {
     flushSaves();
     const bool active = effectActive();
@@ -575,7 +574,7 @@ void KeyboardController::restoreForQuit(std::function<void()> done, bool writeCo
     m_wakeVerify.stop();
     updateTimers();
     emit changed();
-    if (pv.isEmpty() || !m_writable || !m_control || !writeColour) { done(); return; }
+    if (pv.isEmpty() || !m_writable || !m_control) { done(); return; }
     write(pv, [done](const QString &) { done(); });
 }
 
@@ -660,14 +659,9 @@ void KeyboardController::afterWake(const char *how)
 // user gets write access. The rendered rule is written to a root-owned file first and checked line by line
 // (scripts/kbd-rule-check.sh: only the expected chown lines); nothing is changed if the check fails. Then the old
 // world-writable permissions (0666, earlier versions) are reset, the rule goes to /etc/udev/rules.d and udev applies
-// it right away. The scripts are 0.5.x's, unchanged.
+// it right away.
 
 namespace {
-// The rule old Makefiles (Ccenter) installed under /usr/lib or /usr/local/lib: removed with ours, but only if its first
-// line says it is Ccenter's (every version starts with "# Ccenter: ")
-const QString oldLibRules =
-    u"{ for l in /usr/lib/udev/rules.d/90-ccenter.rules /usr/local/lib/udev/rules.d/90-ccenter.rules; do "_s
-    u"[ -f \"$l\" ] && head -n 1 \"$l\" | grep -q \"^# Ccenter: \" && rm -f \"$l\"; done; true; } && "_s;
 // Only files our rule (owner changed) or an older one (0666) touched go back to root; a permission another rule gave
 // (a group, root-owned) stays. "m": also mode 0644 (kbd_rgb_mode keeps its write-only mode).
 const QString resetPerms =
@@ -732,14 +726,13 @@ QStringList KeyboardController::permissionCommand(bool grant) const
                u"new=/etc/udev/rules.d/90-solwind.rules.new; "_s
                u"sed \"s/@UID@/$uid/g\" \"$1\" > \"$new\" && sh \"$2\" \"$new\" \"$uid\" || { rm -f \"$new\"; exit 1; }; "_s
                + resetPerms +
-               u"chmod 644 \"$new\" && mv \"$new\" /etc/udev/rules.d/90-solwind.rules && rm -f /etc/udev/rules.d/90-ccenter.rules && "_s
-               + oldLibRules +
+               u"chmod 644 \"$new\" && mv \"$new\" /etc/udev/rules.d/90-solwind.rules && "_s
                u"udevadm control --reload-rules && udevadm trigger --action=change --subsystem-match=leds && "_s
                u"udevadm trigger --action=change --subsystem-match=platform --sysname-match=hp-wmi && udevadm settle"_s,
                u"sh"_s, m_paths.appDir + u"/dist/90-solwind.rules"_s, m_paths.appDir + u"/scripts/kbd-rule-check.sh"_s };
     return { u"pkexec"_s, u"sh"_s, u"-c"_s,
-               u"rm -f /etc/udev/rules.d/90-solwind.rules /etc/udev/rules.d/90-ccenter.rules && "_s + oldLibRules
-                   + u"udevadm control --reload-rules; "_s + resetPerms + u"true"_s };
+               u"rm -f /etc/udev/rules.d/90-solwind.rules && "_s
+                   u"udevadm control --reload-rules; "_s + resetPerms + u"true"_s };
 }
 
 void KeyboardController::permDone(int code, const QByteArray &out, const QByteArray &err)
@@ -779,8 +772,7 @@ QString KeyboardController::infoText() const
     QStringList laptop;
     for (const QString &x : { m_dmi[0], m_dmi[1] }) if (!x.isEmpty()) laptop << x;
     const QString perm = !available() ? u"-"_s
-                       : m_writable ? m_i18n.t(u"yes"_s) + (m_ruleLegacy ? u" ("_s + m_i18n.t(u"old, less strict rule"_s) + u")"_s
-                                                              : m_ruleOld ? u" ("_s + m_i18n.t(u"Ccenter's rule, old name"_s) + u")"_s : QString())
+                       : m_writable ? m_i18n.t(u"yes"_s) + (m_ruleLegacy ? u" ("_s + m_i18n.t(u"old, less strict rule"_s) + u")"_s : QString())
                        : m_i18n.t(u"no"_s);
     QStringList lines{
         m_i18n.t(u"Laptop: %1"_s).arg(laptop.isEmpty() ? u"?"_s : laptop.join(u" · "_s)) + (m_dmi[3].isEmpty() ? QString() : u" ("_s + m_dmi[3] + u")"_s),

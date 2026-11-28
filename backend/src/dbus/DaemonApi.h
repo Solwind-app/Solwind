@@ -29,7 +29,7 @@ class DaemonApi : public QObject, protected QDBusContext
     Q_PROPERTY(bool NotifyEnabled READ notifyEnabled)        // notify.enabled
     Q_PROPERTY(bool NotifyProfile READ notifyProfile)        // notify.profile
     Q_PROPERTY(bool TrayEnabled READ trayEnabled)            // ui.tray (the UI's tray icon)
-    Q_PROPERTY(QString Mode READ mode)                       // "control" | "observe" (only reads: changes are refused)
+    Q_PROPERTY(QString Mode READ mode)                       // always "control" since API 2 (API 1 also had "observe")
     // The loaded plugins: { id, brand, module, kind (fan | keyboard), version, description, file, used (it drives the
     // fans - one fan plugin does -, or it has keyboard plugins) }; the files that weren't loaded: { file, why }
     Q_PROPERTY(VariantMapList Plugins READ plugins)
@@ -38,7 +38,7 @@ class DaemonApi : public QObject, protected QDBusContext
 public:
     static constexpr const char *serviceName = "solwind.Daemon";
     static constexpr const char *objectPath = "/solwind";
-    static constexpr uint currentApiVersion = 2;          // 1: Solwind 1.0.0; 2: ApiVersion itself (after 1.0.0)
+    static constexpr uint currentApiVersion = 2;          // 1: Solwind 1.0.0; 2: after it (docs/DBUS.md "Versions")
 
     DaemonApi(const Paths &paths, Settings &settings, const I18n &i18n, bool settingsLoaded,
               ClientHints *hints = nullptr, QObject *parent = nullptr);
@@ -49,17 +49,16 @@ public:
     bool notifyEnabled() const;
     bool notifyProfile() const;
     bool trayEnabled() const;
-    QString mode() const { return controlMode ? QStringLiteral("control") : QStringLiteral("observe"); }
+    QString mode() const { return QStringLiteral("control"); }
     VariantMapList plugins() const;
     VariantMapList pluginFailures() const;
     const PluginLoader *loader = nullptr;   // (main)
     // More fields for Status() (the reading pace), filled in by main
     std::function<QVariantMap()> extraStatus;
-    bool controlMode = false;             // false: observe mode, nothing is written
 
 public slots:
     // { version, pid, settingsPath, settingsLoaded (the file existed and was valid JSON), sysRoot ("" = real /sys),
-    //   mode: "control" | "observe" (reads only, never writes to fans, lights or files),
+    //   mode: always "control" (kept for API 1 clients),
     //   nbfcPollMs, sensorsActive, sensorsFast (how often it reads now) }
     Q_SCRIPTABLE QVariantMap Status() const;
     // What the calling client shows: "window" (a window is open) or "fans" (the fan page is open). The daemon reads

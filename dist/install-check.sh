@@ -10,7 +10,6 @@ set -u
 mode=$1
 prefix=$2
 apps_new=${3:-}
-here=$(dirname "$0")
 nl='
 '
 std=""; case "$prefix" in /usr|/usr/local) std=1 ;; esac
@@ -32,7 +31,6 @@ fi
 # Message language: SOLWIND_LANG, else the language chosen in the app, else the system locale
 lang=${SOLWIND_LANG:-}
 settings=$config/solwind/settings.json
-[ -e "$settings" ] || settings=$config/ccenter/settings.json
 if [ -z "$lang" ]; then
     grep -q '"lang": *"tr"' "$settings" 2>/dev/null && lang=tr
     grep -q '"lang": *"en"' "$settings" 2>/dev/null && lang=en
@@ -120,7 +118,6 @@ install)
           "Eksik:$_miss. Solwind bunsuz çalışmaz; önce kur, sonra $again komutunu yeniden çalıştır."
         exit 1
     fi
-    command -v nbfc >/dev/null 2>&1 || t "Note: nbfc-linux isn't installed; it is needed for fan control." "Not: nbfc-linux kurulu değil; fan kontrolü için gerekli."
     # Files of a distro package are not overwritten
     _pkg=$(package_of "$prefix/bin/solwind")
     if [ -n "$_pkg" ]; then
@@ -148,32 +145,6 @@ install)
             fi
             exit 1
         done
-    fi
-    # A system-wide Ccenter (the old Makefile installed it under /usr): it can't see Solwind, both could drive the fans
-    for _p in /usr /usr/local; do
-        [ -f "$_p/share/ccenter/shell.qml" ] || continue
-        t "Ccenter (Solwind's name before 0.4.0) is installed under $_p. It can't see Solwind, so both could drive the fans at once." \
-          "Ccenter (Solwind'in 0.4.0'dan önceki adı) $_p altında kurulu. Solwind'i göremez, ikisi aynı anda fanları sürebilir."
-        t "Remove it first (if you turned its background service on: systemctl --user disable --now ccenter.service), with:" \
-          "Önce kaldır (arka plan servisini açtıysan önce: systemctl --user disable --now ccenter.service), şununla:"
-        _rm=""
-        for _f in "$_p/share/ccenter" "$_p/share/licenses/ccenter" "$_p/bin/ccenter" "$_p/share/applications/ccenter.desktop" \
-                  "$_p/share/icons/hicolor/scalable/apps/ccenter.svg" "$_p/lib/systemd/user/ccenter.service"; do
-            [ -e "$_f" ] && _rm="$_rm $_f"
-        done
-        printf '  sudo rm -r%s\n' "$_rm"
-        exit 1
-    done
-    # An install in your home folder made by the old install.sh (Solwind 0.4.0, or Ccenter): the same check
-    # make remove-old uses, so what stops here is what remove-old removes (or tells you to do)
-    if ! _found=$(sh "$here/remove-old.sh" --check "$home" "$data" "$config"); then
-        t "Found an install in your home folder made by the old install.sh (Solwind, or Ccenter, its old name):" \
-          "Kullanıcı klasöründe eski install.sh'in yaptığı bir kurulum var (Solwind ya da eski adıyla Ccenter):"
-        printf '%s\n' "$_found"
-        t "Two installs would mix up (and Ccenter can't see Solwind). Remove it first, without sudo: make remove-old" \
-          "İki kurulum karışır (ve Ccenter Solwind'i göremez). Önce kaldır, sudo olmadan: make remove-old"
-        t "Then run $again again." "Sonra $again komutunu yeniden çalıştır."
-        exit 1
     fi
     ;;
 uninstall)
@@ -229,15 +200,9 @@ installed)
         t "  Start in the background on login (optional): in the app, Fan control > Background" \
           "  Oturum açılınca arka planda başlatmak (isteğe bağlı): uygulamada Fan Kontrol > Arka plan"
     fi
-    if [ -f /etc/udev/rules.d/90-ccenter.rules ]; then
-        t "  The keyboard permission is still Ccenter's rule (it keeps working). To move it to the new name: sudo make udev" \
-          "  Klavye izni hâlâ Ccenter'in kuralı (çalışmaya devam eder). Yeni ada taşımak için: sudo make udev"
-    elif [ ! -f /etc/udev/rules.d/90-solwind.rules ] && ls -d /sys/class/leds/*kbd_backlight* /sys/class/leds/*kbd_zoned_backlight* >/dev/null 2>&1; then
+    if [ ! -f /etc/udev/rules.d/90-solwind.rules ] && ls -d /sys/class/leds/*kbd_backlight* /sys/class/leds/*kbd_zoned_backlight* >/dev/null 2>&1; then
         t "  Keyboard light permission (optional): in the app, Keyboard > Grant permission, or: sudo make udev" \
           "  Klavye ışığı izni (isteğe bağlı): uygulamada Klavye > İzin ver, ya da: sudo make udev"
-    fi
-    if [ -f "$config/ccenter/settings.json" ] && [ ! -e "$config/solwind/settings.json" ]; then
-        t "  Your Ccenter settings are copied over when Solwind first starts." "  Ccenter ayarların Solwind ilk açıldığında kopyalanır."
     fi
     ;;
 removed)

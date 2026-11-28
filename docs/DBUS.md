@@ -7,7 +7,7 @@ solwindd (Solwind's background service) is on the **session bus** as `solwind.Da
 - **Texts** (status texts, messages, profile labels) are in the user's Solwind language (`Language`).
 - Numbers that aren't known are `NaN` (a temperature while a sensor sleeps, a fan speed the driver doesn't report).
 - solwindd isn't D-Bus activated. If nobody runs it, the name has no owner; `solwind` starts it. Watch `NameOwnerChanged` for `solwind.Daemon` to notice it starting and stopping.
-- **Who may call:** any program of the same user on the session bus; there is no other check. The fan limits are solwindd's own: the safety limit (70–100 °C) runs every fan with a Fixed or Curve setting at 100% above it, and some fan plugins keep a lowest speed whatever is sent (HP: about 2000 RPM).
+- **Who may call:** any program of the same user on the session bus; there is no other check. The fan limits are solwindd's own: the safety limit (70–95 °C) runs every fan with a Fixed or Curve setting at 100% above it, and some fan plugins keep a lowest speed whatever is sent (HP: about 2000 RPM).
 - **Several clients:** there is one state for everybody. The last change wins, and every client sees it through `PropertiesChanged`.
 - **Out of range:** fan settings (`SetFan`, `SetGlobal`, ...) and `SetSafety` refuse a value out of range with `solwind.Error.Usage`. The keyboard's levels (`SetBrightness`, `SetSpeed`, `SetRange`, `SetThemeCount`, the `...F` and `...Raw` forms) are clamped into range; a value that isn't a number is refused.
 - **Machine-readable:** [`docs/dbus/`](dbus/) has the introspection XML of every interface (for `gdbus-codegen`, `qdbusxml2cpp` and the like). A test checks it against solwindd, so it is always the current interface.
@@ -20,7 +20,6 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 |---|---|---|
 | `solwind.Error.Usage` | A wrong argument (the message says which) | 2 |
 | `solwind.Error.Failed` | Refused now (no fan plugin, NBFC not running or read-only, no keyboard light, no permission, quitting, ...) | 1 |
-| `solwind.Error.Observe` | solwindd was started with `--observe` and only reads | 1 |
 | `org.freedesktop.DBus.Error.InvalidArgs` | `Watch` / `Unwatch` with an unknown topic | 2 |
 
 ## `/solwind` — `solwind.Daemon`
@@ -29,7 +28,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 |---|---|---|
 | `Version` | s | solwindd's version |
 | `ApiVersion` | u | This interface's version (see "Versions" below). Missing in Solwind 1.0.0: read it as 1 then |
-| `Mode` | s | `control`, or `observe` (only reads, refuses every change) |
+| `Mode` | s | Always `control` since API 2 (API 1 also had `observe`, removed) |
 | `Language` | s | The language texts are in: `tr` or `en` |
 | `SavedLanguage` | s | The saved choice: `tr`, `en`, or `""` (the system's) |
 | `NotifyEnabled`, `NotifyProfile` | b | Notifications on; notify when a profile is changed from a terminal or keybind |
@@ -85,7 +84,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `ApplyProfile` | s name, b notify → s | Any name a profile answers to, in any case or language; notify: say so in a notification (if that's on). Answers `Applied: …` |
 | `SaveProfile` / `RemoveProfile` | s | Save the current settings under a name (1–32 characters) / remove a user profile |
 | `SetBoost` | x minutes | > 0 for that long, < 0 until turned off, 0 off |
-| `SetSafety` | i | 70–100 °C |
+| `SetSafety` | i | 70–95 °C |
 | `StartService`, `StopService`, `RestartService` | | *service:* NBFC's service; asks for the admin password (pkexec) |
 | `SetReadOnly`, `SetBoot` | b | *service:* same |
 | `ApplyConfig` | s | *service:* selects a listed config and restarts NBFC (password) |

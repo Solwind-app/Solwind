@@ -23,7 +23,7 @@ struct KbdFound {
     // A keyboard light that no loaded plugin takes (the note no-plugin): its name and driver
     QString unsupportedName, unsupportedDriver;
     QString ruleAt;                           // "etc" | "lib" | ""
-    bool ruleLegacy = false, ruleOld = false;
+    bool ruleLegacy = false;
     // dmi / kernel lines (kept from before if a read had none, as the QML properties)
     std::optional<QStringList> dmi;           // vendor, product, family, board
     std::optional<QString> kernel;

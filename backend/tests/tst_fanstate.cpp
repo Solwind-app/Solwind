@@ -226,16 +226,6 @@ private slots:
         QCOMPARE(r.s.applyByName(u"quiet"_s, false).text, u"Uygulandı: Sessiz"_s);
     }
 
-    // ---------- PR-3, PR-10 ----------
-    void legacyActiveAndList()
-    {
-        Rig r("{\"configs\":{\"TestA\":{\"active\":\"Dengeli\",\"profiles\":[{\"name\":\"Mine\"}]}}}");
-        QCOMPARE(r.s.activeId(), u"balanced"_s);
-        QCOMPARE(r.s.activeName(), u"Balanced"_s);
-        QCOMPARE(r.s.profileList(), u"  NBFC Auto  (auto)\n  Quiet  (quiet)\n* Balanced  (balanced)\n"
-                                    "  Performance  (performance)\n  Mine"_s);
-    }
-
     // ---------- saving, removing (UI-7, PR-5..PR-7) ----------
     void saveAndRemove()
     {

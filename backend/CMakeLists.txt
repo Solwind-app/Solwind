@@ -93,7 +93,6 @@ add_library(solwind_core STATIC
     src/core/KeyboardScan.cpp
     src/core/NoFanPlugin.h
     src/core/Notifier.cpp
-    src/core/OldAppGuard.cpp
     src/core/PluginLoader.cpp
     src/core/SensorReader.cpp
     src/core/Sensors.cpp

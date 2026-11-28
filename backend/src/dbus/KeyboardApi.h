@@ -14,7 +14,7 @@ class KeyboardController;
 // effect and permission. Changes come as PropertiesChanged. The methods check what the terminal commands checked
 // (shell.qml kbd*, SPEC.md §20) with the same messages, and answer the same texts ("Color: #FF0000", ...).
 // Errors: solwind.Error.Usage (a wrong argument), solwind.Error.Failed (refused now: no light, not RGB, no permission,
-// effects not available, quitting), solwind.Error.Observe (the daemon only reads). Messages in the UI language.
+// effects not available, quitting). Messages in the UI language.
 class KeyboardApi : public QObject, protected QDBusContext
 {
     Q_OBJECT
@@ -35,7 +35,7 @@ class KeyboardApi : public QObject, protected QDBusContext
     Q_PROPERTY(bool Writable READ writable)                  // write permission
     Q_PROPERTY(QString RuleAt READ ruleAt)                   // the permission rule: etc | lib | ""
     Q_PROPERTY(bool RuleLegacy READ ruleLegacy)              // an older, less strict rule is installed
-    Q_PROPERTY(bool RuleOld READ ruleOld)                    // the rule has the old name (Ccenter's)
+    Q_PROPERTY(bool RuleOld READ ruleOld)                    // always false since API 2 (was: the rule had Ccenter's name)
     Q_PROPERTY(bool PermBusy READ permBusy)                  // granting / removing the permission
     Q_PROPERTY(QString Error READ error)
     Q_PROPERTY(int MaxBrightness READ maxBrightness)

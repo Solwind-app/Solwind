@@ -169,9 +169,9 @@ private slots:
         writeFile(tmp.path() + u"/settings.json"_s, "{\"safety\": \"abc\"}");
         QVERIFY(s.load());
         QVERIFY(std::isnan(s.safety()));
-        writeFile(tmp.path() + u"/settings.json"_s, "{\"safety\": 120}");
+        writeFile(tmp.path() + u"/settings.json"_s, "{\"safety\": 100}");   // (1.0 allowed up to 100)
         QVERIFY(s.load());
-        QCOMPARE(s.safety(), 100.0);
+        QCOMPARE(s.safety(), 95.0);
     }
 
     // ---------- K-30 ----------

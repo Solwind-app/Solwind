@@ -120,7 +120,7 @@ Settings::Settings(const QString &dir, QObject *parent)
     connect(&m_saveTimer, &QTimer::timeout, this, &Settings::write);
 }
 
-bool Settings::load(bool keepNewerCopy)
+bool Settings::load()
 {
     m_unreadable = false;
     QFile f(m_path);
@@ -141,7 +141,7 @@ bool Settings::load(bool keepNewerCopy)
     m_unreadable = false;
     // Written by a newer Solwind: read as far as this one understands it; a copy stays, since writing it back
     // drops what only the newer one knew
-    if (const int v = m_data.value(u"version"_s).toInt(1); v > 1 && keepNewerCopy) {
+    if (const int v = m_data.value(u"version"_s).toInt(1); v > 1) {
         const QString keep = m_path + u".version%1"_s.arg(v);
         if (!QFile::exists(keep) && QFile::copy(m_path, keep))
             qWarning("solwindd: settings.json is of a newer Solwind (version %d); a copy was kept as %s", v, qPrintable(keep));
@@ -376,7 +376,8 @@ KbdSettings Settings::kbd() const
 
 double Settings::safety() const
 {
-    return js::num(m_data.value(u"safety"_s), 70, 100);   // NaN if missing or invalid (90 is used then)
+    // NaN if missing or invalid (90 is used then); a saved value above the maximum (up to 1.0: 100) becomes it
+    return js::num(m_data.value(u"safety"_s), safetyMin, safetyMax);
 }
 
 // ---------- writing ----------

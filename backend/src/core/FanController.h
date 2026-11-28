@@ -100,7 +100,7 @@ private:
     QMap<int, double> m_sentSeq;          // poll number when the driver took the last speed; +inf while on the way
     QMap<int, double> m_level;            // current level of a Curve fan (%)
     QMap<int, bool> m_hot;
-    QMap<int, qint64> m_noTempSince;      // since when a Curve fan has no temperature
+    QMap<int, qint64> m_noTempSince;      // since when a fan has no temperature (Curve: its source; Fixed: any)
     static constexpr qint64 noTempMs = 15000;
     QMap<int, Release> m_releasing;       // handed back, not confirmed yet
     qint64 m_boostUntil = 0;

@@ -11,7 +11,6 @@ using namespace Qt::StringLiterals;
 namespace {
 const QString errUsage = u"solwind.Error.Usage"_s;
 const QString errFailed = u"solwind.Error.Failed"_s;
-const QString errObserve = u"solwind.Error.Observe"_s;
 QStringList hexes(const QList<QColor> &l)
 {
     QStringList out;
@@ -42,7 +41,7 @@ bool KeyboardApi::tested() const { return m_kbd.tested(); }
 bool KeyboardApi::writable() const { return m_kbd.writable(); }
 QString KeyboardApi::ruleAt() const { return m_kbd.ruleAt(); }
 bool KeyboardApi::ruleLegacy() const { return m_kbd.ruleLegacy(); }
-bool KeyboardApi::ruleOld() const { return m_kbd.ruleOld(); }
+bool KeyboardApi::ruleOld() const { return false; }
 bool KeyboardApi::permBusy() const { return m_kbd.permBusy(); }
 QString KeyboardApi::error() const { return m_kbd.error(); }
 int KeyboardApi::maxBrightness() const { return m_kbd.maxBrightness(); }
@@ -75,13 +74,9 @@ QStringList KeyboardApi::noteTexts() const
     return out;
 }
 
-// Changes are refused in observe mode (the QML app next to it drives the light), and once quitting has begun
+// Changes are refused once quitting has begun
 bool KeyboardApi::changeRefused()
 {
-    if (!m_kbd.control()) {
-        if (calledFromDBus()) sendErrorReply(errObserve, m_i18n.t(u"Solwind only watches the keyboard light now"_s));
-        return true;
-    }
     if (m_kbd.quitting()) {
         if (calledFromDBus()) sendErrorReply(errFailed, m_i18n.t(u"Solwind is quitting"_s));
         return true;

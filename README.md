@@ -28,7 +28,7 @@ A small background service, **solwindd**, drives the fans and the keyboard light
 ## What it does
 
 - **Fans:** Auto, Fixed or Curve per fan, following the CPU, the GPU or the hotter one. Curve editor, profiles, max fan and a 10 minute graph.
-- **Safety:** every fan Solwind drives goes to 100% above the limit you set (90 °C by default). If Solwind quits or crashes, the fans go back to automatic.
+- **Safety:** every fan Solwind drives goes to 100% above the limit you set (70–95 °C, 90 by default), and also when no temperature can be read for 15 seconds. If Solwind quits or crashes, the fans go back to automatic.
 - **Keyboard:** color, brightness and effects, also with your Caelestia theme colors. It only shows what your keyboard can do.
 - **The rest:** temperatures and usage, notifications, a tray icon, terminal commands, English and Turkish. Colors, rounding and fonts come from your Caelestia setup.
 
@@ -211,14 +211,6 @@ sudo make uninstall
 It removes the permissions too, then asks whether to delete your settings, plugins and build cache. The answer is no unless you say yes.
 
 **Packaging:** `make DESTDIR=/package/root PREFIX=/usr install`.
-
-**Coming from Ccenter (Solwind's old name) or an `install.sh` install:** your settings are copied over on the first start. Keybinds and scripts that use `ccenter` need `solwind` now.
-
-```sh
-ccenter quit        # or: solwind quit
-make remove-old     # shows what it removes and asks
-sudo make install
-```
 
 ## Plugins and permissions
 

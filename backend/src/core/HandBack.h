@@ -7,8 +7,8 @@
 // `solwindd --hand-back`, which runs the command the active fan plugin gave for it (FanPlugin::handBackCommand(),
 // NBFC: nbfc set -a). solwindd records that command when it starts, once it owns its D-Bus name (so a second copy
 // never touches it): $XDG_RUNTIME_DIR/solwind/fan-hand-back (tests: $SOLWIND_RUNTIME_DIR/fan-hand-back), one argument
-// per line. No fan plugin, or one whose fans need nothing (the firmware takes them back by itself), or observe mode: no
-// file, nothing is run.
+// per line. No fan plugin, or one whose fans need nothing (the firmware takes them back by itself): no file, nothing
+// is run.
 namespace HandBack {
 QString path();                                  // "" without XDG_RUNTIME_DIR
 // Writes the command (atomically, only you can read or change it), or removes the file for an empty one. false and

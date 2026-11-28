@@ -21,8 +21,8 @@ class Settings;
 // The keyboard light - port of services/Keyboard.qml (SPEC.md §16, K-14..K-39) on top of the keyboard plugins:
 // detection (one read at a time), the chosen colour and brightness, writing (colour first, then brightness), software
 // effects (breathing, colour cycle), recovery after a write error, the brightness fix after waking up, granting and
-// removing the write permission (pkexec, the same scripts and rule as 0.5.x), the texts of `solwind kbd`.
-// In observe mode (control false) it only reads: nothing is ever written, no effect runs.
+// removing the write permission (pkexec), the texts of `solwind kbd`.
+// control false (tests, probes): it only reads, nothing is ever written, no effect runs.
 // Deliberate differences (SPEC.md §21d): writes go through a thread of the daemon instead of an awk process (no
 // lost writes while it restarts; nothing is created in /sys; an effect skips a frame while the last one is still being
 // written), and once quitting has begun nothing is written but the static colour.
@@ -30,7 +30,7 @@ class KeyboardController : public QObject
 {
     Q_OBJECT
 public:
-    KeyboardController(const Paths &paths, Settings &settings, const I18n &i18n, bool control, QObject *parent = nullptr);
+    KeyboardController(const Paths &paths, Settings &settings, const I18n &i18n, bool control = true, QObject *parent = nullptr);
     // The loaded keyboard plugins, in the order they are asked (before start())
     void setPlugins(const QList<const KeyboardPlugin *> &plugins) { m_plugins = plugins; m_io->setPlugins(plugins); }
     ~KeyboardController() override;
@@ -54,7 +54,6 @@ public:
     bool tested() const { return m_plugin && m_plugin->tested(m_driver); }
     bool writable() const { return m_writable; }
     bool ruleLegacy() const { return m_ruleLegacy; }
-    bool ruleOld() const { return m_ruleOld; }
     QString detectionText() const { return m_lastScan; }  // the last detection's lines (KeyboardScan), for reports
     QString ruleAt() const { return m_ruleAt; }
     bool ready() const { return m_ready; }
@@ -97,9 +96,8 @@ public:
     bool permissionFilesSafe() const;                     // grant only runs files nobody else can have changed
     QStringList permissionCommand(bool grant) const;      // the pkexec command line (also compared with the QML's)
     void flushSaves();
-    // Before quitting: back to the chosen static colour, pending writes done (K-25); then done (also at once).
-    // write false: nothing more is written at all (the QML app is taking the light over)
-    void restoreForQuit(std::function<void()> done, bool write = true);
+    // Before quitting: back to the chosen static colour, pending writes done (K-25); then done (also at once)
+    void restoreForQuit(std::function<void()> done);
     // systemd-logind's PrepareForSleep (SleepWatch): the brightness before sleeping is kept, the fix after waking up
     // runs at once. Without logind the jump of the wall clock still finds a wake-up (wakeGap).
     void goingToSleep();
@@ -167,7 +165,7 @@ private:
     QStringList m_zones;
     QString m_name, m_driver, m_kernel, m_ruleAt, m_error;
     QStringList m_dmi{ QString(), QString(), QString(), QString() }, m_notes;
-    bool m_writable = false, m_ruleLegacy = false, m_ruleOld = false, m_ready = false, m_permBusy = false;
+    bool m_writable = false, m_ruleLegacy = false, m_ready = false, m_permBusy = false;
     QString m_lastScan;
     QList<const KeyboardPlugin *> m_plugins;
     QString m_unsupportedName, m_unsupportedDriver;   // a light no plugin takes (note no-plugin)

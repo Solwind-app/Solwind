@@ -21,7 +21,6 @@ using namespace Qt::StringLiterals;
 namespace {
 const QString errUsage = u"solwind.Error.Usage"_s;
 const QString errFailed = u"solwind.Error.Failed"_s;
-const QString errObserve = u"solwind.Error.Observe"_s;
 
 // A number from a client (any D-Bus integer or double type; not a bool, not a string)
 std::optional<double> number(const QVariant &v)
@@ -72,9 +71,9 @@ std::optional<QList<QVariantMap>> pointMaps(const QVariant &v)
 } // namespace
 
 FansApi::FansApi(FanPlugin &fan, const QString &pluginId, const Sensors &sensors, const SampleHistory &history, FanController &control,
-                 FanState &state, const I18n &i18n, Settings &settings, bool controlMode, QObject *parent)
+                 FanState &state, const I18n &i18n, Settings &settings, QObject *parent)
     : QObject(parent), m_fan(fan), m_pluginId(pluginId), m_sensors(sensors), m_history(history), m_control(control), m_state(state),
-      m_i18n(i18n), m_settings(settings), m_controlMode(controlMode)
+      m_i18n(i18n), m_settings(settings)
 {
 }
 
@@ -169,7 +168,7 @@ VariantMapList FansApi::profiles() const
 QString FansApi::activeProfile() const { return m_state.activeId(); }
 QStringList FansApi::reservedNames() const { return m_state.reservedNames(); }
 qlonglong FansApi::boostUntil() const { return m_control.boostUntil(); }
-QString FansApi::boostBlocked() const { return m_controlMode ? m_control.boostBlocked() : m_i18n.t(u"Solwind only watches the fans now"_s); }
+QString FansApi::boostBlocked() const { return m_control.boostBlocked(); }
 double FansApi::safety() const { return m_control.safety(); }
 
 QList<int> FansApi::safetyHeld() const
@@ -239,14 +238,10 @@ std::optional<FanSt> FansApi::stFromClient(const QVariantMap &m, QString *why)
     return st;
 }
 
-// Changes are refused in observe mode, and once quitting has begun: nothing would be written any more, and a client
-// must not be told it's done (deliberate: the QML app had no such moment, it was gone)
+// Changes are refused once quitting has begun: nothing would be written any more, and a client must not be told it's
+// done (deliberate: the QML app had no such moment, it was gone)
 bool FansApi::changeRefused()
 {
-    if (!m_controlMode) {
-        if (calledFromDBus()) sendErrorReply(errObserve, m_i18n.t(u"Solwind only watches the fans now"_s));
-        return true;
-    }
     if (m_control.quitting()) {
         if (calledFromDBus()) sendErrorReply(errFailed, m_i18n.t(u"Solwind is quitting"_s));
         return true;
@@ -367,7 +362,8 @@ void FansApi::SetBoost(qlonglong minutes)
 void FansApi::SetSafety(int celsius)
 {
     if (changeRefused()) return;
-    if (celsius < 70 || celsius > 100) return usage(u"the safety limit is 70..100 °C"_s);
+    if (celsius < Settings::safetyMin || celsius > Settings::safetyMax)
+        return usage(u"the safety limit is %1..%2 °C"_s.arg(Settings::safetyMin).arg(Settings::safetyMax));
     m_control.setSafety(celsius);                          // used from the next status read on, as in the QML
     m_settings.setSafety(celsius);
 }
