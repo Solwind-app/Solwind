@@ -1,10 +1,13 @@
 #include "PluginLoader.h"
 
+#include "JsonPlugin.h"
+
 #include "plugins/SolwindPlugin.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QPluginLoader>
@@ -61,6 +64,7 @@ QStringList PluginLoader::defaultFolders()
              QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/solwind/plugins"_s };
 }
 
+PluginLoader::PluginLoader() = default;
 PluginLoader::~PluginLoader() = default;   // (the loaders are never unloaded: the plugins' objects live until exit)
 
 void PluginLoader::load(const QStringList &folders)
@@ -70,13 +74,15 @@ void PluginLoader::load(const QStringList &folders)
         if (!QFileInfo(folder).isDir()) continue;
         const QString root = QDir(folder).absolutePath();
         QStringList files;
-        QDirIterator it(root, { u"*.so"_s }, QDir::Files, QDirIterator::Subdirectories);
+        QDirIterator it(root, { u"*.so"_s, u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) files << it.next();
         files.sort();
         for (const QString &file : files) {
-            if (QFileInfo::exists(file.chopped(3) + u".disabled"_s)) {
+            const bool json = file.endsWith(u".plugin.json"_s);
+            const QString base = file.chopped(json ? 12 : 3);   // <folder>/<Brand>/<name>
+            if (QFileInfo::exists(base + u".disabled"_s)) {
                 m_turnedOff << file;
-                seen << QDir(root).relativeFilePath(file).chopped(3);   // (its id: not from another folder either)
+                seen << QDir(root).relativeFilePath(base);       // (its id: not from another folder either)
                 continue;
             }
             // the file, its folder and every folder above it up to the plugin folder
@@ -86,6 +92,7 @@ void PluginLoader::load(const QStringList &folders)
                 if (dir == root) break;
             }
             if (!why.isEmpty()) { m_failures.append({ file, why }); continue; }
+            if (json) { loadJson(file, QDir(root).relativeFilePath(base), seen); continue; }
             auto *loader = new QPluginLoader(file);
             const QJsonObject meta = loader->metaData();
             if (meta.value(u"IID"_s).toString() != QLatin1String(SolwindPlugin_iid)) {
@@ -134,6 +141,34 @@ void PluginLoader::load(const QStringList &folders)
     std::stable_sort(m_plugins.begin(), m_plugins.end(), [](const Plugin &a, const Plugin &b) {
         return a.priority != b.priority ? a.priority < b.priority : a.id < b.id;
     });
+}
+
+// A JSON plugin: read and checked whole (JsonPlugin::parse) before anything of it is used
+void PluginLoader::loadJson(const QString &file, const QString &id, QStringList &seen)
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly)) { m_failures.append({ file, f.errorString() }); return; }
+    const QByteArray text = f.read(256 * 1024 + 1);
+    if (text.size() > 256 * 1024) { m_failures.append({ file, u"bigger than 256 KiB"_s }); return; }
+    QString why;
+    std::unique_ptr<JsonPlugin> j = JsonPlugin::parse(text, id, &why);
+    if (!j) { m_failures.append({ file, why }); return; }
+    const JsonPlugin::Meta &m = j->meta();
+    if (seen.contains(m.id)) { m_failures.append({ file, u"%1 is loaded already from another folder"_s.arg(m.id) }); return; }
+    Plugin p;
+    p.id = m.id;
+    p.brand = m.brand;
+    p.module = m.module;
+    p.kind = m.kind;
+    p.version = m.version;
+    p.description = m.description;
+    p.priority = m.priority;
+    p.file = file;
+    p.format = u"json"_s;
+    p.instance = j.get();
+    seen << p.id;
+    m_json.push_back(std::move(j));
+    m_plugins << p;
 }
 
 QList<const KeyboardPlugin *> PluginLoader::keyboardPlugins()

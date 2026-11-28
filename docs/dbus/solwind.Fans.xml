@@ -50,6 +50,10 @@
       <arg name="sample" type="a{sv}" direction="out"/>
       <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
     </signal>
+    <signal name="HandedBack">
+      <arg name="fan" type="i" direction="out"/>
+      <arg name="reason" type="s" direction="out"/>
+    </signal>
     <method name="Recommend">
       <arg type="b" direction="out"/>
       <arg name="found" type="as" direction="out"/>

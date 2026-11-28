@@ -83,4 +83,9 @@ signals:
     void changed();
     void configIdChanged();
     void serviceLost();                   // it stopped answering, and nothing the user did explains it (SPEC.md L-2)
+    // The firmware (or the driver) took these fans back on purpose, and they must be left to it: e.g. a power profile
+    // change that loads the factory curve. fan -1: all of them; reason: one line in the UI language. The core stops
+    // driving them (their setting becomes Auto, so it doesn't fight the firmware) and tells the clients why. Without
+    // this signal a fan found on automatic is simply written again (the driver may have been reset).
+    void handedBack(int fan, const QString &reason);
 };

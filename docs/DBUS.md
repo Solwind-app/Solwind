@@ -38,7 +38,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 
 | Method | Arguments → answer | |
 |---|---|---|
-| `Status` | → a{sv} | `version`, `apiVersion`, `pid`, `mode`, `settingsPath`, `settingsLoaded`, `sysRoot`, `nbfcPollMs`, `sensorsActive`, `sensorsFast` |
+| `Status` | → a{sv} | `version`, `apiVersion`, `pid`, `mode`, `settingsPath`, `settingsLoaded`, `sysRoot`, `fanPollMs` (API 1: `nbfcPollMs`, still sent), `sensorsActive`, `sensorsFast` |
 | `Watch` / `Unwatch` | s | What your client shows: `window` (solwindd reads faster) or `fans` (it reads the sensors). Forgotten by itself when your connection closes. |
 | `SetNotify` | s key, b on | key: `enabled` or `profile` |
 | `SetLanguage` | s | `tr`, `en`, or `""` |

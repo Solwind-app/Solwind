@@ -1,6 +1,7 @@
 #include "PluginTool.h"
 
 #include "core/I18n.h"
+#include "core/JsonPlugin.h"
 #include "plugins/SolwindPlugin.h"
 
 #include <QDateTime>
@@ -170,13 +171,13 @@ Fit fits(const Fits &f, const QString &sysRoot)
 QList<Installed> installed(const QString &pluginDir)
 {
     QList<Installed> out;
-    QDirIterator it(pluginDir, { u"*.so"_s }, QDir::Files, QDirIterator::Subdirectories);
+    QDirIterator it(pluginDir, { u"*.so"_s, u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
     QStringList files;
     while (it.hasNext()) files << it.next();
     files.sort();
     for (const QString &f : files) {
         Installed i;
-        i.id = QDir(pluginDir).relativeFilePath(f).chopped(3);
+        i.id = QDir(pluginDir).relativeFilePath(f).chopped(f.endsWith(u".so"_s) ? 3 : 12);
         if (!validId(i.id)) continue;
         i.enabled = !QFileInfo::exists(pluginDir + u'/' + i.id + u".disabled"_s);
         QFile r(pluginDir + u'/' + i.id + u".json"_s);
@@ -221,6 +222,14 @@ private:
     QString tailOfLog() const;
     QString buildAndInstall(const QString &srcDir, const QString &id, const QString &kind, const QString &work,
                             QJsonObject record);
+    QString installFile(const QString &built, const QString &id, const QString &suffix, QJsonObject record);
+    // The installed plugin file of id (<id>.so or <id>.plugin.json), "" if neither is there
+    QString fileOf(const QString &id) const
+    {
+        for (const QString &suffix : { QStringLiteral(".so"), QStringLiteral(".plugin.json") })
+            if (QFileInfo::exists(o.pluginDir + u'/' + id + suffix)) return o.pluginDir + u'/' + id + suffix;
+        return QString();
+    }
     QString fetch(const Entry &e, const QString &work);
     void restartHint();
     bool lock(QLockFile &l);
@@ -329,6 +338,18 @@ QString Runner::buildAndInstall(const QString &srcDir, const QString &id, const 
                                 QJsonObject record)
 {
     auto bad = [&](const QString &msg) { fail(msg); return msg; };
+    // A JSON plugin (<name>.plugin.json in its folder, no CMakeLists.txt): checked as solwindd will, then copied
+    const QString jsonSrc = srcDir + u'/' + id.section(u'/', 1) + u".plugin.json"_s;
+    if (!QFileInfo::exists(srcDir + u"/CMakeLists.txt"_s) && QFileInfo::exists(jsonSrc)) {
+        QFile jf(jsonSrc);
+        if (!jf.open(QIODevice::ReadOnly)) return bad(t(u"Can't read %1"_s).arg(jsonSrc));
+        QString why;
+        const auto j = JsonPlugin::parse(jf.read(256 * 1024), id, &why);
+        if (!j) return bad(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(jsonSrc, why));
+        if (!kind.isEmpty() && j->meta().kind != kind)
+            return bad(t(u"The built file isn't the plugin %1 for this Solwind (%2): not installed"_s).arg(id, jsonSrc));
+        return installFile(jsonSrc, id, u".plugin.json"_s, record);
+    }
     QFile pj(srcDir + u"/plugin.json.in"_s);
     const QJsonObject meta = pj.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(pj.readAll()).object() : QJsonObject();
     if (!QFileInfo::exists(srcDir + u"/CMakeLists.txt"_s) || meta.value(u"id"_s).toString() != id)
@@ -353,14 +374,23 @@ QString Runner::buildAndInstall(const QString &srcDir, const QString &id, const 
     if (m.value(u"IID"_s).toString() != QLatin1String(SolwindPlugin_iid) || md.value(u"id"_s).toString() != id
         || md.value(u"kind"_s).toString() != wantKind || md.value(u"sdk"_s).toString() != QLatin1String(SOLWIND_SDK_ID))
         return bad(t(u"The built file isn't the plugin %1 for this Solwind (%2): not installed"_s).arg(id, built));
+    return installFile(built, id, u".so"_s, record);
+}
 
+// Puts a checked plugin file into the plugin folder (as <id><suffix>) with its record; "" when done, else why
+QString Runner::installFile(const QString &built, const QString &id, const QString &suffix, QJsonObject record)
+{
+    auto bad = [&](const QString &msg) { fail(msg); return msg; };
     // Into the plugin folder: only you can change it and its folders (solwindd refuses it otherwise); swapped in whole
     const QString brandDir = o.pluginDir + u'/' + id.section(u'/', 0, 0);
     const QFile::Permissions dirMode = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup
                                      | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther;
     if (!QDir().mkpath(brandDir)) return bad(t(u"Can't make %1"_s).arg(brandDir));
     for (const QString &d : { o.pluginDir, brandDir }) QFile::setPermissions(d, dirMode);
-    const QString dest = o.pluginDir + u'/' + id + u".so"_s;
+    const QString dest = o.pluginDir + u'/' + id + suffix;
+    // (a plugin of the other kind of file with this id goes: only one of them can be loaded)
+    const QString other = o.pluginDir + u'/' + id + (suffix == u".so"_s ? u".plugin.json"_s : u".so"_s);
+    if (QFileInfo::exists(other) && !QFile::remove(other)) return bad(t(u"Can't remove %1"_s).arg(other));
     const QString recordFile = o.pluginDir + u'/' + id + u".json"_s;
     // The old record goes first: a file without a record counts as installed by hand, never as the old one
     if (QFileInfo::exists(recordFile) && !QFile::remove(recordFile)) return bad(t(u"Can't remove %1"_s).arg(recordFile));
@@ -478,7 +508,7 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
     // A plugin that isn't there has no state: a marker its file left behind (deleted by hand) would turn the new one off
-    if (!QFileInfo::exists(o.pluginDir + u'/' + id + u".so"_s)) QFile::remove(o.pluginDir + u'/' + id + u".disabled"_s);
+    if (fileOf(id).isEmpty()) QFile::remove(o.pluginDir + u'/' + id + u".disabled"_s);
     const QString work = o.cacheDir + u'/' + QString(id).replace(u'/', u'-');
     QDir(work).removeRecursively();
     if (!QDir().mkpath(work)) return fail(t(u"Can't make %1"_s).arg(work));
@@ -524,7 +554,7 @@ int Runner::update(const QStringList &ids)
         if (one.install(i.id, QString(), false) == 0) ++done; else ++failed;
     }
     for (const QString &id : ids)
-        if (!QFileInfo::exists(o.pluginDir + u'/' + id + u".so"_s)) {
+        if (fileOf(id).isEmpty()) {
             err << t(u"%1 isn't installed"_s).arg(id) << Qt::endl;
             ++failed;
         }
@@ -539,8 +569,8 @@ int Runner::remove(const QString &id)
     if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
-    const QString so = o.pluginDir + u'/' + id + u".so"_s;
-    if (!QFileInfo::exists(so)) return fail(t(u"%1 isn't installed"_s).arg(id));
+    const QString so = fileOf(id);
+    if (so.isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
     if (!QFile::remove(so)) return fail(t(u"Can't remove %1"_s).arg(so));
     QFile::remove(o.pluginDir + u'/' + id + u".json"_s);
     QFile::remove(o.pluginDir + u'/' + id + u".disabled"_s);
@@ -556,7 +586,7 @@ int Runner::setEnabled(const QString &id, bool on)
     if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
-    if (!QFileInfo::exists(o.pluginDir + u'/' + id + u".so"_s)) return fail(t(u"%1 isn't installed"_s).arg(id));
+    if (fileOf(id).isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
     const QString marker = o.pluginDir + u'/' + id + u".disabled"_s;
     if (on ? QFileInfo::exists(marker) && !QFile::remove(marker) : !QFile(marker).open(QIODevice::WriteOnly))
         return fail(t(u"Can't change %1"_s).arg(marker));

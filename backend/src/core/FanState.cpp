@@ -120,6 +120,17 @@ void FanState::setGlobalOn(bool on)
     emit changed();
 }
 
+void FanState::handedBack(int fan)
+{
+    if (!m_restored) return;
+    if (fan < 0 || m_globalOn) {
+        if (m_globalOn) setGlobal(autoSt());
+        for (int i = 0; i < m_fanSt.size(); ++i) if (!m_globalOn && m_fanSt[i].mode != 0) setFan(i, autoSt());
+        return;
+    }
+    if (fan < m_fanSt.size() && m_fanSt[fan].mode != 0) setFan(fan, autoSt());
+}
+
 // Global on: the global setting goes to every fan; off: each fan back to its own setting
 void FanState::reapply()
 {

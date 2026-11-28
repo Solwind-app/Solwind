@@ -54,6 +54,10 @@ public:
     void setFan(int i, const FanSt &st);
     void setGlobal(const FanSt &st);
     void setGlobalOn(bool on);
+    // The fan plugin says the firmware took fans back on purpose (FanPlugin::handedBack): their setting becomes Auto,
+    // saved, as if the user chose it, so the core never fights the firmware. fan -1, or any fan while the global
+    // setting is on: every fan. Nothing before the saved settings are restored.
+    void handedBack(int fan);
 
     // ---------- profiles (PR-1..PR-10) ----------
     QList<ProfileEntry> builtins() const;

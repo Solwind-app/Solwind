@@ -109,14 +109,13 @@ install)
     need_rights
     [ "$(id -u)" != 0 ] || need_home
     not_running
-    # What Solwind needs to run (as the old install.sh checked)
+    # What the window needs (solwindd, the solwind command and other programs' use of its D-Bus API don't): only said
     _miss=""
     command -v qs >/dev/null 2>&1 || _miss="$_miss quickshell"
     [ -d /usr/lib/qt6/qml/Caelestia ] || _miss="$_miss caelestia-shell"
     if [ -n "$_miss" ]; then
-        t "Missing:$_miss. Solwind doesn't work without it; install it first, then run $again again." \
-          "Eksik:$_miss. Solwind bunsuz çalışmaz; önce kur, sonra $again komutunu yeniden çalıştır."
-        exit 1
+        t "Note: missing:$_miss. The window needs it; the background service and the solwind command work without it." \
+          "Not: eksik:$_miss. Pencere bunsuz açılmaz; arka plan servisi ve solwind komutu onsuz da çalışır."
     fi
     # Files of a distro package are not overwritten
     _pkg=$(package_of "$prefix/bin/solwind")

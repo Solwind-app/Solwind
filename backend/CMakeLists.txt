@@ -27,7 +27,8 @@ include(GNUInstallDirs)
 # plugin carries the id it was built with and solwindd loads only its own: changed headers with the same VERSION (a
 # development build) refuse old plugins instead of loading them. Editing a header reconfigures.
 set(SOLWIND_SDK_HEADERS src/core/Cmd.h src/core/CommandQueue.h src/core/JsCompat.h src/core/Paths.h src/plugins/FanPlugin.h
-    src/plugins/FanService.h src/plugins/KeyboardPlugin.h src/plugins/PluginHost.h src/plugins/SolwindPlugin.h)
+    src/plugins/FanService.h src/plugins/KeyboardPlugin.h src/plugins/PluginHost.h src/plugins/SolwindPlugin.h
+    src/plugins/Sysfs.h)
 set(_sdk_hashes "")
 foreach(h IN LISTS SOLWIND_SDK_HEADERS)
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${h}" _h)
@@ -51,6 +52,8 @@ add_library(solwind_sdk SHARED
     src/plugins/KeyboardPlugin.h
     src/plugins/PluginHost.h
     src/plugins/SolwindPlugin.h
+    src/plugins/Sysfs.cpp
+    src/plugins/Sysfs.h
 )
 set_target_properties(solwind_sdk PROPERTIES OUTPUT_NAME solwind-sdk LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 target_include_directories(solwind_sdk PUBLIC src)
@@ -85,6 +88,7 @@ add_library(solwind_core STATIC
     src/core/FanState.cpp
     src/core/HandBack.cpp
     src/core/I18n.cpp
+    src/core/JsonPlugin.cpp
     src/core/CaelestiaScheme.cpp
     src/core/CoreHost.h
     src/core/KbdIo.cpp

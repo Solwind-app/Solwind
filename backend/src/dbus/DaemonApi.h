@@ -30,8 +30,9 @@ class DaemonApi : public QObject, protected QDBusContext
     Q_PROPERTY(bool NotifyProfile READ notifyProfile)        // notify.profile
     Q_PROPERTY(bool TrayEnabled READ trayEnabled)            // ui.tray (the UI's tray icon)
     Q_PROPERTY(QString Mode READ mode)                       // always "control" since API 2 (API 1 also had "observe")
-    // The loaded plugins: { id, brand, module, kind (fan | keyboard), version, description, file, used (it drives the
-    // fans - one fan plugin does -, or it has keyboard plugins) }; the files that weren't loaded: { file, why }
+    // The loaded plugins: { id, brand, module, kind (fan | keyboard), version, description, file, format (so | json:
+    // API 2), used (it drives the fans - one fan plugin does -, or it has keyboard plugins) }; the files that weren't
+    // loaded: { file, why }
     Q_PROPERTY(VariantMapList Plugins READ plugins)
     Q_PROPERTY(VariantMapList PluginFailures READ pluginFailures)
 
@@ -59,7 +60,7 @@ public:
 public slots:
     // { version, pid, settingsPath, settingsLoaded (the file existed and was valid JSON), sysRoot ("" = real /sys),
     //   mode: always "control" (kept for API 1 clients),
-    //   nbfcPollMs, sensorsActive, sensorsFast (how often it reads now) }
+    //   fanPollMs (nbfcPollMs: its API 1 name, the same), sensorsActive, sensorsFast (how often it reads now) }
     Q_SCRIPTABLE QVariantMap Status() const;
     // What the calling client shows: "window" (a window is open) or "fans" (the fan page is open). The daemon reads
     // as often as that needs (SPEC.md P-2); a client that goes away is forgotten by itself.

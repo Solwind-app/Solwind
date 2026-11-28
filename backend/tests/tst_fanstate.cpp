@@ -226,6 +226,26 @@ private slots:
         QCOMPARE(r.s.applyByName(u"quiet"_s, false).text, u"Uygulandı: Sessiz"_s);
     }
 
+    // The firmware took fans back (FanPlugin::handedBack): their setting becomes Auto and is saved; nothing before the
+    // saved settings are restored; the global setting on: all of them
+    void handedBack()
+    {
+        Rig r("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4},\"1\":{\"mode\":1,\"fixed\":0.5}}}}}");
+        r.s.handedBack(-1);                                       // not restored yet: nothing
+        r.s.restore();
+        QCOMPARE(r.s.fanSt()[0].mode, 1);
+        r.s.handedBack(1);
+        QCOMPARE(r.s.fanSt()[1].mode, 0);
+        QCOMPARE(r.s.fanSt()[0].mode, 1);
+        QCOMPARE(r.settings.fanOf(u"TestA"_s, 1)->mode, 0);
+        r.s.handedBack(-1);
+        QCOMPARE(r.s.fanSt()[0].mode, 0);
+        r.s.setGlobalOn(true);
+        r.s.setGlobal(fixedSt(0.7));
+        r.s.handedBack(0);
+        QCOMPARE(r.s.globalSt().mode, 0);
+    }
+
     // ---------- saving, removing (UI-7, PR-5..PR-7) ----------
     void saveAndRemove()
     {

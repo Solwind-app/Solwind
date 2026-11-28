@@ -269,6 +269,14 @@ int main(int argc, char **argv)
     // Another config: the old one's settings don't belong to these fans (CF-1); the new one's are restored on the
     // next read. Emitted inside the status read, before the fans are taken over (N-8, N-14).
     QObject::connect(&fan, &FanPlugin::configIdChanged, &app, [&] { fans.forgetFans(); fanState.unrestore(); });
+    // The firmware took fans back on purpose: left to it, and said (FanPlugin::handedBack)
+    QObject::connect(&fan, &FanPlugin::handedBack, &app, [&](int which, const QString &reason) {
+        if (fans.quitting()) return;
+        std::fprintf(stderr, "solwindd: fan %d handed back by the firmware: %s\n", which, qPrintable(reason));
+        fanState.handedBack(which);
+        emit fansApi.HandedBack(which, reason);
+        notifier.send(i18n.t(u"Fans back on automatic"_s), reason, Notifier::Normal, u"dialog-information"_s);
+    });
     QObject::connect(&fan, &FanPlugin::statusRead, &app, [&](bool ok) {
         if (ok) {
             // N-12: max fan's end, the loop, the graph; the saved settings right after (the QML's Qt.callLater)
@@ -284,8 +292,8 @@ int main(int argc, char **argv)
         fansProps.publish();
     });
     api.extraStatus = [&] {
-        // (nbfcPollMs: the fan plugin's reading interval; the name of 1.0)
-        return QVariantMap{ { u"nbfcPollMs"_s, fan.interval() }, { u"sensorsActive"_s, sensors.active() },
+        // (fanPollMs: the fan plugin's reading interval; nbfcPollMs is its name in API 1, kept)
+        return QVariantMap{ { u"fanPollMs"_s, fan.interval() }, { u"nbfcPollMs"_s, fan.interval() }, { u"sensorsActive"_s, sensors.active() },
                             { u"sensorsFast"_s, sensors.fast() } };
     };
     pace();

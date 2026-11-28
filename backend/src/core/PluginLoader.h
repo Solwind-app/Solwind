@@ -4,7 +4,11 @@
 #include <QString>
 #include <QStringList>
 
+#include <memory>
+#include <vector>
+
 class FanPlugin;
+class JsonPlugin;
 class KeyboardPlugin;
 class PluginHost;
 class QObject;
@@ -13,7 +17,8 @@ class SolwindPlugin;
 
 // Loads the plugin files (SolwindPlugin.h) at start. Folders, in order: $SOLWIND_PLUGIN_PATH (colon separated; tests,
 // development) when set; else <solwindd's own folder>/plugins and $XDG_DATA_HOME/solwind/plugins
-// (~/.local/share/solwind/plugins). Every *.so below them (any depth: by brand) is tried; a plugin id seen before is
+// (~/.local/share/solwind/plugins). Every *.so and *.plugin.json (a JSON plugin, JsonPlugin.h) below them (any depth:
+// by brand) is tried; a plugin id seen before is
 // skipped (the first folder wins). Not loaded, and reported: another interface version, no plugin metadata, built for
 // another SDK (its "sdk": the Solwind version and a hash of the SDK headers, SOLWIND_SDK_ID), a link, a file another
 // user could change, or one in a folder (up to the plugin folder) another user could change (writable by group /
@@ -24,6 +29,7 @@ class PluginLoader
 public:
     struct Plugin {
         QString id, brand, module, kind, version, description, file;
+        QString format = QStringLiteral("so");   // "so" (a C++ plugin) | "json"
         int priority = 100;
         bool used = false;                 // its fan plugin drives the fans (only one does) / it has keyboard plugins
         SolwindPlugin *instance = nullptr;
@@ -31,6 +37,7 @@ public:
     struct Failure { QString file, why; };
 
     static QStringList defaultFolders();
+    PluginLoader();
     ~PluginLoader();
     void load(const QStringList &folders);
 
@@ -44,8 +51,10 @@ public:
     FanPlugin *createFan(const PluginHost &host, QObject *parent, QString *id);
 
 private:
+    void loadJson(const QString &file, const QString &id, QStringList &seen);
     QList<Plugin> m_plugins;
     QList<Failure> m_failures;
     QStringList m_turnedOff;
     QList<QPluginLoader *> m_loaders;      // kept: a plugin is never unloaded while solwindd runs
+    std::vector<std::unique_ptr<JsonPlugin>> m_json;
 };

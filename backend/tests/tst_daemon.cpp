@@ -282,6 +282,7 @@ private slots:
         auto status = [&] { return QDBusReply<QVariantMap>(api.call(u"Status"_s)).value(); };
         QCOMPARE(status().value(u"mode"_s).toString(), u"control"_s);
         QCOMPARE(status().value(u"nbfcPollMs"_s).toInt(), 5000);
+        QCOMPARE(status().value(u"fanPollMs"_s).toInt(), 5000);
         QCOMPARE(status().value(u"sensorsFast"_s).toBool(), false);
         const QDBusMessage bad = api.call(u"Watch"_s, u"bogus"_s);
         QCOMPARE(bad.type(), QDBusMessage::ErrorMessage);
@@ -434,13 +435,24 @@ private slots:
             QDir().mkpath(root + u'/' + sub);
             QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard.so"_s, root + u'/' + sub + u"/hp-wmi-keyboard.so"_s));
         }
+        // JSON plugins: one that is fine, one that says another id than its place, one with a typo, one others can change
+        FakeWorld::writeAt(root + u"/Json/kbd.plugin.json"_s, R"({"solwind": 1, "id": "Json/kbd", "kind": "keyboard",
+            "version": "2.0.0", "priority": 200, "keyboard": {"backend": "led-mono", "lights": "named", "name": "x::kbd_backlight"}})");
+        FakeWorld::writeAt(root + u"/Json/wrongid.plugin.json"_s, R"({"solwind": 1, "id": "Json/other", "kind": "keyboard", "version": "1"})");
+        FakeWorld::writeAt(root + u"/Json/typo.plugin.json"_s, R"({"solwind": 1, "id": "Json/typo", "kind": "keyboard", "versoin": "1"})");
+        FakeWorld::writeAt(root + u"/Json/open.plugin.json"_s, "{}");
+        QVERIFY(QFile::setPermissions(root + u"/Json/open.plugin.json"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::WriteOther));
         QProcessEnvironment env;
         env.insert(u"SOLWIND_PLUGIN_PATH"_s, root);
         auto p = start(env);
         QVERIFY(p->waitForStarted(3000));
         QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
         const VariantMapList list = qvariant_cast<VariantMapList>(getProperty(path, service, u"Plugins"_s));
-        QCOMPARE(list.size(), 3);
+        QCOMPARE(list.size(), 4);
+        QCOMPARE(list[3].value(u"id"_s).toString(), u"Json/kbd"_s);            // (priority 200: asked last)
+        QCOMPARE(list[3].value(u"format"_s).toString(), u"json"_s);
+        QCOMPARE(list[3].value(u"version"_s).toString(), u"2.0.0"_s);
+        QCOMPARE(list[2].value(u"format"_s).toString(), u"so"_s);
         QCOMPARE(list[0].value(u"id"_s).toString(), u"Test/throw-fan"_s);       // (priority 0: asked first, threw)
         QCOMPARE(list[0].value(u"used"_s).toBool(), false);
         QCOMPARE(list[1].value(u"id"_s).toString(), u"Test/empty-fan"_s);       // (priority 1)
@@ -461,7 +473,10 @@ private slots:
         QCOMPARE(why.value(u"Links/zones.so"_s), u"a link (install the file itself)"_s);
         QCOMPARE(why.value(u"GW/zones.so"_s), u"others can change it"_s);
         QCOMPARE(why.value(u"Test/throwfan.so"_s), u"threw an exception: boom"_s);
-        QCOMPARE(why.size(), 9);
+        QCOMPARE(why.value(u"Json/wrongid.plugin.json"_s), u"its id \"Json/other\" isn't its place in the plugin folder (Json/wrongid)"_s);
+        QCOMPARE(why.value(u"Json/typo.plugin.json"_s), u"the file: unknown field \"versoin\""_s);
+        QCOMPARE(why.value(u"Json/open.plugin.json"_s), u"others can change it"_s);
+        QCOMPARE(why.size(), 12);
         QCOMPARE(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Plugin"_s).toString(), QString());
         QVERIFY(signalProcess(*p, SIGTERM));
         expectCleanExit(*p);

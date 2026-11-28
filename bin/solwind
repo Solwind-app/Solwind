@@ -60,6 +60,7 @@ usage() {
 Kullanım: solwind [komut]
 
   (komutsuz) | open  Pencereyi aç; Solwind çalışmıyorsa önce arka plan servisini (solwindd) başlatır
+  start              Sadece arka plan servisini başlat (pencere yok; Quickshell gerekmez)
   hide | toggle      Pencereyi gizle / aç-kapat
   log [-f]           Arka plan servisinin günlüğü; -f canlı izler
   status             Fanlar, sıcaklıklar, aktif profil
@@ -91,14 +92,14 @@ Kullanım: solwind [komut]
   --version
 
 Komutlar pencere olmadan da çalışır (arka plan servisiyle konuşurlar).
-Çıkış kodları: 0 tamam, 1 hata, 2 yanlış kullanım, 3 başlatılmadı (zaten çalışıyor ya da fanları eski bir Solwind
-uygulaması sürüyor), 4 Solwind çalışmıyor.
+Çıkış kodları: 0 tamam, 1 hata, 2 yanlış kullanım, 3 başlatılmadı (zaten çalışıyor), 4 Solwind çalışmıyor.
 Hatalar stderr'e yazılır.
 EOF
     else cat <<EOF
 Usage: solwind [command]
 
   (no command) | open Open the window; if Solwind isn't running, its background service (solwindd) is started first
+  start              Start only the background service (no window; Quickshell isn't needed)
   hide | toggle      Hide / show-or-hide the window
   log [-f]           The background service's log; -f follows it
   status             Fans, temperatures, active profile
@@ -134,8 +135,7 @@ Usage: solwind [command]
   --version
 
 The commands work without the window (they talk to the background service).
-Exit codes: 0 done, 1 error, 2 wrong usage, 3 not started (it already runs, or an old Solwind app drives the
-fans), 4 Solwind isn't running.
+Exit codes: 0 done, 1 error, 2 wrong usage, 3 not started (it already runs), 4 Solwind isn't running.
 Errors go to stderr.
 EOF
     fi
@@ -309,6 +309,10 @@ case "${1:-}" in
         fi
         exec env SOLWIND_BACKGROUND=1 QML_IMPORT_PATH="$lib/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" SOLWIND_LIB="$lib" SOLWIND_SELF="$self" \
             qs -p "$dir" -n ;;
+    start)
+        # The background service alone (a backend for another program, or no Quickshell); already running: nothing
+        start_daemon
+        exit ${start_failed:-0} ;;
     hide|toggle)
         need_qs
         if ui_running; then ui_ipc call cc "$1" >/dev/null; exit 0; fi

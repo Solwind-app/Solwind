@@ -3,6 +3,9 @@
 // (a fake /sys, a fake PATH), the installed plugins and their records. Solwind's own plugin-catalog.json is read too.
 #include "TestEnv.h"
 #include "cli/PluginTool.h"
+#include "core/I18n.h"
+
+#include <QTemporaryDir>
 
 #include <QTest>
 
@@ -154,6 +157,36 @@ private slots:
         FakeWorld::writeAt(root + u"/HP/a.disabled"_s, "");       // turned off
         QVERIFY(!installed(root)[0].enabled);
         QVERIFY(installed(root)[1].enabled);
+    }
+    // A JSON plugin from a local folder: checked as solwindd checks it, copied (nothing built), listed, removed
+    void jsonPluginFromAFolder()
+    {
+        QTemporaryDir d;
+        const QString src = d.path() + u"/src"_s, plugins = d.path() + u"/plugins"_s;
+        FakeWorld::writeAt(src + u"/Test/kbd/kbd.plugin.json"_s, R"({"solwind": 1, "id": "Test/kbd", "kind": "keyboard",
+            "version": "1.0.0", "keyboard": {"backend": "led-mono", "lights": "named", "name": "x::kbd_backlight"}})");
+        FakeWorld::writeAt(src + u"/Test/bad/bad.plugin.json"_s, R"({"solwind": 1, "id": "Test/bad", "kind": "keyboard"})");
+        Options o;
+        o.pluginDir = plugins;
+        o.cacheDir = d.path() + u"/cache"_s;
+        o.lang = u"en"_s;
+        QDir().mkpath(o.cacheDir);
+        I18n i18n;
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(run({ u"install"_s, u"--source"_s, src, u"Test/kbd"_s }, o, i18n, out, err), 0);
+        QVERIFY2(QFileInfo::exists(plugins + u"/Test/kbd.plugin.json"_s), qPrintable(errText));
+        const QList<Installed> l = installed(plugins);
+        QCOMPARE(l.size(), 1);
+        QCOMPARE(l[0].id, u"Test/kbd"_s);
+        QCOMPARE(l[0].source, u"local"_s);
+        QCOMPARE(run({ u"install"_s, u"--source"_s, src, u"Test/bad"_s }, o, i18n, out, err), 1);
+        QVERIFY(errText.contains(u"isn't a valid JSON plugin: the file: \"version\" is missing"_s));
+        QVERIFY(!QFileInfo::exists(plugins + u"/Test/bad.plugin.json"_s));
+        QCOMPARE(run({ u"disable"_s, u"Test/kbd"_s }, o, i18n, out, err), 0);
+        QVERIFY(!installed(plugins)[0].enabled);
+        QCOMPARE(run({ u"remove"_s, u"Test/kbd"_s }, o, i18n, out, err), 0);
+        QVERIFY(installed(plugins).isEmpty());
     }
 };
 

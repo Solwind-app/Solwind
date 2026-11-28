@@ -144,6 +144,9 @@ public slots:
 
 signals:
     Q_SCRIPTABLE void Sampled(const QVariantMap &sample);
+    // (API 2) The firmware took fans back on purpose (a fan plugin said so, e.g. after a power profile change): their
+    // setting is Auto now. fan -1: all of them; reason: one line in the UI language
+    Q_SCRIPTABLE void HandedBack(int fan, const QString &reason);
 
 private:
     bool changeRefused();
