@@ -542,7 +542,7 @@ private slots:
         // NBFC goes away (NT-3)
         QCOMPARE(w->run(u"nbfc"_s, { u"stop"_s }), 0);
         QTRY_VERIFY_WITH_TIMEOUT(notes.sent.size() >= 3, 8000);
-        QCOMPARE(notes.sent[2].summary, u"NBFC service stopped"_s);
+        QCOMPARE(notes.sent[2].summary, u"NBFC stopped"_s);
         // Quitting with fixed speeds saved by NBFC (QT-3): said even with notifications off
         QDBusInterface api(service, u"/solwind"_s, service);
         QCOMPARE(api.call(u"SetNotify"_s, u"enabled"_s, false).type(), QDBusMessage::ReplyMessage);

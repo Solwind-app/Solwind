@@ -2,12 +2,12 @@
 
 #include "FanController.h"
 #include "I18n.h"
-#include "JsCompat.h"
 #include "Notifier.h"
 #include "plugins/FanPlugin.h"
 
 #include <QDateTime>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace Qt::StringLiterals;
@@ -21,25 +21,29 @@ Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Noti
     m_critical.setSingleShot(true);
     m_critical.setInterval(300);
     connect(&m_critical, &QTimer::timeout, this, [this] {
-        // Say what really happens: nothing is written while NBFC is stopped or read-only
+        // Say what really happens: nothing is written while the fan driver is stopped or read-only
         const bool owned = m_control.needsSensors();
+        const QString name = m_plugin.driverName();
+        const QString limit = QString::number(m_control.safety());
         const QString what = m_plugin.id().isEmpty()
-            ? m_i18n.t(u"Safety limit (%1°C) exceeded; no fan plugin is installed, so Solwind can't change the fan speed."_s)
-            : !m_plugin.running() || m_plugin.readOnly() ? (!m_plugin.service()
-                ? m_i18n.t(u"Safety limit (%1°C) exceeded; Solwind can't change the fan speed now."_s)
+            ? m_i18n.t(u"Safety limit (%1°C) exceeded; no fan plugin is installed, so Solwind can't change the fan speed."_s).arg(limit)
+            : !m_plugin.running() || m_plugin.readOnly() ? (name.isEmpty()
+                ? m_i18n.t(u"Safety limit (%1°C) exceeded; Solwind can't change the fan speed now."_s).arg(limit)
             : !m_plugin.running()
-                ? m_i18n.t(u"Safety limit (%1°C) exceeded; NBFC isn't running, so Solwind can't change the fan speed."_s)
-                : m_i18n.t(u"Safety limit (%1°C) exceeded; NBFC is in read-only mode, so fan speeds can't be set."_s))
-            : owned ? m_i18n.t(u"Safety limit (%1°C) exceeded; fans driven by Solwind were set to 100%."_s)
-            : m_plugin.service() ? m_i18n.t(u"Safety limit (%1°C) exceeded; the fans are under NBFC control."_s)
-                                 : m_i18n.t(u"Safety limit (%1°C) exceeded; the fans are on automatic control."_s);
-        m_notifier.send(m_i18n.t(u"Critical temperature: %1°C (%2)"_s).arg(qint64(js::round(m_critTemp))).arg(m_critWho),
-                        what.arg(m_control.safety()), Notifier::Critical, u"dialog-warning"_s);
+                ? m_i18n.t(u"Safety limit (%1°C) exceeded; %2 isn't running, so Solwind can't change the fan speed."_s).arg(limit, name)
+                : m_i18n.t(u"Safety limit (%1°C) exceeded; %2 is in read-only mode, so fan speeds can't be set."_s).arg(limit, name))
+            : owned ? m_i18n.t(u"Safety limit (%1°C) exceeded; fans driven by Solwind were set to 100%."_s).arg(limit)
+            : name.isEmpty() ? m_i18n.t(u"Safety limit (%1°C) exceeded; the fans are on automatic control."_s).arg(limit)
+                             : m_i18n.t(u"Safety limit (%1°C) exceeded; the fans are on automatic control (%2)."_s).arg(limit, name);
+        m_notifier.send(m_i18n.t(u"Critical temperature: %1°C (%2)"_s).arg(qint64(std::floor(m_critTemp + 0.5))).arg(m_critWho),
+                        what, Notifier::Critical, u"dialog-warning"_s);
     });
 
     connect(&m_plugin, &FanPlugin::serviceLost, this, [this] {
-        m_notifier.send(m_i18n.t(u"NBFC service stopped"_s),
-                        m_i18n.t(u"Fan control is not possible. Restart it from Solwind or with `sudo nbfc start`."_s),
+        const QString name = m_plugin.driverName();
+        const QString hint = m_plugin.restartHint();
+        m_notifier.send(name.isEmpty() ? m_i18n.t(u"The fan driver stopped"_s) : m_i18n.t(u"%1 stopped"_s).arg(name),
+                        m_i18n.t(u"Fan control is not possible."_s) + (hint.isEmpty() ? QString() : u' ' + hint),
                         Notifier::Critical, u"dialog-error"_s);
     });
     connect(&m_control, &FanController::commandFailed, this, [this](const QString &msg) {
@@ -53,7 +57,7 @@ Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Noti
         const qint64 t = now();
         if (t >= m_lastRelease && t - m_lastRelease < 300000) return;
         m_lastRelease = t;
-        m_notifier.send(m_i18n.t(m_plugin.service() ? u"Could not hand a fan back to NBFC"_s : u"Could not hand a fan back to automatic control"_s), msg, Notifier::Critical, u"dialog-error"_s);
+        m_notifier.send(m_i18n.t(u"Could not hand a fan back to automatic control"_s), msg, Notifier::Critical, u"dialog-error"_s);
     });
     connect(&m_control, &FanController::boostEnded, this, [this] {
         m_notifier.send(m_i18n.t(u"Max fan ended"_s), m_i18n.t(u"The fans went back to their previous settings."_s),
@@ -63,10 +67,10 @@ Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Noti
 
 void Alerts::update()
 {
-    // CPU: NBFC's sensor, or the kernel's while NBFC isn't running (then NBFC reports nothing)
+    // CPU: the fan driver's sensor, or the kernel's while it reports none
     const double cpu = std::isfinite(m_plugin.temp()) ? m_plugin.temp() : sensorCpu();
     const double g = sensorGpu();
-    const double hot = std::isfinite(g) ? (std::isfinite(cpu) ? js::max(cpu, g) : g) : cpu;
+    const double hot = std::isfinite(g) ? (std::isfinite(cpu) ? std::max(cpu, g) : g) : cpu;
     const bool changed = !(hot == m_hot || (std::isnan(hot) && std::isnan(m_hot)));
     m_hot = hot;
     if (changed) hotChanged(hot, cpu);

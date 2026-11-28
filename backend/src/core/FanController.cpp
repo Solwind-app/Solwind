@@ -124,8 +124,9 @@ void FanController::checkRelease(int i, qint64 t)
     if (r->tries >= 5) {
         if (m_plugin.quiet()) return;                     // an admin action may explain it: wait until it's over
         it->releasing.reset();
-        emit releaseFailed(m_i18n.t(m_plugin.service() ? u"Fan %1 could not be handed back to NBFC's automatic control"_s
-                                                       : u"Fan %1 could not be handed back to automatic control"_s).arg(i + 1));
+        const QString name = m_plugin.driverName();
+        emit releaseFailed(name.isEmpty() ? m_i18n.t(u"Fan %1 could not be handed back to automatic control"_s).arg(i + 1)
+                                          : m_i18n.t(u"Fan %1 could not be handed back to automatic control (%2)"_s).arg(i + 1).arg(name));
         return;
     }
     r->at = t;

@@ -78,6 +78,14 @@ public:
     // fixed speeds again by itself when it starts (NBFC: /var/lib/nbfc/state.json, SPEC.md QT-3)
     virtual void willRestoreFixedSpeeds(std::function<void(bool)> done) = 0;
 
+    // ---------- words for messages (the UI language, from PluginHost::t) ----------
+    // The core's messages are about "the fan driver"; a plugin that drives the fans through something the user knows
+    // by name (a service) says so here. "" = the general wording.
+    virtual QString driverName() const { return {}; }        // "NBFC"
+    virtual QString manualHandBack() const { return {}; }    // the fans couldn't be handed back: what to do by hand
+    virtual QString restartHint() const { return {}; }       // after serviceLost: how to start it again
+    virtual QString fixedSpeedsHint() const { return {}; }   // willRestoreFixedSpeeds said true: what that means
+
 signals:
     void statusRead(bool ok);             // after every read
     void changed();

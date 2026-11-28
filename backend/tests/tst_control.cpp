@@ -432,7 +432,7 @@ private slots:
         r.p.isQuiet = false;
         r.round();
         QCOMPARE(failed.count(), 1);
-        QCOMPARE(failed[0][0].toString(), u"Fan 1 could not be handed back to NBFC's automatic control"_s);
+        QCOMPARE(failed[0][0].toString(), u"Fan 1 could not be handed back to automatic control (NBFC)"_s);
         r.t += 60000;
         r.round();
         QCOMPARE(r.p.log.size(), 6);                            // given up: nothing more

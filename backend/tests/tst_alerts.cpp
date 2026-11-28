@@ -57,7 +57,7 @@ private slots:
         QCOMPARE(r.sent.count(), 0);                            // worded 300 ms later
         QTRY_COMPARE(r.sent.count(), 1);
         QCOMPARE(r.title(0), u"Critical temperature: 91°C (CPU)"_s);
-        QCOMPARE(r.body(0), u"Safety limit (90°C) exceeded; the fans are under NBFC control."_s);
+        QCOMPARE(r.body(0), u"Safety limit (90°C) exceeded; the fans are on automatic control (NBFC)."_s);
         QCOMPARE(r.sent[0][2].toInt(), int(Notifier::Critical));
         QCOMPARE(r.sent[0][3].toString(), u"dialog-warning"_s);
         r.temp(95);
@@ -129,7 +129,7 @@ private slots:
         r.c.setSafety(75);
         r.temp(76);
         QTRY_COMPARE(r.sent.count(), 1);
-        QCOMPARE(r.body(0), u"Safety limit (75°C) exceeded; the fans are under NBFC control."_s);
+        QCOMPARE(r.body(0), u"Safety limit (75°C) exceeded; the fans are on automatic control (NBFC)."_s);
     }
     void notificationsOff()
     {
@@ -146,7 +146,7 @@ private slots:
         Rig r;
         emit r.p.serviceLost();
         QCOMPARE(r.sent.count(), 1);
-        QCOMPARE(r.title(0), u"NBFC service stopped"_s);
+        QCOMPARE(r.title(0), u"NBFC stopped"_s);
         QCOMPARE(r.body(0), u"Fan control is not possible. Restart it from Solwind or with `sudo nbfc start`."_s);
         QCOMPARE(r.sent[0][3].toString(), u"dialog-error"_s);
     }
@@ -159,7 +159,7 @@ private slots:
         QCOMPARE(r.sent.count(), 1);
         emit r.c.releaseFailed(u"c"_s);                          // its own limit
         QCOMPARE(r.sent.count(), 2);
-        QCOMPARE(r.title(1), u"Could not hand a fan back to NBFC"_s);
+        QCOMPARE(r.title(1), u"Could not hand a fan back to automatic control"_s);
         r.t += 1;
         emit r.c.commandFailed(u"d"_s);
         QCOMPARE(r.sent.count(), 3);

@@ -222,25 +222,22 @@ int main(int argc, char **argv)
         keyboard.restoreForQuit(oneDone);
         fans.quit([&, oneDone](const FanController::QuitResult &r) {
             if (r.handBackFailed) {
-                // Nothing watches the temperature after this but the config's critical limit: said even with
+                // Nothing watches the temperature after this but the firmware's own limits: said even with
                 // notifications off, and in the log
-                const bool nbfc = fan.service() != nullptr;
-                std::fprintf(stderr, "[solwind] the fans could not be handed back to automatic control (%s); they may "
-                                     "stay at a fixed speed. %s\n", qPrintable(r.error),
-                             nbfc ? "Run `nbfc set -a` or open Solwind." : "Open Solwind, or restart the computer.");
+                const QString hint = fan.manualHandBack().isEmpty() ? i18n.t(u"Open Solwind, or restart the computer."_s)
+                                                                    : fan.manualHandBack();
+                std::fprintf(stderr, "solwindd: the fans could not be handed back to automatic control (%s); they may "
+                                     "stay at a fixed speed. %s\n", qPrintable(r.error), qPrintable(hint));
                 notifier.send(i18n.t(u"Fans may stay at a fixed speed"_s),
-                              i18n.t(nbfc ? u"Solwind could not hand the fans back to NBFC's automatic control (%1). Run `nbfc set -a` or open Solwind."_s
-                                   : u"Solwind could not hand the fans back to automatic control (%1). Open Solwind, or restart the computer."_s).arg(r.error),
+                              i18n.t(u"Solwind could not hand the fans back to automatic control (%1)."_s).arg(r.error) + u' ' + hint,
                               Notifier::Critical, u"dialog-warning"_s, true, true);
             }
-            if (r.fixedSpeedsSaved) {
-                // NBFC sets these again when it starts, with nothing watching the temperature but the config's
-                // critical limit: said even with notifications off, and in the log
-                std::fprintf(stderr, "[solwind] NBFC is stopped with fixed fan speeds saved in /var/lib/nbfc/state.json; "
-                                     "it sets them again when it starts. After starting it, run `nbfc set -a` or open Solwind.\n");
-                notifier.send(i18n.t(u"Fans may stay at a fixed speed"_s),
-                              i18n.t(u"NBFC is stopped and has saved fixed fan speeds; it sets them again when it starts. After starting it, run `nbfc set -a` or open Solwind."_s),
-                              Notifier::Normal, u"dialog-warning"_s, true, true);
+            if (r.fixedSpeedsSaved && !fan.fixedSpeedsHint().isEmpty()) {
+                // The driver sets these again when it starts, with nothing watching the temperature: said even with
+                // notifications off, and in the log
+                std::fprintf(stderr, "solwindd: %s\n", qPrintable(fan.fixedSpeedsHint()));
+                notifier.send(i18n.t(u"Fans may stay at a fixed speed"_s), fan.fixedSpeedsHint(), Notifier::Normal,
+                              u"dialog-warning"_s, true, true);
             }
             oneDone();
         });
