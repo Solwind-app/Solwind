@@ -42,8 +42,11 @@ driver module is loaded; kernel and BIOS versions are in the report for informat
 `untested` (it only reads), and `testing` while the user tests it (`SetPluginTesting`).
 
 **Testing never outlives the person watching.** The mark that an untested plugin may write lives in `/run/solwind`
-(gone at every boot), not in the state, and ends by itself after 2 hours (`Alert testing` with `ended: true`). At
-boot, before anyone logs in, an untested plugin only reads. A `trust` field in the file can
+(gone at every boot), not in the state, and ends by itself after 2 hours (`Alert testing` with `ended: true`). The 2
+hours are counted on `CLOCK_BOOTTIME`, which goes on while the laptop sleeps (checked: glibc's `bits/time.h`,
+"Monotonic system-wide clock that includes time spent in suspension"; `CLOCK_MONOTONIC` stops then), so a lid closed
+for the night doesn't keep a test open; at waking up (SleepWatch) an expired test ends at once. At boot, before anyone
+logs in, an untested plugin only reads. A `trust` field in the file can
 only lower that (a plugin that says `readOnly` stays read only). The report of `solwind plugin verify` (a measured test:
 speeds took, RPM followed, automatic came back, the hand-back after a kill) is what goes into `tested`. The catalog
 solwind-hwd reads is the one installed with it (root's file), so a user can't widen it.
@@ -86,8 +89,9 @@ login session's `session-N.scope`); polkit still counts such a process as in the
 --process` of a process in `user@1000.service/app.slice/...` and of a transient `systemd-run --user` service: an
 `allow_active=yes` action → authorized (exit 0), an `allow_active=auth_admin` one → authentication needed (exit 2), an
 all-`no` one → not authorized (exit 1). So the bridge's calls get the active session's defaults while the user is
-logged in and active; without an active session they are refused, as they should be. Not checked on other polkit
-versions.
+logged in and active. *Not checked:* what polkit answers while that session is inactive (expected: refused; to measure
+from a TTY on another VT, where the graphical session goes inactive), whether a locked screen makes it inactive, how
+polkit ties a user unit to the session, other polkit versions.
 
 | Action | Methods | Default (active session) |
 |---|---|---|
@@ -178,7 +182,7 @@ General rules:
 | Signal | | |
 |---|---|---|
 | `Sampled` | a{sv} | a graph sample after every reading of the fans |
-| `Alert` | s kind, a{sv} details | the kinds and their keys are part of the API: `criticalTemperature` (`temperature` d, `source` s, `limit` d, `fansAtFull` b), `providerStopped` (`provider` s), `speedFailed` (`fan` s, `error` s), `handBackFailed` (`fan` s, `error` s), `fixedSpeedsSaved` (`provider` s), `boostEnded`, `handedBack` (`fans` as, `provider` s), `testing` (`plugin` s, `ended` b, `until` x). A client ignores a kind it doesn't know. solwind-session turns them into notifications. |
+| `Alert` | s kind, a{sv} details | the kinds and their keys are part of the API: `criticalTemperature` (`temperature` d, `source` s, `limit` d, `fansAtFull` b), `providerStopped` (`provider` s), `speedFailed` (`fan` s, `error` s), `handBackFailed` (`fan` s, `error` s), `fixedSpeedsSaved` (`provider` s), `boostEnded`, `handedBack` (`fans` as, `provider` s), `testing` (`plugin` s, `ended` b, `remaining` x ms; `until` x for showing only). A client ignores a kind it doesn't know. solwind-session turns them into notifications. |
 
 ### Global and profiles
 
@@ -274,7 +278,8 @@ The one thing that can really hurt a laptop is two programs driving the fans at 
   set time; at the next start a manual mode left behind is reset.
 - **Conflict:** two writing providers with overlapping claims → the second is refused (`Conflict`), its fans read only;
   a JSON plugin declaring a narrower claim than its device's gets the derived one.
-- **Testing:** after a restart, and 2 hours after `SetPluginTesting`, a tested-but-untrusted plugin only reads.
+- **Testing:** after a restart, and 2 hours after `SetPluginTesting` (sleep included: a fake clock jumping over a
+  suspend), a plugin that was being tested only reads.
 - **Moving over:** with the old user unit turned on, installing and starting solwind-hwd never ends with both driving
   the fans.
 - **solwind-session killed:** the fans keep their settings and the safety limit keeps working.
