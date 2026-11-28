@@ -1,5 +1,9 @@
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
+# The fan control loop against recorded behaviour (tst_controlgolden runs control_probe on data/control_scenarios.jsonl)
+add_executable(control_probe control_probe.cpp)
+target_link_libraries(control_probe PRIVATE solwind_core)
+
 # Every test gets the fake programs (tests/fake: nbfc, systemctl, nvidia-smi, lspci) through TestEnv.h, and the
 # plugins' code (linked in; solwindd started by a test loads the plugin files of this build: SOLWIND_PLUGIN_PATH).
 # The tests of the plugins and of solwindd with them need a checkout of Solwind-plugins: -DSOLWIND_PLUGINS_DIR.
@@ -17,6 +21,10 @@ foreach(t jscompat settings cmd reader sensors control fanstate alerts catalog j
     add_test(NAME ${t} COMMAND tst_${t})
 endforeach()
 target_sources(tst_catalog PRIVATE ../src/cli/PluginTool.cpp)
+solwind_test(tst_controlgolden)
+target_compile_definitions(tst_controlgolden PRIVATE CONTROL_PROBE="$<TARGET_FILE:control_probe>" DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+add_dependencies(tst_controlgolden control_probe)
+add_test(NAME controlgolden COMMAND tst_controlgolden)
 target_compile_definitions(tst_jsonplugin PRIVATE EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/examples/plugins")
 
 set(_needed NBFC-nbfc HP-hp-wmi-fan MSI-msi-fan MSI-msi-ec-keyboard OpenRGB-openrgb HP-hp-wmi-keyboard HP-hp-wmi-keyboard-zones HP-hp-wmi-rgb-zones)
