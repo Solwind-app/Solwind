@@ -1,18 +1,17 @@
 #include "FanController.h"
 
 #include "I18n.h"
-#include "JsCompat.h"
 
 #include <QDateTime>
 #include <QTimer>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace Qt::StringLiterals;
 
 namespace {
 constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
-constexpr double Inf = std::numeric_limits<double>::infinity();
 }
 
 FanController::FanController(FanPlugin &plugin, const I18n &i18n, QObject *parent)
@@ -22,14 +21,27 @@ FanController::FanController(FanPlugin &plugin, const I18n &i18n, QObject *paren
     gpuTemp = [] { return NaN; };
 }
 
-// Writing only through a plugin trusted to write (ARCH-PLAN rule 4); a ReadOnly / Untested plugin gets no command, but
-// an Untested one being tested on this laptop does
+// Writing only through a plugin trusted to write; a ReadOnly / Untested plugin gets no command, but an Untested one
+// being tested on this laptop does
 bool FanController::canWrite() const
 {
     return m_plugin.trust() == FanPlugin::Trust::WriteTested || (m_testing && m_plugin.trust() == FanPlugin::Trust::Untested);
 }
 
-// ---------- temperatures (C-6) ----------
+bool FanController::needsSensors() const
+{
+    return std::any_of(m_fans.cbegin(), m_fans.cend(), [](const FanRuntime &r) { return r.target.has_value(); });
+}
+
+QList<int> FanController::targetFans() const
+{
+    QList<int> out;
+    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it) if (it->target) out << it.key();
+    return out;
+}
+
+// ---------- temperatures ----------
+// A fan's own temperature (the driver's for it), else the driver's, else the kernel's CPU temperature
 
 double FanController::tempOf(int i) const
 {
@@ -44,11 +56,11 @@ double FanController::sourceTemp(int i, const QString &src) const
 {
     const double c = tempOf(i), g = gpuTemp();
     if (src == u"gpu"_s) return std::isfinite(g) ? g : c;
-    if (src == u"max"_s) return std::isfinite(g) ? (std::isfinite(c) ? js::max(c, g) : g) : c;
+    if (src == u"max"_s) return std::isfinite(g) ? (std::isfinite(c) ? std::max(c, g) : g) : c;
     return c;
 }
 
-// ---------- curves (C-9) ----------
+// ---------- curves ----------
 
 double FanController::curveAt(const FanSt &st, double t)
 {
@@ -67,15 +79,14 @@ double FanController::curveAt(const FanSt &st, double t)
 double FanController::curveLevel(int i, const FanSt &st, double t) const
 {
     const double up = curveAt(st, t);
-    const auto prevIt = m_level.constFind(i);
-    if (prevIt == m_level.cend() || !std::isfinite(*prevIt) || up >= *prevIt) return up;
-    const double prev = *prevIt;
+    const std::optional<double> prev = m_fans.value(i).level;
+    if (!std::isfinite(up) || !prev || !std::isfinite(*prev) || up >= *prev) return up;
     const double down = curveAt(st, t + st.hyst);
-    const double target = js::min(prev, js::max(up, down));
-    return js::max(target, prev - rampDown);
+    const double target = std::min(*prev, std::max(up, down));
+    return std::max(target, *prev - rampDown);
 }
 
-// ---------- targets (C-2) ----------
+// ---------- targets ----------
 
 void FanController::applyTarget(int idx, const FanSt &st)
 {
@@ -83,12 +94,14 @@ void FanController::applyTarget(int idx, const FanSt &st)
     if (idx < 0) for (int i = 0; i < m_plugin.fans().size(); ++i) ids << i;
     else ids << idx;
     for (int i : ids) {
-        m_lastSent.remove(i);
-        m_sentSeq.insert(i, 0);
-        m_level.remove(i);                                // the new setting applies immediately
-        m_noTempSince.remove(i);
-        if (st.mode == 0) { m_targets.remove(i); m_hot.remove(i); markReleasing(i); }
-        else { m_targets.insert(i, st); m_releasing.remove(i); }
+        FanRuntime &r = m_fans[i];
+        r.lastSent.reset();
+        r.inFlight = false;
+        r.takenAt = 0;
+        r.level.reset();                                  // the new setting applies immediately
+        r.noTempSince.reset();
+        if (st.mode == 0) { r.target.reset(); r.hot = false; markReleasing(i); }
+        else { r.target = st; r.releasing.reset(); }
     }
     emit changed();
     if (boosting()) return;                               // while max fan runs, each fan gets its own setting at the end
@@ -97,19 +110,20 @@ void FanController::applyTarget(int idx, const FanSt &st)
 }
 
 // A fan handed back to automatic: confirmed by a read started after it was asked, otherwise asked again (every 4 s,
-// at most 5 times, then reported) - C-12
-void FanController::markReleasing(int i) { m_releasing.insert(i, { now(), m_plugin.pollSeq(), 0 }); }
+// at most 5 times, then reported)
+void FanController::markReleasing(int i) { m_fans[i].releasing = Release{ now(), m_plugin.pollSeq(), 0 }; }
 
 void FanController::checkRelease(int i, qint64 t)
 {
-    auto r = m_releasing.find(i);
-    if (r == m_releasing.end()) return;
-    if (m_plugin.fans()[i].autoControl && m_plugin.statusSeq() > r->seq) { m_releasing.erase(r); return; }
+    const auto it = m_fans.find(i);
+    if (it == m_fans.end() || !it->releasing) return;
+    Release *r = &*it->releasing;
+    if (m_plugin.fans()[i].autoControl && m_plugin.statusSeq() > r->seq) { it->releasing.reset(); return; }
     const qint64 age = t - r->at;
     if (age >= 0 && age < 4000) return;                   // (a clock jump back counts as time up)
     if (r->tries >= 5) {
         if (m_plugin.quiet()) return;                     // an admin action may explain it: wait until it's over
-        m_releasing.erase(r);
+        it->releasing.reset();
         emit releaseFailed(m_i18n.t(m_plugin.service() ? u"Fan %1 could not be handed back to NBFC's automatic control"_s
                                                        : u"Fan %1 could not be handed back to automatic control"_s).arg(i + 1));
         return;
@@ -120,7 +134,7 @@ void FanController::checkRelease(int i, qint64 t)
     sendAuto(i);
 }
 
-// ---------- the loop (C-1, C-3..C-11) ----------
+// ---------- the loop ----------
 
 void FanController::control()
 {
@@ -130,48 +144,43 @@ void FanController::control()
     bool hotChanged = false;
     for (int i = 0; i < fans.size(); ++i) {
         const FanPlugin::Fan &f = fans[i];
+        FanRuntime &r = m_fans[i];
         // The driver went back to auto or holds another speed than the one sent (changed outside Solwind, an old one
         // restored): write it again. Judged only from a read started after the driver took the command; not in
         // critical mode, where the driver runs the fan at 100% by itself.
-        const auto last = m_lastSent.constFind(i);
-        if (last != m_lastSent.cend() && double(m_plugin.statusSeq()) > m_sentSeq.value(i, 0)
-            && (f.autoControl || (!f.critical && std::fabs(f.target - *last) >= 1)))
-            m_lastSent.remove(i);
+        if (r.lastSent && !r.inFlight && m_plugin.statusSeq() > r.takenAt
+            && (f.autoControl || (!f.critical && std::fabs(f.target - *r.lastSent) >= 1)))
+            r.lastSent.reset();
         if (boosting()) {                                 // max fan: every fan at 100%
-            if (m_lastSent.value(i, -1) != 100) { m_lastSent.insert(i, 100); send(i, 100); }
+            if (r.lastSent != 100) { r.lastSent = 100; send(i, 100); }
             continue;
         }
-        const auto target = m_targets.constFind(i);
-        if (target == m_targets.cend()) { checkRelease(i, t); continue; }
-        const FanSt &st = *target;
+        if (!r.target) { checkRelease(i, t); continue; }
+        const FanSt st = *r.target;
         const double T = sourceTemp(i, st.src);
         const double H = hottest(i);
         double pct;
         // Safety first. It lets go only 3 °C below the limit, so a fan doesn't flip between 100% and its setting every
-        // round while the temperature hovers at the limit; an unreadable temperature keeps it (C-7)
-        const bool wasHot = m_hot.value(i, false);
-        if (std::isfinite(H) && H >= m_safety) m_hot.insert(i, true);
-        else if (std::isfinite(H) && H < m_safety - safetyHyst) m_hot.insert(i, false);
-        if (m_hot.value(i, false) != wasHot) hotChanged = true;
+        // round while the temperature hovers at the limit; an unreadable temperature keeps it
+        const bool wasHot = r.hot;
+        if (std::isfinite(H) && H >= m_safety) r.hot = true;
+        else if (std::isfinite(H) && H < m_safety - safetyHyst) r.hot = false;
+        if (r.hot != wasHot) hotChanged = true;
         // No temperature: a moment is normal (a read in between); for longer a curve can't follow the heat and the
         // safety limit can't act, so the fan runs at full speed (a Fixed fan too: nothing would notice it overheat)
         const double needed = st.mode == 1 ? H : T;
         bool noTempLong = false;
-        if (std::isfinite(needed)) m_noTempSince.remove(i);
-        else {
-            const qint64 since = m_noTempSince.value(i, -1);
-            if (since < 0 || t < since) m_noTempSince.insert(i, t);
-            else noTempLong = t - since >= noTempMs;
-        }
-        if (m_hot.value(i, false) || noTempLong) { pct = 100; m_level.insert(i, 100); }
-        else if (st.mode == 1) { pct = st.fixed * 100; m_level.remove(i); }
-        else if (std::isfinite(T)) { pct = curveLevel(i, st, T); m_level.insert(i, pct); }
+        if (std::isfinite(needed)) r.noTempSince.reset();
+        else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
+        else noTempLong = t - *r.noTempSince >= noTempMs;
+        if (r.hot || noTempLong) { pct = 100; r.level = 100; }
+        else if (st.mode == 1) { pct = st.fixed * 100; r.level.reset(); }
+        else if (std::isfinite(T)) { pct = curveLevel(i, st, T); r.level = pct; }
         else continue;                                    // (a curve keeps its last level for that moment)
         if (!std::isfinite(pct)) continue;
-        const int p = int(std::max(0.0, std::min(100.0, js::round(pct))));
-        const auto sent = m_lastSent.constFind(i);
-        if (sent == m_lastSent.cend() || std::abs(p - *sent) >= 2 || (p != *sent && (p == 0 || p == 100))) {
-            m_lastSent.insert(i, p);
+        const int p = int(std::clamp(std::floor(pct + 0.5), 0.0, 100.0));   // (half up)
+        if (!r.lastSent || std::abs(p - *r.lastSent) >= 2 || (p != *r.lastSent && (p == 0 || p == 100))) {
+            r.lastSent = p;
             send(i, p);
         }
     }
@@ -181,14 +190,18 @@ void FanController::control()
 void FanController::send(int i, int pct)
 {
     if (!canWrite()) return;
-    m_sentSeq.insert(i, Inf);
+    m_fans[i].inFlight = true;
     m_plugin.setPercent(i, pct, [this, i, pct](bool ok, const QString &err) {
+        const auto it = m_fans.find(i);
+        if (it == m_fans.end()) return;                   // (forgotten meanwhile: another config)
         if (ok) {
-            if (m_lastSent.value(i, -1) == pct) m_sentSeq.insert(i, double(m_plugin.pollSeq()));
-            return;                                       // (a newer speed may already be on the way)
+            // (a newer speed may already be on the way: then that one's answer counts)
+            if (it->lastSent == pct) { it->inFlight = false; it->takenAt = m_plugin.pollSeq(); }
+            return;
         }
-        m_lastSent.remove(i);                             // written again on the next round
-        m_sentSeq.insert(i, 0);
+        it->lastSent.reset();                             // written again on the next round
+        it->inFlight = false;
+        it->takenAt = 0;
         if (!m_plugin.quiet())
             emit commandFailed(m_i18n.t(u"Could not set the speed of fan %1: %2"_s).arg(i + 1).arg(err));
     });
@@ -199,7 +212,7 @@ void FanController::sendAuto(int fan)
     if (canWrite()) m_plugin.setAuto(fan, nullptr);
 }
 
-// ---------- max fan (B-1..B-5) ----------
+// ---------- max fan ----------
 
 QString FanController::boostBlocked() const
 {
@@ -217,9 +230,10 @@ bool FanController::setBoost(qint64 minutes)
         m_boostUntil = 0;
         // Each fan back to its own setting: fans without one go to automatic, Fixed/Curve ones are worked out again
         for (int i = 0; i < m_plugin.fans().size(); ++i) {
-            m_lastSent.remove(i);
-            m_level.remove(i);
-            if (!m_targets.contains(i)) {
+            FanRuntime &r = m_fans[i];
+            r.lastSent.reset();
+            r.level.reset();
+            if (!r.target) {
                 markReleasing(i);
                 sendAuto(i);
             }
@@ -238,37 +252,30 @@ void FanController::checkBoost()
     }
 }
 
-// ---------- another config (CF-1) ----------
+// ---------- another config ----------
 
 void FanController::forgetFans()
 {
-    const QList<int> owned = m_targets.keys() + m_releasing.keys();
-    m_targets.clear();
-    m_lastSent.clear();
-    m_sentSeq.clear();
-    m_level.clear();
-    m_hot.clear();
-    m_noTempSince.clear();
-    m_releasing.clear();
+    QList<int> owned;
+    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it) if (it->target || it->releasing) owned << it.key();
+    m_fans.clear();
     for (int k : owned) markReleasing(k);
     if (m_plugin.running() && !boosting()) for (int k : owned) sendAuto(k);
     emit changed();
 }
 
-// ---------- quitting (QT-2, QT-3) ----------
+// ---------- quitting ----------
 
 void FanController::quit(std::function<void(const QuitResult &)> done)
 {
     if (m_quitting) return;
     m_quitting = true;
-    // A fan still being handed back counts too (deliberate, the QML forgot those: SPEC.md QT-2): one whose "auto"
-    // hasn't taken yet would otherwise stay at its last speed
-    const bool own = owned() || !m_releasing.isEmpty();
-    m_targets.clear();
+    // A fan still being handed back counts too: one whose "auto" hasn't taken yet would otherwise stay at its last speed
+    const bool own = owned() || std::any_of(m_fans.cbegin(), m_fans.cend(), [](const FanRuntime &r) { return r.releasing.has_value(); });
+    for (FanRuntime &r : m_fans) r.target.reset();
     m_boostUntil = 0;
     emit changed();
     if (own && m_plugin.running() && canWrite()) {
-        // (deliberate: a failed hand-back is reported, the QML quit silently)
         m_plugin.releaseAll([done](bool ok, const QString &err) {
             QuitResult r;
             r.handBackFailed = !ok;

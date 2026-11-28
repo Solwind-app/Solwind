@@ -8,13 +8,13 @@
 
 #include <functional>
 #include <limits>
+#include <optional>
 
 class I18n;
 
-// The fan control loop - port of services/Nbfc.qml's control part (SPEC.md §6 C-1..C-12, §7 B-1..B-5, §11 CF-1,
-// §10 QT-2/QT-3). Runs after every status read of the plugin; writes only through the plugin, and only while the
-// plugin is trusted to write and can take speeds now (C-1). Every rule here is the core's, never a plugin's
-// (ARCH-PLAN rule 2): the safety limit, curves, "did it take", handing fans back, max fan.
+// The fan control loop. Runs after every status read of the fan plugin; writes only through it, and only while the
+// plugin may write and takes speeds now. Every rule here is the core's, never a plugin's: the safety limit, curves,
+// "did the speed take", handing fans back, max fan.
 class FanController : public QObject
 {
     Q_OBJECT
@@ -50,11 +50,12 @@ public:
     QString boostBlocked() const;                         // why it can't be turned on now ("" = it can)
 
     // Fans in Fixed/Curve mode (sensors are needed, P-1), and whether Solwind drives fans at all (fast pace)
-    bool needsSensors() const { return !m_targets.isEmpty(); }
+    bool needsSensors() const;
     bool controlling() const { return needsSensors() || boosting(); }
     bool owned() const { return controlling(); }          // something to hand back when quitting
-    const QMap<int, FanSt> &targets() const { return m_targets; }
-    bool hot(int fan) const { return m_hot.value(fan, false); }   // held at 100% by the safety limit
+    QList<int> targetFans() const;                        // the fans with a Fixed/Curve setting
+    std::optional<FanSt> target(int fan) const { return m_fans.value(fan).target; }
+    bool hot(int fan) const { return m_fans.value(fan).hot; }   // held at 100% by the safety limit
     bool quitting() const { return m_quitting; }
 
     // Quit (QT-2, QT-3): nothing is written any more; owned fans go back to automatic first, then done()
@@ -65,22 +66,14 @@ public:
     };
     void quit(std::function<void(const QuitResult &)> done);
 
-    // ---------- the maths (pure, as in Nbfc.qml) ----------
+    // ---------- the maths ----------
     static double curveAt(const FanSt &st, double t);
     // Speed up at once; slow down only when the temperature is st.hyst °C below the curve, by at most rampDown (C-9)
     double curveLevel(int fan, const FanSt &st, double t) const;
     double sourceTemp(int fan, const QString &src) const;   // C-6: cpu (the driver's) | gpu | max, GPU falls back
     double hottest(int fan) const { return sourceTemp(fan, QStringLiteral("max")); }
-    double level(int fan) const { return m_level.value(fan, std::numeric_limits<double>::quiet_NaN()); }
-    void setLevel(int fan, double v) { m_level.insert(fan, v); }   // (tests)
-
-    // The loop's own state, read only (tests: the differential check against the QML)
-    struct Release { qint64 at; quint64 seq; int tries; };
-    const QMap<int, int> &lastSent() const { return m_lastSent; }
-    const QMap<int, double> &sentSeq() const { return m_sentSeq; }
-    const QMap<int, double> &levels() const { return m_level; }
-    const QMap<int, bool> &hotFans() const { return m_hot; }
-    const QMap<int, Release> &releasing() const { return m_releasing; }
+    double level(int fan) const { return m_fans.value(fan).level.value_or(std::numeric_limits<double>::quiet_NaN()); }
+    void setLevel(int fan, double v) { m_fans[fan].level = v; }   // (tests)
 
 signals:
     void commandFailed(const QString &msg);               // a speed could not be written (C-11)
@@ -99,15 +92,20 @@ private:
     FanPlugin &m_plugin;
     const I18n &m_i18n;
     double m_safety = 90;
-    // Per fan index, like the JS objects they port (a key may outlive the current fan list)
-    QMap<int, FanSt> m_targets;           // Fixed/Curve fans
-    QMap<int, int> m_lastSent;            // absent = nothing sent / to be written again
-    QMap<int, double> m_sentSeq;          // poll number when the driver took the last speed; +inf while on the way
-    QMap<int, double> m_level;            // current level of a Curve fan (%)
-    QMap<int, bool> m_hot;
-    QMap<int, qint64> m_noTempSince;      // since when a fan has no temperature (Curve: its source; Fixed: any)
     static constexpr qint64 noTempMs = 15000;
-    QMap<int, Release> m_releasing;       // handed back, not confirmed yet
+    // Everything the loop knows about one fan, by its index (an entry may outlive the current fan list)
+    struct Release { qint64 at; quint64 seq; int tries; };
+    struct FanRuntime {
+        std::optional<FanSt> target;          // its Fixed/Curve setting (none: automatic)
+        std::optional<int> lastSent;          // the speed sent last (none: nothing sent, or to be written again)
+        bool inFlight = false;                // a speed is on its way to the driver
+        quint64 takenAt = 0;                  // the read count by which the driver had taken lastSent
+        std::optional<double> level;          // a Curve fan's current level (%)
+        bool hot = false;                     // held at 100% by the safety limit
+        std::optional<qint64> noTempSince;    // since when it has no temperature (Curve: its source; Fixed: any)
+        std::optional<Release> releasing;     // handed back to automatic, not confirmed yet
+    };
+    QMap<int, FanRuntime> m_fans;
     qint64 m_boostUntil = 0;
     bool m_quitting = false;
 };

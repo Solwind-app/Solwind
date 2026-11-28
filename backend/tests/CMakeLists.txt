@@ -1,13 +1,5 @@
 find_package(Qt6 REQUIRED COMPONENTS Test)
 
-# Not tests by themselves: they answer calls as JSON lines, so the same inputs can be compared with the old QML app
-# (the differential checks in .dev, see SPEC.md ST-4): validators (settings_probe), fan control scenarios on a plugin
-# that follows the QML's NBFC queue and status read (phase3_probe, .dev/phase3diff.sh)
-add_executable(settings_probe settings_probe.cpp)
-target_link_libraries(settings_probe PRIVATE solwind_core)
-add_executable(phase3_probe phase3_probe.cpp)
-target_link_libraries(phase3_probe PRIVATE solwind_core)
-
 # Every test gets the fake programs (tests/fake: nbfc, systemctl, nvidia-smi, lspci) through TestEnv.h, and the
 # plugins' code (linked in; solwindd started by a test loads the plugin files of this build: SOLWIND_PLUGIN_PATH).
 # The tests of the plugins and of solwindd with them need a checkout of Solwind-plugins: -DSOLWIND_PLUGINS_DIR.
@@ -61,9 +53,3 @@ target_compile_definitions(tst_controld PRIVATE SOLWINDD_PATH="$<TARGET_FILE:sol
 add_dependencies(tst_controld solwindd ${SOLWIND_PLUGINS})
 add_test(NAME controld COMMAND ${DBUS_RUN_SESSION} -- env SOLWIND_TEST_PRIVATE_BUS=1 $<TARGET_FILE:tst_controld>)
 
-# Probes as above, with the plugins' code: the phase 2 functions (nbfc status, config curves, sensors) and the sensor
-# reader (.dev/phase2diff.sh); the keyboard: detection, parsing, colour maths, effects (.dev/phase4diff.sh)
-add_executable(phase2_probe phase2_probe.cpp)
-target_link_libraries(phase2_probe PRIVATE solwind_core NBFC-nbfc-code)
-add_executable(phase4_probe phase4_probe.cpp)
-target_link_libraries(phase4_probe PRIVATE solwind_core ${SOLWIND_PLUGIN_CODE})

@@ -78,7 +78,7 @@ private slots:
         QCOMPARE(r.p.pending(), (QStringList{ u"auto 1"_s, u"auto all"_s }));
         QVERIFY(!r.c.controlling());
         r.c.applyTarget(-1, fixedSt(0.5));                    // -1: every current fan
-        QCOMPARE(r.c.targets().keys(), (QList<int>{ 0, 1 }));
+        QCOMPARE(r.c.targetFans(), (QList<int>{ 0, 1 }));
     }
 
     // ---------- C-1 ----------
@@ -517,7 +517,7 @@ private slots:
         r.p.log.clear();
         r.c.forgetFans();
         QCOMPARE(r.p.log, (QStringList{ u"auto 0"_s, u"auto 2"_s }));
-        QVERIFY(r.c.targets().isEmpty());
+        QVERIFY(r.c.targetFans().isEmpty());
         QVERIFY(!r.c.controlling());
     }
     void forgetFansNotWhileBoostingOrStopped()

@@ -22,7 +22,7 @@ Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Noti
     m_critical.setInterval(300);
     connect(&m_critical, &QTimer::timeout, this, [this] {
         // Say what really happens: nothing is written while NBFC is stopped or read-only
-        const bool owned = !m_control.targets().isEmpty();
+        const bool owned = m_control.needsSensors();
         const QString what = m_plugin.id().isEmpty()
             ? m_i18n.t(u"Safety limit (%1°C) exceeded; no fan plugin is installed, so Solwind can't change the fan speed."_s)
             : !m_plugin.running() || m_plugin.readOnly() ? (!m_plugin.service()
