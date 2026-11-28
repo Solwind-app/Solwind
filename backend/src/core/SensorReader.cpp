@@ -207,8 +207,9 @@ QString hwInfo(const Paths &paths, const std::atomic<bool> *stop)
         model = model.mid(a);
         break;
     }
-    QByteArray threads = run(u"nproc"_s, {}, 5000, 2000, stop);
-    while (threads.endsWith('\n')) threads.chop(1);
+    // (the CPUs online; no program needed)
+    const long online = ::sysconf(_SC_NPROCESSORS_ONLN);
+    const QByteArray threads = online > 0 ? QByteArray::number(qlonglong(online)) : QByteArray();
     out += "cpu|" + model + '|' + threads + '\n';
 
     const QByteArray pci = paths.sys(u"/bus/pci/devices"_s).toLocal8Bit();
