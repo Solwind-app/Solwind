@@ -193,6 +193,9 @@ std::unique_ptr<JsonPlugin> JsonPlugin::parse(const QByteArray &json, const QStr
         if (!x.isObject()) { r.fail(u"fan.fans: every fan is an object"_s); break; }
         r.only(fo, { u"name"_s, u"pwm"_s }, u"fan.fans"_s);
         JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.file(r.str(fo, u"pwm"_s, u"fan.fans"_s, true), u"fan.fans.pwm"_s) };
+        // A speed goes only into a speed file: never a mode file (or any *_enable)
+        if (r.ok && (one.pwm.endsWith(u"_enable"_s) || one.pwm == s.modeOf(int(s.fans.size())) || one.pwm == s.modeFile))
+            r.fail(u"fan.fans: \"%1\" is a mode file, not a speed file"_s.arg(one.pwm));
         if (r.ok && (one.name.isEmpty() || one.name.size() > 32)) r.fail(u"fan.fans: a fan's \"name\" has 1 to 32 characters"_s);
         s.fans << one;
     }
@@ -308,8 +311,9 @@ void JsonFan::start()
 {
     m_nbfc = m_spec.conflictsNbfc && sysfs::nbfcRuns(m_host.paths());
     m_writable = sysfs::allWritable(m_dir, writeFiles());
-    // Left by a solwindd that died without its hand-back: nothing watches these fans now
-    if (m_writable && !m_nbfc)
+    // Left by a solwindd that died without its hand-back: nothing watches these fans now. (Only by a plugin that may
+    // write at all: an untested one only reads, and the manual mode may be another program's.)
+    if (m_spec.trust == Trust::WriteTested && m_writable && !m_nbfc)
         for (const QString &f : modeFiles())
             if (sysfs::readInt(m_dir + u'/' + f) == m_spec.manual) { QString e; put(f, m_spec.autoValue, &e); }
     m_timer.start();
@@ -326,10 +330,14 @@ void JsonFan::poll()
 {
     ++m_seq;
     const Paths &paths = m_host.paths();
-    // The driver loaded again can come back as another hwmon<n>: looked up again
+    // The driver loaded again can come back as another hwmon<n>, and its old number can be another driver's now:
+    // looked up again whenever the folder isn't this driver's any more
     bool moved = false;
-    if (!QFileInfo::exists(m_dir + u'/' + modeFiles().first()))
-        if (const QString d = find(m_spec, paths); !d.isEmpty() && d != m_dir) { m_dir = d; moved = true; }
+    if (!sameDriver()) {
+        const QString d = find(m_spec, paths);
+        moved = d != m_dir;
+        m_dir = d;
+    }
     if (m_spec.temperature == u"cpu"_s) {
         if (m_tempFile.isEmpty() || !QFileInfo::exists(m_tempFile)) m_tempFile = sysfs::cpuTempFile(paths);
     } else {
@@ -339,15 +347,21 @@ void JsonFan::poll()
     const bool writable = sysfs::allWritable(m_dir, writeFiles());
     const QStringList modes = modeFiles();
     const bool up = !m_dir.isEmpty() && QFileInfo::exists(m_dir + u'/' + modes.first());
-    for (int k = 0; k < modes.size(); ++k)
-        m_mode[k] = up ? int(sysfs::readInt(m_dir + u'/' + modes[k]).value_or(m_spec.autoValue)) : m_spec.autoValue;
+    bool modesRead = up && m_up;                          // (just back: nothing is judged from this first read)
+    for (int k = 0; k < modes.size(); ++k) {
+        const auto v = up ? sysfs::readInt(m_dir + u'/' + modes[k]) : std::nullopt;
+        if (!v) modesRead = false;
+        m_mode[k] = int(v.value_or(m_spec.autoValue));
+    }
     m_temp = sysfs::readMilliCelsius(m_tempFile);
 
-    // The firmware took fans back by itself (only if the file says it does that on purpose): left to it
-    const auto manualAt = [&](int i) { return m_mode[m_spec.sharedMode() ? 0 : i] == m_spec.manual; };
+    // The firmware took fans back by itself (only if the file says it does that on purpose): left to it. Only from a
+    // mode file read well that says "auto": a failed read or another mode (full speed) isn't taken for it.
+    const auto modeAt = [&](int i) { return m_mode[m_spec.sharedMode() ? 0 : i]; };
+    const auto manualAt = [&](int i) { return modeAt(i) == m_spec.manual; };
     QList<int> takenBack;
-    if (m_spec.firmwareTakesOver && up)
-        for (int i = 0; i < m_pct.size(); ++i) if (m_pct[i] >= 0 && !manualAt(i)) takenBack << i;
+    if (m_spec.firmwareTakesOver && modesRead)
+        for (int i = 0; i < m_pct.size(); ++i) if (m_pct[i] >= 0 && modeAt(i) == m_spec.autoValue) takenBack << i;
     for (int i : takenBack) m_pct[i] = -1;
 
     const bool anySpeed = std::any_of(m_pct.begin(), m_pct.end(), [](int p) { return p >= 0; });
@@ -393,9 +407,17 @@ bool JsonFan::put(const QString &file, int value, QString *error)
     return sysfs::write(m_dir + u'/' + file, QByteArray::number(value), error);
 }
 
+bool JsonFan::sameDriver() const
+{
+    return !m_dir.isEmpty() && sysfs::readText(m_dir + u"/name"_s) == m_spec.hwmonName
+        && QFileInfo::exists(m_dir + u'/' + modeFiles().first());
+}
+
 QString JsonFan::apply()
 {
     QString error;
+    // Never into a folder that isn't this driver's any more (a reload gave its hwmon number to another one)
+    if (!sameDriver()) return m_host.t(u"The fans' driver isn't there (hwmon \"%1\")"_s).arg(m_spec.hwmonName);
     const bool anySpeed = std::any_of(m_pct.begin(), m_pct.end(), [](int p) { return p >= 0; });
     // Back to the firmware only needs the permission, NBFC or not: it never leaves a fan slower than the firmware would
     if (!anySpeed) {
@@ -483,7 +505,8 @@ void JsonFan::releaseAll(Done done)
 
 QStringList JsonFan::handBackCommand() const
 {
-    if (m_dir.isEmpty()) return {};
+    // (a plugin that may not write never takes the fans over: nothing to give back)
+    if (m_dir.isEmpty() || m_spec.trust != Trust::WriteTested) return {};
     // (the value is a whole number 0-9 checked when the file was read; the files are plain names in the folder)
     QStringList out{ u"sh"_s, u"-c"_s, u"for f; do echo %1 > \"$f\"; done"_s.arg(m_spec.autoValue), u"sh"_s };
     for (const QString &f : modeFiles()) out << m_dir + u'/' + f;

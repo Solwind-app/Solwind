@@ -180,12 +180,14 @@ QList<Installed> installed(const QString &pluginDir)
         i.id = QDir(pluginDir).relativeFilePath(f).chopped(f.endsWith(u".so"_s) ? 3 : 12);
         if (!validId(i.id)) continue;
         i.enabled = !QFileInfo::exists(pluginDir + u'/' + i.id + u".disabled"_s);
+        const bool json = f.endsWith(u".plugin.json"_s);
         QFile r(pluginDir + u'/' + i.id + u".json"_s);
         if (r.open(QIODevice::ReadOnly)) {
             const QJsonObject o = QJsonDocument::fromJson(r.readAll()).object();
             i.commit = o.value(u"commit"_s).toString();
             i.repository = o.value(u"repository"_s).toString();
-            i.sdk = o.value(u"sdk"_s).toString();
+            // (a JSON plugin isn't built: it fits every Solwind that reads its schema)
+            i.sdk = json ? QStringLiteral(SOLWIND_SDK_ID) : o.value(u"sdk"_s).toString();
             i.source = o.value(u"source"_s).toString();
         }
         out << i;
@@ -388,9 +390,7 @@ QString Runner::installFile(const QString &built, const QString &id, const QStri
     if (!QDir().mkpath(brandDir)) return bad(t(u"Can't make %1"_s).arg(brandDir));
     for (const QString &d : { o.pluginDir, brandDir }) QFile::setPermissions(d, dirMode);
     const QString dest = o.pluginDir + u'/' + id + suffix;
-    // (a plugin of the other kind of file with this id goes: only one of them can be loaded)
     const QString other = o.pluginDir + u'/' + id + (suffix == u".so"_s ? u".plugin.json"_s : u".so"_s);
-    if (QFileInfo::exists(other) && !QFile::remove(other)) return bad(t(u"Can't remove %1"_s).arg(other));
     const QString recordFile = o.pluginDir + u'/' + id + u".json"_s;
     // The old record goes first: a file without a record counts as installed by hand, never as the old one
     if (QFileInfo::exists(recordFile) && !QFile::remove(recordFile)) return bad(t(u"Can't remove %1"_s).arg(recordFile));
@@ -401,6 +401,8 @@ QString Runner::installFile(const QString &built, const QString &id, const QStri
         QFile::remove(dest + u".new"_s);
         return bad(t(u"Can't write %1"_s).arg(dest));
     }
+    // (a plugin of the other kind of file with this id goes, once the new one is in: only one of them can be loaded)
+    if (QFileInfo::exists(other) && !QFile::remove(other)) return bad(t(u"Can't remove %1"_s).arg(other));
     record.insert(u"id"_s, id);
     record.insert(u"sdk"_s, QLatin1String(SOLWIND_SDK_ID));
     record.insert(u"installed"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
@@ -569,9 +571,9 @@ int Runner::remove(const QString &id)
     if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
-    const QString so = fileOf(id);
-    if (so.isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
-    if (!QFile::remove(so)) return fail(t(u"Can't remove %1"_s).arg(so));
+    if (fileOf(id).isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
+    for (QString f = fileOf(id); !f.isEmpty(); f = fileOf(id))   // (both kinds, if both are there)
+        if (!QFile::remove(f)) return fail(t(u"Can't remove %1"_s).arg(f));
     QFile::remove(o.pluginDir + u'/' + id + u".json"_s);
     QFile::remove(o.pluginDir + u'/' + id + u".disabled"_s);
     QDir(o.pluginDir).rmdir(id.section(u'/', 0, 0));     // (only if empty)

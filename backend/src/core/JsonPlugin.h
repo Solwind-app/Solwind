@@ -134,6 +134,7 @@ public:
 private:
     void poll();
     QStringList modeFiles() const;         // one, or one per fan
+    bool sameDriver() const;               // m_dir is still the driver's folder (its name, its mode file)
     QStringList writeFiles() const;        // the mode files and every pwm file
     QString apply();                       // writes m_pct; "" or what went wrong
     bool put(const QString &file, int value, QString *error);

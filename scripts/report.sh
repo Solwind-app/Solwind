@@ -113,32 +113,35 @@ try: loaded, failed = p(json.loads(lines[0])["data"]), p(json.loads(lines[1])["d
 except Exception: pass
 byfile = {x.get("file"): x for x in loaded}
 why = {x.get("file"): x.get("why") for x in failed}
-rows = []
+rows, shown = [], set()
 for root, dirs, files in os.walk(pdir):
     for f in sorted(files):
-        if not (f.endswith(".so") or f.endswith(".disabled")): continue
+        if not (f.endswith(".so") or f.endswith(".plugin.json") or f.endswith(".disabled")): continue
         path = os.path.join(root, f)
-        base = path.rsplit(".", 1)[0]
+        base = path[:-len(".plugin.json")] if f.endswith(".plugin.json") else path.rsplit(".", 1)[0]
         rel = os.path.relpath(base, pdir)
         st = os.lstat(path)
         rec = {}
         try: rec = json.load(open(base + ".json"))
         except Exception: pass
         if f.endswith(".disabled"):
-            if os.path.exists(base + ".so"): continue
+            if os.path.exists(base + ".so") or os.path.exists(base + ".plugin.json"): continue
             state = "turned off"
         elif path in byfile:
             x = byfile[path]
             state = "loaded %s %s%s" % (x.get("kind", "?"), x.get("version", "?"), ", used" if x.get("used") else "")
         elif path in why: state = "NOT loaded: " + str(why[path])
         else: state = "?" if up else "(solwindd not running)"
-        if f.endswith(".so") and os.path.exists(base + ".disabled"): state += ", turned off"
+        if not f.endswith(".disabled") and os.path.exists(base + ".disabled"): state += ", turned off"
+        try: owner = "(yours)" if st.st_uid == os.getuid() else pwd.getpwuid(st.st_uid).pw_name
+        except KeyError: owner = "uid %d" % st.st_uid
         rows.append("%s: %s | %s %s | %s %s, sdk %s | mode %o %s" % (rel, state, rec.get("source", "?"),
                     (rec.get("commit") or "")[:12], "installed", rec.get("installed", "?"), rec.get("sdk", "?"),
-                    stat.S_IMODE(st.st_mode), pwd.getpwuid(st.st_uid).pw_name if st.st_uid != os.getuid() else "(yours)"))
+                    stat.S_IMODE(st.st_mode), owner))
+        shown.add(path)
 print("\n".join(rows) if rows else "none in " + pdir)
 for x in failed:
-    if not x.get("file", "").startswith(pdir): print("NOT loaded: %s: %s" % (x.get("file"), x.get("why")))
+    if x.get("file") not in shown: print("NOT loaded: %s: %s" % (x.get("file"), x.get("why")))
 ' "$pdir" "${up:-0}"
 else
     run "$pdir" find "$pdir" \( -name '*.so' -o -name '*.json' -o -name '*.disabled' \) -printf '%P %m %u\n'

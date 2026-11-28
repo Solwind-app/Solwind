@@ -124,6 +124,9 @@ private slots:
         QByteArray noTrust = sharedFan;
         noTrust.replace("\"trust\": \"writeTested\",", "");
         QCOMPARE(refused(noTrust, u"Test/shared"_s), u"fan: \"trust\" is missing"_s);
+        QByteArray modeAsSpeed = sharedFan;
+        modeAsSpeed.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm1_enable\"");
+        QCOMPARE(refused(modeAsSpeed, u"Test/shared"_s), u"fan.fans: \"pwm1_enable\" is a mode file, not a speed file"_s);
         QByteArray same = sharedFan;
         same.replace("\"auto\": 2", "\"auto\": 1");
         QCOMPARE(refused(same, u"Test/shared"_s), u"fan.mode: \"manual\" and \"auto\" must differ"_s);
@@ -276,7 +279,47 @@ private slots:
         QVERIFY(p->fans()[0].autoControl && !p->fans()[1].autoControl);
         QCOMPARE(wait([&](FanPlugin::Done dn) { p->setAuto(1, dn); }), QString());
         QCOMPARE(file(u"pwm2_enable"_s), 2);
+        QVERIFY(p->handBackCommand().isEmpty());              // untested: it never takes the fans over
+        QByteArray tested = perFan;
+        tested.replace("\"untested\"", "\"writeTested\"");
+        load(tested, u"Test/perfan"_s);
         QCOMPARE(p->handBackCommand().mid(4), (QStringList{ hw + u"/pwm1_enable"_s, hw + u"/pwm2_enable"_s }));
+    }
+    // An untested plugin leaves a manual mode alone at start (it may be another program's)
+    void untestedLeavesManualAlone()
+    {
+        world("it87");
+        put(hw + u"/pwm1_enable"_s, "1");
+        load(perFan, u"Test/perfan"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
+    // The driver's hwmon number given to another driver: never written there, and no "taken back" from it
+    void anotherDriverInTheFolder()
+    {
+        world();
+        load(sharedFan, u"Test/shared"_s);
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 60);
+        put(hw + u"/name"_s, "other");
+        put(hw + u"/pwm1_enable"_s, "2");
+        QSignalSpy read(p.get(), &FanPlugin::statusRead);
+        QVERIFY(read.wait(7000));
+        QVERIFY(!p->running());
+        QCOMPARE(back.count(), 0);
+        percent(0, 70, u"The fans' driver isn't there (hwmon \"hp\")"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // A mode file that can't be read for a moment isn't "the firmware took them back"
+    void unreadableModeIsNoTakeover()
+    {
+        world();
+        load(sharedFan, u"Test/shared"_s);
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 60);
+        put(hw + u"/pwm1_enable"_s, "x");
+        QSignalSpy read(p.get(), &FanPlugin::statusRead);
+        QVERIFY(read.wait(7000));
+        QCOMPARE(back.count(), 0);
     }
 };
 

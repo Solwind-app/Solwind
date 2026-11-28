@@ -35,7 +35,7 @@ Every fan plugin says how far it was tried:
 | `trust` | solwindd |
 |---|---|
 | `readOnly` | only reads (temperatures, speeds); every change is refused |
-| `untested` | the same: written, but nobody ran it on real hardware yet |
+| `untested` | only reads, like `readOnly`: the plugin is finished, but nobody ran it on real hardware yet |
 | `writeTested` | writes. Only for a plugin someone ran on that hardware and watched: the speeds took, automatic came back, the RPM followed |
 
 Don't mark a plugin `writeTested` for a laptop you haven't tested it on. A plugin goes into the catalog as `untested`
@@ -90,19 +90,22 @@ Every field:
 | `fan.hwmon.files` | | more files the driver must have; the mode and pwm files are required anyway |
 | `fan.mode.file` | required | the file that switches between manual and automatic. With `{n}` in it (`pwm{n}_enable`) every fan has its own (`{n}` = 1, 2, ...); without, one file switches all fans |
 | `fan.mode.manual`, `fan.mode.auto` | required | the values (0–9) for manual and automatic |
-| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the file with its speed) |
+| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the file with its speed; never a mode file or a `*_enable`) |
 | `fan.pwmMax` | | the speed file's top value (default 255) |
 | `fan.minPercent` | required | 0–100: a speed is never written below this. Find out the lowest speed your fans really run at; `0` only if 0 is safe on this driver |
 | `fan.temperature` | | `cpu` (coretemp / k10temp, the default) or a file in the driver's folder (millidegrees) |
 | `fan.configId` | | the name fan settings are saved under (default: the id); `{board_name}` and other DMI fields are filled in |
 | `fan.conflicts` | | `["nbfc"]`: no speeds while the NBFC service runs (both would drive the same fans) |
-| `fan.firmwareTakesOver` | | `true`: if the driver goes back to automatic by itself while Solwind set a speed, the firmware took the fans on purpose (a power profile change, a key): solwindd sets them to Auto and tells the user instead of writing again. Default `false`: written again |
+| `fan.firmwareTakesOver` | | `true`: if the mode file reads `auto` by itself while Solwind set a speed (read well, and not on the first reading after the driver came back), the firmware took the fans on purpose (a power profile change, a key): solwindd sets them to Auto and tells the user instead of writing again. Default `false`: written again |
 
 What solwindd does with it: it finds the first `hwmon<n>` with that name and every file, writes `manual` to the mode
 file before a speed and `auto` to go back, and a speed as `percent × pwmMax / 100` (never below `minPercent`). With one
 mode file for all fans, a fan set to Auto next to one with a speed runs at the highest speed asked (some firmwares stop
-a fan left on its own there). The hand-back after a crash writes `auto` to every mode file. A mode file left on manual
-by a solwindd that died is set back to automatic at start.
+a fan left on its own there). The hand-back after a crash writes `auto` to every mode file, and a mode file left on
+manual by a solwindd that died is set back to automatic at start (both only for `writeTested`: a plugin that only
+reads never takes the fans, and a manual mode may be another program's). Before every write and every reading it
+checks that the folder is still that driver's (its `name`): a reloaded driver can come back as another `hwmon<n>`,
+and its old number can be another driver's.
 
 ### A keyboard plugin
 

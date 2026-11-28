@@ -384,6 +384,8 @@ var dict = {
         "The NBFC service is running and drives these fans too. Stop it first: sudo nbfc stop": "NBFC servisi çalışıyor ve bu fanları o da sürüyor. Önce durdur: sudo nbfc stop",
         "Solwind can't write the fan speed yet. In a terminal: solwind fan-permission": "Solwind fan hızını henüz yazamıyor. Terminalde: solwind fan-permission",
         "No such fan": "Böyle bir fan yok",
+        "Can't read %1": "%1 okunamıyor",
+        "%1 isn't a valid JSON plugin: %2": "%1 geçerli bir JSON eklentisi değil: %2",
         "Fans back on automatic": "Fanlar otomatiğe döndü",
         "The firmware took the fans back; Solwind leaves them to it": "Fanları firmware geri aldı; Solwind onları ona bırakıyor",
         "The fans' driver isn't there (hwmon \"%1\")": "Fanların sürücüsü yok (hwmon \"%1\")",
