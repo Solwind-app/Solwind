@@ -50,12 +50,13 @@ public:
     QString boostBlocked() const;                         // why it can't be turned on now ("" = it can)
 
     // Fans in Fixed/Curve mode (sensors are needed, P-1), and whether Solwind drives fans at all (fast pace)
-    bool needsSensors() const;
+    bool hasTargets() const;                              // a fan has a Fixed/Curve setting
+    bool needsSensors() const { return hasTargets(); }
     bool controlling() const { return needsSensors() || boosting(); }
     bool owned() const { return controlling(); }          // something to hand back when quitting
     QList<int> targetFans() const;                        // the fans with a Fixed/Curve setting
-    std::optional<FanSt> target(int fan) const { return m_fans.value(fan).target; }
-    bool hot(int fan) const { return m_fans.value(fan).hot; }   // held at 100% by the safety limit
+    std::optional<FanSt> target(int fan) const;
+    bool hot(int fan) const;                              // held at 100% by the safety limit
     bool quitting() const { return m_quitting; }
 
     // Quit (QT-2, QT-3): nothing is written any more; owned fans go back to automatic first, then done()
@@ -72,7 +73,7 @@ public:
     double curveLevel(int fan, const FanSt &st, double t) const;
     double sourceTemp(int fan, const QString &src) const;   // C-6: cpu (the driver's) | gpu | max, GPU falls back
     double hottest(int fan) const { return sourceTemp(fan, QStringLiteral("max")); }
-    double level(int fan) const { return m_fans.value(fan).level.value_or(std::numeric_limits<double>::quiet_NaN()); }
+    double level(int fan) const;
     void setLevel(int fan, double v) { m_fans[fan].level = v; }   // (tests)
 
 signals:

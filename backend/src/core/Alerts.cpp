@@ -22,7 +22,7 @@ Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Noti
     m_critical.setInterval(300);
     connect(&m_critical, &QTimer::timeout, this, [this] {
         // Say what really happens: nothing is written while the fan driver is stopped or read-only
-        const bool owned = m_control.needsSensors();
+        const bool owned = m_control.hasTargets();
         const QString name = m_plugin.driverName();
         const QString limit = QString::number(m_control.safety());
         const QString what = m_plugin.id().isEmpty()

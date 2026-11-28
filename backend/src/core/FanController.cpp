@@ -28,9 +28,27 @@ bool FanController::canWrite() const
     return m_plugin.trust() == FanPlugin::Trust::WriteTested || (m_testing && m_plugin.trust() == FanPlugin::Trust::Untested);
 }
 
-bool FanController::needsSensors() const
+bool FanController::hasTargets() const
 {
     return std::any_of(m_fans.cbegin(), m_fans.cend(), [](const FanRuntime &r) { return r.target.has_value(); });
+}
+
+std::optional<FanSt> FanController::target(int fan) const
+{
+    const auto it = m_fans.constFind(fan);
+    return it == m_fans.cend() ? std::nullopt : it->target;
+}
+
+bool FanController::hot(int fan) const
+{
+    const auto it = m_fans.constFind(fan);
+    return it != m_fans.cend() && it->hot;
+}
+
+double FanController::level(int fan) const
+{
+    const auto it = m_fans.constFind(fan);
+    return it == m_fans.cend() || !it->level ? NaN : *it->level;
 }
 
 QList<int> FanController::targetFans() const
@@ -79,11 +97,11 @@ double FanController::curveAt(const FanSt &st, double t)
 double FanController::curveLevel(int i, const FanSt &st, double t) const
 {
     const double up = curveAt(st, t);
-    const std::optional<double> prev = m_fans.value(i).level;
-    if (!std::isfinite(up) || !prev || !std::isfinite(*prev) || up >= *prev) return up;
+    const double prev = level(i);
+    if (!std::isfinite(up) || !std::isfinite(prev) || up >= prev) return up;
     const double down = curveAt(st, t + st.hyst);
-    const double target = std::min(*prev, std::max(up, down));
-    return std::max(target, *prev - rampDown);
+    const double target = std::min(prev, std::max(up, down));
+    return std::max(target, prev - rampDown);
 }
 
 // ---------- targets ----------
@@ -145,6 +163,8 @@ void FanController::control()
     bool hotChanged = false;
     for (int i = 0; i < fans.size(); ++i) {
         const FanPlugin::Fan &f = fans[i];
+        // (r is not used after send() / checkRelease() in a round: a plugin answering at once could make a slot clear
+        // m_fans - another config - and leave r dangling)
         FanRuntime &r = m_fans[i];
         // The driver went back to auto or holds another speed than the one sent (changed outside Solwind, an old one
         // restored): write it again. Judged only from a read started after the driver took the command; not in
@@ -157,7 +177,7 @@ void FanController::control()
             continue;
         }
         if (!r.target) { checkRelease(i, t); continue; }
-        const FanSt st = *r.target;
+        const FanSt st = *r.target;                       // (a copy, for the same reason as r above)
         const double T = sourceTemp(i, st.src);
         const double H = hottest(i);
         double pct;
@@ -194,7 +214,9 @@ void FanController::send(int i, int pct)
     m_fans[i].inFlight = true;
     m_plugin.setPercent(i, pct, [this, i, pct](bool ok, const QString &err) {
         const auto it = m_fans.find(i);
-        if (it == m_fans.end()) return;                   // (forgotten meanwhile: another config)
+        // Forgotten meanwhile (another config): the fan isn't ours any more, its answer doesn't count (a fan that was
+        // ours is marked for handing back again by forgetFans, so its entry is there)
+        if (it == m_fans.end()) return;
         if (ok) {
             // (a newer speed may already be on the way: then that one's answer counts)
             if (it->lastSent == pct) { it->inFlight = false; it->takenAt = m_plugin.pollSeq(); }
