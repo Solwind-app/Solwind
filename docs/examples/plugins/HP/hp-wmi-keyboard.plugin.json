@@ -1,0 +1,16 @@
+{
+    "solwind": 1,
+    "id": "HP/hp-wmi-keyboard",
+    "kind": "keyboard",
+    "version": "1.0.0",
+    "module": "hp-wmi (hp-wmi-fan-and-backlight-control)",
+    "priority": 30,
+    "description": "HP single-zone RGB keyboard light (hp::kbd_backlight)",
+    "keyboard": {
+        "backend": "led-rgb",
+        "lights": "single",
+        "driver": "hp-wmi",
+        "rgb": true,
+        "atStart": "whenStaticAndOn"
+    }
+}

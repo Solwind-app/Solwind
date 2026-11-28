@@ -1,12 +1,12 @@
 # solwindd's D-Bus interface
 
-solwindd (Solwind's background service) is on the **session bus** as `solwind.Daemon`. Everything Solwind's window and the `solwind` command do goes through this interface, so your own tools can do the same: a bar module, a widget, a script.
+solwindd (Solwind's background service) is on the **session bus** as `solwind.Daemon`. Everything Solwind's window and the `solwind` command do goes through this interface, so your own tools can do the same: a bar module, a widget, a script, a whole other app. This page is the reference; [BACKEND.md](BACKEND.md) is the guide (how to start, examples in several languages, what to watch out for).
 
 - **State** is in properties. Every change is sent as `org.freedesktop.DBus.Properties.PropertiesChanged`, so you don't need to poll.
 - **Changes** are methods. solwindd checks every argument. The safety limit, handing the fans back and the rest stay its own, whatever a client sends.
 - **Texts** (status texts, messages, profile labels) are in the user's Solwind language (`Language`).
 - Numbers that aren't known are `NaN` (a temperature while a sensor sleeps, a fan speed the driver doesn't report).
-- solwindd isn't D-Bus activated. If nobody runs it, the name has no owner; `solwind` starts it. Watch `NameOwnerChanged` for `solwind.Daemon` to notice it starting and stopping.
+- solwindd isn't D-Bus activated. If nobody runs it, the name has no owner; `solwind start` (or `systemctl --user start solwind.service`) starts it. Watch `NameOwnerChanged` for `solwind.Daemon` to notice it starting and stopping.
 - **Who may call:** any program of the same user on the session bus; there is no other check. The fan limits are solwindd's own: the safety limit (70–95 °C) runs every fan with a Fixed or Curve setting at 100% above it, and some fan plugins keep a lowest speed whatever is sent (HP: about 2000 RPM).
 - **Several clients:** there is one state for everybody. The last change wins, and every client sees it through `PropertiesChanged`.
 - **Out of range:** fan settings (`SetFan`, `SetGlobal`, ...) and `SetSafety` refuse a value out of range with `solwind.Error.Usage`. The keyboard's levels (`SetBrightness`, `SetSpeed`, `SetRange`, `SetThemeCount`, the `...F` and `...Raw` forms) are clamped into range; a value that isn't a number is refused.
@@ -33,7 +33,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 | `SavedLanguage` | s | The saved choice: `tr`, `en`, or `""` (the system's) |
 | `NotifyEnabled`, `NotifyProfile` | b | Notifications on; notify when a profile is changed from a terminal or keybind |
 | `TrayEnabled` | b | The window app shows a tray icon |
-| `Plugins` | aa{sv} | The plugins solwindd loaded at start: `id` (`HP/hp-wmi-keyboard` ...), `brand`, `module`, `kind` (`fan` or `keyboard`), `version`, `description`, `file`, `used` (it drives the fans - only one fan plugin does - or it has keyboard lights to offer) |
+| `Plugins` | aa{sv} | The plugins solwindd loaded at start: `id` (`HP/hp-wmi-keyboard` ...), `brand`, `module`, `kind` (`fan` or `keyboard`), `version`, `description`, `file`, `format` (`so` a C++ plugin, `json` a [JSON plugin](PLUGINS.md); API 2), `used` (it drives the fans - only one fan plugin does - or it has keyboard lights to offer) |
 | `PluginFailures` | aa{sv} | Plugin files it didn't load: `file`, `why` (built for another Solwind, others could change it, a link, ...) |
 
 | Method | Arguments → answer | |
@@ -54,8 +54,8 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `Plugin` | s | The fan plugin's id (`NBFC/nbfc`); `""` = none is installed |
 | `CanSetSpeeds` | b | False: the fan plugin only does automatic and max fan (no Fixed, Curve or fan profiles) |
 | `HasService` | b | It has a service and configs (NBFC) |
-| `Running`, `ReadOnly` | b | NBFC's service runs; it's in read-only mode |
-| `Temp` | d | NBFC's temperature (°C) |
+| `Running`, `ReadOnly` | b | The fan driver (or NBFC's service) answers; it takes no speeds now (NBFC's read-only mode, no write permission, ...) |
+| `Temp` | d | The fan driver's own temperature (°C) |
 | `Fans` | aa{sv} | One per fan: `name`, `temp`, `auto`, `critical`, `current`, `target` (%), `rpm` |
 | `ConfigId`, `FileConfigId` | s | The config the fans belong to; *service:* the one selected in `/etc/nbfc/nbfc.json` |
 | `NoConfig`, `ConfigPending` | b | *service:* none selected yet; selected, but used only after NBFC restarts |
@@ -94,7 +94,8 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 
 | Signal | | |
 |---|---|---|
-| `Sampled` | a{sv} | A new graph sample (`t`, `cpu`, `gpu`, `fan`) after every NBFC read |
+| `Sampled` | a{sv} | A new graph sample (`t`, `cpu`, `gpu`, `fan`) after every read of the fans |
+| `HandedBack` | i fan, s reason | (API 2) The firmware took fans back on purpose (the fan plugin said so, e.g. after a power profile change). Their setting is Auto now and saved, so Solwind doesn't fight the firmware; `fan` -1 = all of them. A notification says it too. |
 
 **A fan setting** (a{sv}): `mode` 0 auto / 1 fixed / 2 curve, `fixed` 0–1, `curve` 2–12 points `{t, s}` with whole `t` 30–100 °C rising by at least 1 and whole `s` 0–100 %, `smooth` (b), `src` `cpu` / `gpu` / `max`, `hyst` 0–10 °C (how far it must cool down before slowing). Missing fields get defaults; unknown ones are refused.
 
@@ -119,7 +120,7 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `Dmi` | a{sv} | `vendor`, `product`, `family`, `board` |
 | `Notes` | as | `legion-usb`, `rog-usb`, `hp-none`, `no-plugin` (a light was found, but no installed plugin takes it; `NoteTexts` names it) |
 | `Rgb`, `HasBrightness`, `EffectsAllowed`, `Tested` | b | What this light can do; effects only where tested |
-| `Writable`, `RuleAt`, `RuleLegacy`, `RuleOld`, `PermBusy` | b, s, b, b, b | The write permission and its udev rule |
+| `Writable`, `RuleAt`, `RuleLegacy`, `RuleOld`, `PermBusy` | b, s, b, b, b | The write permission and its udev rule (`RuleOld` is always false since API 2) |
 | `Error` | s | The last write error |
 | `MaxBrightness`, `Brightness` | i | In the light's own steps |
 | `Color`, `ColorF` | s, ad | The chosen color: `#RRGGBB`, and unrounded r, g, b (0–1) |
@@ -157,9 +158,9 @@ busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2
 
 ## Versions
 
-`ApiVersion` goes up by one with every change to what clients can call or read; the list below says what came when. The interface only grows: nothing listed here is removed or changes its meaning under the same interface name. If that ever has to happen, it becomes a new interface (`solwind.Fans2`, ...) next to the old one.
+`ApiVersion` goes up by one with every change to what clients can call or read; the list below says what came when. The interface only grows: nothing listed here is removed or changes its meaning under the same interface name. If that ever has to happen, it becomes a new interface (`solwind.Fans2`, ...) next to the old one. (One exception, before API 2 was released: the development-only observe mode went away, see below.)
 
 | ApiVersion | Solwind | Changes |
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
-| 2 | after 1.0.0 | `ApiVersion`, and `apiVersion` in `Status` |
+| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` in `Plugins`; the `HandedBack` signal; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |

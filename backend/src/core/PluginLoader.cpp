@@ -87,7 +87,7 @@ void PluginLoader::load(const QStringList &folders)
             }
             // the file, its folder and every folder above it up to the plugin folder
             QString why = isLink(file) ? u"a link (install the file itself)"_s : unsafe(file, u"it"_s);
-            for (QString dir = QFileInfo(file).absolutePath(); why.isEmpty() && dir.startsWith(root); dir = QFileInfo(dir).path()) {
+            for (QString dir = QFileInfo(file).absolutePath(); why.isEmpty() && (dir == root || dir.startsWith(root + u'/')); dir = QFileInfo(dir).path()) {
                 why = unsafe(dir, u"its folder "_s + dir);
                 if (dir == root) break;
             }

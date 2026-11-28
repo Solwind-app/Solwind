@@ -25,6 +25,7 @@ foreach(t jscompat settings cmd reader sensors control fanstate alerts catalog j
     add_test(NAME ${t} COMMAND tst_${t})
 endforeach()
 target_sources(tst_catalog PRIVATE ../src/cli/PluginTool.cpp)
+target_compile_definitions(tst_jsonplugin PRIVATE EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/examples/plugins")
 
 set(_needed NBFC-nbfc HP-hp-wmi-fan MSI-msi-fan MSI-msi-ec-keyboard OpenRGB-openrgb HP-hp-wmi-keyboard HP-hp-wmi-keyboard-zones HP-hp-wmi-rgb-zones)
 foreach(t IN LISTS _needed)

@@ -214,7 +214,7 @@ It removes the permissions too, then asks whether to delete your settings, plugi
 
 ## Plugins and permissions
 
-- **Plugins** live in their own repository, [Solwind-plugins](https://github.com/kerimozgurtukenmez/Solwind-plugins). Installing one downloads only its folder at the exact commit in `plugin-catalog.json`, builds it on your computer and puts it in `~/.local/share/solwind/plugins`, without sudo. Its build steps run as you.
+- **Plugins** live in their own repository, [Solwind-plugins](https://github.com/kerimozgurtukenmez/Solwind-plugins). Installing one downloads only its folder at the exact commit in `plugin-catalog.json`, builds it on your computer and puts it in `~/.local/share/solwind/plugins`, without sudo. Its build steps run as you. A plugin can also be a single JSON file that describes the driver's files, with nothing to build: [docs/PLUGINS.md](docs/PLUGINS.md) shows how to write one, and how to send it.
 - **Commands:** `solwind plugin update`, `solwind plugin remove <name>`, `solwind plugin disable <name>`, `enable <name>`. Or use the Plugins page. Changes take effect when Solwind starts again.
 - **What's loaded:** solwindd only loads a plugin built for this Solwind, and only if no one but you or root can change it. It runs inside solwindd, as your user. A catalog is only as trustworthy as my GitHub account, there's no signature.
 - **Keyboard permission:** **Grant permission** on the Keyboard page or `sudo make udev`. Only your user gets it. **Remove permission** undoes it.
@@ -228,7 +228,7 @@ Run `solwind report` or **Create report** in Settings, and attach the file to a 
 
 ## Your own tools
 
-Everything the window does goes through D-Bus (session bus, `solwind.Daemon`), so a widget or a script can do the same. solwindd checks everything it's sent, and the safety limit stays its own. See [docs/DBUS.md](docs/DBUS.md).
+Everything the window does goes through D-Bus (session bus, `solwind.Daemon`), so a widget, a script or a whole other app can do the same, without the window (`solwind start` starts only the background service). solwindd checks everything it's sent, and the safety limit stays its own. [docs/BACKEND.md](docs/BACKEND.md) is the guide, with examples in Python, C++ and QML; [docs/DBUS.md](docs/DBUS.md) is the reference.
 
 ```sh
 busctl --user get-property solwind.Daemon /solwind/Fans solwind.Fans Temp

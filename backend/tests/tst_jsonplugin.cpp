@@ -6,6 +6,8 @@
 #include "TestHost.h"
 #include "core/JsonPlugin.h"
 
+#include <QDir>
+#include <QDirIterator>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -128,6 +130,23 @@ private slots:
         QCOMPARE(refused(R"({"solwind": 1, "id": "Test/x", "kind": "keyboard", "version": "1",
                             "keyboard": {"backend": "led-rgb", "lights": "named"}})"),
                  u"keyboard: \"name\" is missing"_s);
+    }
+
+    // The examples in docs/examples/plugins are valid (docs/PLUGINS.md shows them)
+    void theDocsExamples()
+    {
+        QDirIterator it(QStringLiteral(EXAMPLES_DIR), { u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
+        int n = 0;
+        while (it.hasNext()) {
+            const QString f = it.next();
+            QFile file(f);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QString why;
+            const QString id = QDir(QStringLiteral(EXAMPLES_DIR)).relativeFilePath(f).chopped(12);
+            QVERIFY2(JsonPlugin::parse(file.readAll(), id, &why), qPrintable(f + u": "_s + why));
+            ++n;
+        }
+        QCOMPARE(n, 3);
     }
 
     // ---------- keyboard ----------

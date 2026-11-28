@@ -1,0 +1,23 @@
+{
+    "solwind": 1,
+    "id": "HP/hp-wmi-fan",
+    "kind": "fan",
+    "version": "1.0.0",
+    "module": "hp-wmi (hp-wmi-fan-and-backlight-control)",
+    "priority": 60,
+    "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2 (the C++ plugin HP/hp-wmi-fan as a JSON plugin)",
+    "fan": {
+        "trust": "untested",
+        "hwmon": { "name": "hp" },
+        "mode": { "file": "pwm1_enable", "manual": 1, "auto": 2 },
+        "fans": [
+            { "name": "CPU Fan", "pwm": "pwm1" },
+            { "name": "GPU Fan", "pwm": "pwm2" }
+        ],
+        "pwmMax": 255,
+        "minPercent": 42,
+        "temperature": "cpu",
+        "configId": "HP {board_name}",
+        "conflicts": ["nbfc"]
+    }
+}
