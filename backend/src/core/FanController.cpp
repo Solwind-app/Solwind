@@ -22,8 +22,12 @@ FanController::FanController(FanPlugin &plugin, const I18n &i18n, QObject *paren
     gpuTemp = [] { return NaN; };
 }
 
-// Writing only through a plugin trusted to write (ARCH-PLAN rule 4); a ReadOnly / Untested plugin gets no command
-bool FanController::canWrite() const { return m_plugin.trust() == FanPlugin::Trust::WriteTested; }
+// Writing only through a plugin trusted to write (ARCH-PLAN rule 4); a ReadOnly / Untested plugin gets no command, but
+// an Untested one being tested on this laptop does
+bool FanController::canWrite() const
+{
+    return m_plugin.trust() == FanPlugin::Trust::WriteTested || (m_testing && m_plugin.trust() == FanPlugin::Trust::Untested);
+}
 
 // ---------- temperatures (C-6) ----------
 

@@ -31,7 +31,7 @@ class DaemonApi : public QObject, protected QDBusContext
     Q_PROPERTY(bool TrayEnabled READ trayEnabled)            // ui.tray (the UI's tray icon)
     Q_PROPERTY(QString Mode READ mode)                       // always "control" since API 2 (API 1 also had "observe")
     // The loaded plugins: { id, brand, module, kind (fan | keyboard), version, description, file, format (so | json:
-    // API 2), used (it drives the fans - one fan plugin does -, or it has keyboard plugins) }; the files that weren't
+    // API 2), testing (API 2: solwind plugin test marks it), used (it drives the fans - one fan plugin does -, or it has keyboard plugins) }; the files that weren't
     // loaded: { file, why }
     Q_PROPERTY(VariantMapList Plugins READ plugins)
     Q_PROPERTY(VariantMapList PluginFailures READ pluginFailures)

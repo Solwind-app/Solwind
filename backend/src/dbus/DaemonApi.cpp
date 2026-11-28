@@ -33,7 +33,7 @@ VariantMapList DaemonApi::plugins() const
         for (const PluginLoader::Plugin &p : loader->plugins())
             out.append({ { u"id"_s, p.id }, { u"brand"_s, p.brand }, { u"module"_s, p.module }, { u"kind"_s, p.kind },
                          { u"version"_s, p.version }, { u"description"_s, p.description }, { u"file"_s, p.file },
-                         { u"used"_s, p.used }, { u"format"_s, p.format } });
+                         { u"used"_s, p.used }, { u"format"_s, p.format }, { u"testing"_s, p.testing } });
     return out;
 }
 

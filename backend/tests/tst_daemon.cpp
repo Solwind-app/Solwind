@@ -524,6 +524,52 @@ private slots:
         expectCleanExit(*p);
     }
 
+    // An untested fan plugin (here a JSON one) only reads: a change is refused, saying how to test it; with the marker
+    // of `solwind plugin test` it writes, and Trust and Plugins say so. Own settings folder: nothing of the others'.
+    void untestedPluginRefusesUntilTested()
+    {
+        QTemporaryDir d, cfg;
+        const QString hw = m_world.sysRoot() + u"/sys/class/hwmon/hwmon7"_s;
+        FakeWorld::writeAt(hw + u"/name"_s, "jfan\n");
+        FakeWorld::writeAt(hw + u"/pwm1_enable"_s, "2\n");
+        FakeWorld::writeAt(hw + u"/pwm1"_s, "0\n");
+        FakeWorld::writeAt(d.path() + u"/Test/jfan.plugin.json"_s, R"({"solwind": 1, "id": "Test/jfan", "kind": "fan", "version": "1",
+            "fan": {"trust": "untested", "hwmon": {"name": "jfan"}, "mode": {"file": "pwm1_enable", "manual": 1, "auto": 2},
+                    "fans": [{"name": "Fan", "pwm": "pwm1"}], "minPercent": 20}})");
+        QProcessEnvironment env;
+        env.insert(u"SOLWIND_PLUGIN_PATH"_s, d.path());
+        env.insert(u"XDG_CONFIG_HOME"_s, cfg.path());
+        auto read = [](const QString &f) { QFile x(f); return x.open(QIODevice::ReadOnly) ? x.readAll().trimmed() : QByteArray(); };
+        QDBusInterface fans(service, u"/solwind/Fans"_s, u"solwind.Fans"_s);
+        QVariantMap st{ { u"mode"_s, 1 }, { u"fixed"_s, 0.6 } };
+        {
+            auto p = start(env);
+            QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Restored"_s).toBool(), 8000);
+            QCOMPARE(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Trust"_s).toString(), u"untested"_s);
+            const QDBusMessage r = fans.call(u"SetFan"_s, 0, st);
+            QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+            QVERIFY2(r.errorMessage().contains(u"solwind plugin test Test/jfan"_s), qPrintable(r.errorMessage()));
+            QCOMPARE(read(hw + u"/pwm1_enable"_s), QByteArray("2"));
+            QVERIFY(signalProcess(*p, SIGTERM));
+            expectCleanExit(*p);
+        }
+        FakeWorld::writeAt(d.path() + u"/Test/jfan.testing"_s, "");
+        auto p = start(env);
+        QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Restored"_s).toBool(), 8000);
+        QCOMPARE(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Trust"_s).toString(), u"testing"_s);
+        const VariantMapList list = qvariant_cast<VariantMapList>(getProperty(path, service, u"Plugins"_s));
+        QVERIFY(list.size() == 1 && list[0].value(u"testing"_s).toBool());
+        QCOMPARE(fans.call(u"SetFan"_s, 0, st).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE_WITH_TIMEOUT(read(hw + u"/pwm1_enable"_s), QByteArray("1"), 8000);
+        QCOMPARE(read(hw + u"/pwm1"_s), QByteArray("153"));
+        QVERIFY(signalProcess(*p, SIGTERM));
+        expectCleanExit(*p);
+        QCOMPARE(read(hw + u"/pwm1_enable"_s), QByteArray("2"));   // handed back when it quit
+        QVERIFY(QDir(hw).removeRecursively());
+    }
+
     // systemd's watchdog (WatchdogSec=): "WATCHDOG=1" to $NOTIFY_SOCKET while the main thread runs; not for a
     // WATCHDOG_PID of another process
     void watchdogPings()

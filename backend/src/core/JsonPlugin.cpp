@@ -175,8 +175,9 @@ std::unique_ptr<JsonPlugin> JsonPlugin::parse(const QByteArray &json, const QStr
     const QJsonObject hw = r.object(f, u"hwmon"_s, w, true);
     r.only(hw, { u"name"_s, u"files"_s }, u"fan.hwmon"_s);
     s.hwmonName = r.str(hw, u"name"_s, u"fan.hwmon"_s, true);
-    if (r.ok && (s.hwmonName.isEmpty() || s.hwmonName.size() > 64 || s.hwmonName.contains(u'/')))
-        r.fail(u"fan.hwmon: \"name\" must be a hwmon driver name"_s);
+    static const QRegularExpression hwmonRe(u"^[A-Za-z0-9_-]{1,64}$"_s);
+    if (r.ok && !hwmonRe.match(s.hwmonName).hasMatch())
+        r.fail(u"fan.hwmon: \"name\" must be a hwmon driver name (letters, digits, _ and -)"_s);
     for (const QString &x : r.strings(hw, u"files"_s, u"fan.hwmon"_s)) s.hwmonFiles << r.file(x, u"fan.hwmon.files"_s);
     const QJsonObject mode = r.object(f, u"mode"_s, w, true);
     r.only(mode, { u"file"_s, u"manual"_s, u"auto"_s }, u"fan.mode"_s);
@@ -313,7 +314,7 @@ void JsonFan::start()
     m_writable = sysfs::allWritable(m_dir, writeFiles());
     // Left by a solwindd that died without its hand-back: nothing watches these fans now. (Only by a plugin that may
     // write at all: an untested one only reads, and the manual mode may be another program's.)
-    if (m_spec.trust == Trust::WriteTested && m_writable && !m_nbfc)
+    if (m_spec.mayWrite() && m_writable && !m_nbfc)
         for (const QString &f : modeFiles())
             if (sysfs::readInt(m_dir + u'/' + f) == m_spec.manual) { QString e; put(f, m_spec.autoValue, &e); }
     m_timer.start();
@@ -506,7 +507,7 @@ void JsonFan::releaseAll(Done done)
 QStringList JsonFan::handBackCommand() const
 {
     // (a plugin that may not write never takes the fans over: nothing to give back)
-    if (m_dir.isEmpty() || m_spec.trust != Trust::WriteTested) return {};
+    if (m_dir.isEmpty() || !m_spec.mayWrite()) return {};
     // (the value is a whole number 0-9 checked when the file was read; the files are plain names in the folder)
     QStringList out{ u"sh"_s, u"-c"_s, u"for f; do echo %1 > \"$f\"; done"_s.arg(m_spec.autoValue), u"sh"_s };
     for (const QString &f : modeFiles()) out << m_dir + u'/' + f;

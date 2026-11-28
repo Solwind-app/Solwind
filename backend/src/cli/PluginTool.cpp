@@ -208,6 +208,8 @@ public:
     int update(const QStringList &ids);
     int remove(const QString &id);
     int setEnabled(const QString &id, bool on);
+    int setTesting(const QString &id, bool on, bool yes);
+    int fanFiles();
 
 private:
     const Options &o;
@@ -428,7 +430,7 @@ void Runner::restartHint()
             out << t(u"Note: Solwind's background service looks for plugins in %1 (its XDG_DATA_HOME differs from this shell's)"_s)
                        .arg(data + u"/solwind/plugins"_s) << Qt::endl;
     }
-    out << t(u"solwindd loads plugins when it starts: solwind quit, then solwind"_s) << Qt::endl;
+    out << t(u"solwindd loads plugins when it starts: solwind restart"_s) << Qt::endl;
 }
 
 // The state of a catalog plugin here: none | current | update (another commit in the catalog) | sdk (built for another
@@ -576,8 +578,9 @@ int Runner::remove(const QString &id)
         if (!QFile::remove(f)) return fail(t(u"Can't remove %1"_s).arg(f));
     QFile::remove(o.pluginDir + u'/' + id + u".json"_s);
     QFile::remove(o.pluginDir + u'/' + id + u".disabled"_s);
+    QFile::remove(o.pluginDir + u'/' + id + u".testing"_s);
     QDir(o.pluginDir).rmdir(id.section(u'/', 0, 0));     // (only if empty)
-    out << t(u"Removed %1. It stays loaded until solwindd starts again: solwind quit, then solwind"_s).arg(id) << Qt::endl;
+    out << t(u"Removed %1. It stays loaded until solwindd starts again: solwind restart"_s).arg(id) << Qt::endl;
     return 0;
 }
 
@@ -596,6 +599,77 @@ int Runner::setEnabled(const QString &id, bool on)
     restartHint();
     return 0;
 }
+// Testing an untested fan plugin on this laptop: a marker next to it lets solwindd write through it (FanController).
+// Asked first: nobody ran it on this hardware.
+int Runner::setTesting(const QString &id, bool on, bool yes)
+{
+    if (!notRoot()) return 1;
+    if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    QLockFile lk(o.cacheDir + u"/lock"_s);
+    if (!lock(lk)) return 1;
+    const QString file = fileOf(id);
+    if (file.isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
+    const QString marker = o.pluginDir + u'/' + id + u".testing"_s;
+    if (!on) {
+        if (QFileInfo::exists(marker) && !QFile::remove(marker)) return fail(t(u"Can't change %1"_s).arg(marker));
+        out << t(u"%1 isn't tested here any more: it only reads the fans again."_s).arg(id) << Qt::endl;
+        restartHint();
+        return 0;
+    }
+    // Only an untested fan plugin: a keyboard one has no such level, a tested one writes anyway, a read-only one never
+    QString kind, trust;
+    if (file.endsWith(u".plugin.json"_s)) {
+        QFile f(file);
+        QString why;
+        const auto j = f.open(QIODevice::ReadOnly) ? JsonPlugin::parse(f.read(256 * 1024), id, &why) : nullptr;
+        if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
+        kind = j->meta().kind;
+        if (kind == u"fan"_s) {
+            const auto tr = j->fanSpec().trust;
+            trust = tr == FanPlugin::Trust::WriteTested ? u"writeTested"_s : tr == FanPlugin::Trust::Untested ? u"untested"_s : u"readOnly"_s;
+        }
+    } else {
+        kind = QPluginLoader(file).metaData().value(u"MetaData"_s).toObject().value(u"kind"_s).toString();
+    }
+    if (kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins are tested this way"_s).arg(id));
+    if (trust == u"writeTested"_s) return fail(t(u"%1 is tested already: it writes without this"_s).arg(id));
+    if (trust == u"readOnly"_s) return fail(t(u"%1 only reads the fans: there is nothing to test"_s).arg(id));
+    out << t(u"Nobody has tested %1 on hardware yet. While you test it, Solwind writes fan speeds through it. The safety limit and handing the fans back still work, but a wrong plugin can leave a fan too slow."_s).arg(id) << Qt::endl
+        << t(u"Test it plugged in, watching the temperatures and the fan speeds (RPM). Stop it with: solwind plugin test %1 off"_s).arg(id) << Qt::endl;
+    if (!yes) {
+        if (!::isatty(0)) return fail(t(u"Not asked in a terminal: add --yes to confirm"_s));
+        out << t(u"Test it? Type yes:"_s) << ' ' << Qt::flush;
+        QTextStream in(stdin);
+        const QString a = in.readLine().trimmed().toLower();
+        if (a != u"yes"_s && a != u"evet"_s) { out << t(u"Nothing changed."_s) << Qt::endl; return 1; }
+    }
+    QFile m(marker);
+    if (!m.open(QIODevice::WriteOnly)) return fail(t(u"Can't change %1"_s).arg(marker));
+    out << t(u"%1 is being tested on this laptop."_s).arg(id) << Qt::endl;
+    restartHint();
+    return 0;
+}
+
+// The files the installed JSON fan plugins write, for `solwind fan-permission` (one line each:
+// <hwmon name>|<auto value>|<mode files, comma-separated>|<speed files>). Only from files that solwindd would load.
+int Runner::fanFiles()
+{
+    for (const Installed &i : installed(o.pluginDir)) {
+        if (!i.enabled) continue;
+        QFile f(o.pluginDir + u'/' + i.id + u".plugin.json"_s);
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        QString why;
+        const auto j = JsonPlugin::parse(f.read(256 * 1024), i.id, &why);
+        if (!j || j->meta().kind != u"fan"_s || j->fanSpec().trust == FanPlugin::Trust::ReadOnly) continue;
+        const JsonFanSpec &s = j->fanSpec();
+        QStringList modes, speeds;
+        for (int k = 0; k < s.fans.size(); ++k) { modes << s.modeOf(k); speeds << s.fans[k].pwm; }
+        modes.removeDuplicates();
+        speeds.removeDuplicates();
+        out << s.hwmonName << u'|' << s.autoValue << u'|' << modes.join(u',') << u'|' << speeds.join(u',') << Qt::endl;
+    }
+    return 0;
+}
 } // namespace
 
 int run(const QStringList &args, const Options &options, const I18n &i18n, QTextStream &out, QTextStream &err)
@@ -604,7 +678,7 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
     const QString cmd = args.value(0);
     const QStringList rest = args.mid(1);
     auto usage = [&] {
-        err << i18n.tIn(options.lang, u"Usage: solwind plugin list | install <name> | install --source <folder> <name> | update [<name>...] | remove <name> | enable <name> | disable <name>"_s)
+        err << i18n.tIn(options.lang, u"Usage: solwind plugin list | install <name> | install --source <folder> <name> | update [<name>...] | remove <name> | enable <name> | disable <name> | test <name> [off]"_s)
             << Qt::endl;
         return 2;
     };
@@ -616,6 +690,10 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
     if (cmd == u"remove"_s && rest.size() == 1) return r.remove(rest[0]);
     if (cmd == u"enable"_s && rest.size() == 1) return r.setEnabled(rest[0], true);
     if (cmd == u"disable"_s && rest.size() == 1) return r.setEnabled(rest[0], false);
+    if (cmd == u"test"_s && rest.size() == 1) return r.setTesting(rest[0], true, false);
+    if (cmd == u"test"_s && rest.size() == 2 && rest[1] == u"--yes"_s) return r.setTesting(rest[0], true, true);
+    if (cmd == u"test"_s && rest.size() == 2 && rest[1] == u"off"_s) return r.setTesting(rest[0], false, false);
+    if (cmd == u"fan-files"_s && rest.isEmpty()) return r.fanFiles();
     return usage();
 }
 }

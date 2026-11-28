@@ -19,6 +19,11 @@ class FanController : public QObject
 {
     Q_OBJECT
 public:
+    // Writing is allowed only through a plugin trusted to write (WriteTested), or an Untested one the user is testing
+    // on this laptop (solwind plugin test: a marker file next to it, see PluginLoader)
+    bool canWrite() const;
+    void setTesting(bool on) { m_testing = on; }
+    bool testing() const { return m_testing; }
     FanController(FanPlugin &plugin, const I18n &i18n, QObject *parent = nullptr);
 
     std::function<double()> gpuTemp;      // the discrete GPU's temperature (NaN while asleep / absent)
@@ -84,7 +89,7 @@ signals:
     void changed();                                       // targets, max fan or held fans changed
 
 private:
-    bool canWrite() const;
+    bool m_testing = false;
     double tempOf(int fan) const;
     void markReleasing(int fan);
     void checkRelease(int fan, qint64 now);

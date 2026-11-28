@@ -4,6 +4,8 @@
 
 A small background service, **solwindd**, drives the fans and the keyboard light. The window only shows and changes what it does, so the fans don't need the window open.
 
+**Not on Caelestia, or building your own UI?** solwindd works without the window and without Quickshell: install it the same way, start it with `solwind start`, and use it from the terminal or over D-Bus. [docs/BACKEND.md](docs/BACKEND.md) is the guide (with Python, C++ and QML examples), and [docs/PLUGINS.md](docs/PLUGINS.md) shows how to add your laptop with a JSON file.
+
 | Fan control | Keyboard | Plugins |
 |---|---|---|
 | ![Fan control](docs/screenshots/fan.png) | ![Keyboard lighting](docs/screenshots/keyboard.png) | ![Plugins](docs/screenshots/plugins.png) |
@@ -51,15 +53,15 @@ ASUS and Lenovo have no plugins yet. For their USB keyboards use [asusctl](https
 
 ### 1. Requirements
 
-| Needed | Arch package |
-|---|---|
-| [Quickshell](https://quickshell.org) 0.3.x | `quickshell` or `quickshell-git` (AUR) |
-| [Caelestia shell](https://github.com/caelestia-dots/shell) | `caelestia-shell` (AUR) |
-| Material Symbols font | `ttf-material-symbols-variable` |
-| A polkit agent, for password dialogs | e.g. `hyprpolkitagent` |
-| CMake, Qt 6.5 or newer, a C++20 compiler, git | `cmake`, `qt6-base`, `qt6-declarative`, `base-devel`, `git` |
-| systemd | `systemd` |
-| Optional: tray icon, NVIDIA readings, GPU names | `python-gobject`, `nvidia-utils`, `pciutils` |
+| Needed | For | Arch package |
+|---|---|---|
+| CMake, Qt 6.5 or newer, a C++20 compiler, git | building it | `cmake`, `qt6-base`, `qt6-declarative`, `base-devel`, `git` |
+| systemd | the background service | `systemd` |
+| A polkit agent, for password dialogs | permissions, NBFC actions | e.g. `hyprpolkitagent` |
+| [Quickshell](https://quickshell.org) 0.3.x | the window only | `quickshell` or `quickshell-git` (AUR) |
+| [Caelestia shell](https://github.com/caelestia-dots/shell) | the window only | `caelestia-shell` (AUR) |
+| Material Symbols font | the window only | `ttf-material-symbols-variable` |
+| Optional: tray icon, NVIDIA readings, GPU names | | `python-gobject`, `nvidia-utils`, `pciutils` |
 
 ### 2. Solwind
 

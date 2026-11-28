@@ -83,6 +83,28 @@ FanService *FansApi::svc() const { return m_fan.service(); }
 bool FansApi::hasService() const { return svc() != nullptr; }
 bool FansApi::canSetSpeeds() const { return m_fan.canSetSpeeds(); }
 
+QString FansApi::trust() const
+{
+    if (m_pluginId.isEmpty()) return QString();
+    switch (m_fan.trust()) {
+    case FanPlugin::Trust::WriteTested: return u"writeTested"_s;
+    case FanPlugin::Trust::Untested: return m_control.testing() ? u"testing"_s : u"untested"_s;
+    case FanPlugin::Trust::ReadOnly: break;
+    }
+    return u"readOnly"_s;
+}
+
+// A plugin that doesn't write: a change would be taken and saved but never reach the fans, so it is refused, saying
+// why. (No fan plugin at all: blockedReason says that, later.)
+bool FansApi::writeRefused()
+{
+    if (m_pluginId.isEmpty() || m_control.canWrite()) return false;
+    failed(m_fan.trust() == FanPlugin::Trust::Untested
+               ? m_i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind plugin test %1"_s).arg(m_pluginId)
+               : m_i18n.t(u"The fan plugin %1 only reads the fans"_s).arg(m_pluginId));
+    return true;
+}
+
 bool FansApi::speedsRefused(int mode)
 {
     if (mode == 0 || m_fan.canSetSpeeds()) return false;
@@ -297,7 +319,7 @@ QString FansApi::BoostStatus() const
 
 void FansApi::SetFan(int fan, const QVariantMap &raw)
 {
-    if (changeRefused()) return;
+    if (changeRefused() || writeRefused()) return;
     QString why;
     const auto st = stFromClient(raw, &why);
     if (!st) return usage(why);
@@ -310,7 +332,7 @@ void FansApi::SetFan(int fan, const QVariantMap &raw)
 
 void FansApi::SetGlobal(const QVariantMap &raw)
 {
-    if (changeRefused()) return;
+    if (changeRefused() || writeRefused()) return;
     QString why;
     const auto st = stFromClient(raw, &why);
     if (!st) return usage(why);
@@ -322,7 +344,7 @@ void FansApi::SetGlobal(const QVariantMap &raw)
 
 void FansApi::SetGlobalOn(bool on)
 {
-    if (changeRefused()) return;
+    if (changeRefused() || writeRefused()) return;
     if (!m_state.restored()) return failed(m_state.notReadYet());
     if (const QString b = m_fan.blockedReason(false); !b.isEmpty()) return failed(b);
     m_state.setGlobalOn(on);
@@ -330,7 +352,7 @@ void FansApi::SetGlobalOn(bool on)
 
 QString FansApi::ApplyProfile(const QString &name, bool notify)
 {
-    if (changeRefused()) return QString();
+    if (changeRefused() || writeRefused()) return QString();
     if (!m_state.isAutoProfile(name) && speedsRefused(1)) return QString();
     const FanState::Result r = m_state.applyByName(name, notify);
     if (r.usage) { usage(r.text); return QString(); }
@@ -353,7 +375,7 @@ void FansApi::RemoveProfile(const QString &name)
 
 void FansApi::SetBoost(qlonglong minutes)
 {
-    if (changeRefused()) return;
+    if (changeRefused() || writeRefused()) return;
     // (at most a year: minutes * 60000 stays far inside a 64-bit time)
     if (minutes > 525600 || minutes < -525600) return usage(u"minutes: -525600..525600"_s);
     if (!m_control.setBoost(minutes)) failed(m_control.boostBlocked());

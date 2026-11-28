@@ -188,6 +188,35 @@ private slots:
         QCOMPARE(run({ u"remove"_s, u"Test/kbd"_s }, o, i18n, out, err), 0);
         QVERIFY(installed(plugins).isEmpty());
     }
+    // solwind plugin test: only an untested fan plugin, asked first (--yes outside a terminal); fan-files lists what
+    // solwind fan-permission gives
+    void testingAPlugin()
+    {
+        QTemporaryDir d;
+        const QString plugins = d.path() + u"/plugins"_s;
+        FakeWorld::writeAt(plugins + u"/Test/fan.plugin.json"_s, R"({"solwind": 1, "id": "Test/fan", "kind": "fan", "version": "1",
+            "fan": {"trust": "untested", "hwmon": {"name": "acer"}, "mode": {"file": "pwm{n}_enable", "manual": 1, "auto": 2},
+                    "fans": [{"name": "CPU", "pwm": "pwm1"}, {"name": "GPU", "pwm": "pwm2"}], "minPercent": 25}})");
+        FakeWorld::writeAt(plugins + u"/Test/kbd.plugin.json"_s, R"({"solwind": 1, "id": "Test/kbd", "kind": "keyboard",
+            "version": "1", "keyboard": {"backend": "led-mono", "lights": "named", "name": "x::kbd_backlight"}})");
+        Options o;
+        o.pluginDir = plugins;
+        o.cacheDir = d.path() + u"/cache"_s;
+        o.lang = u"en"_s;
+        QDir().mkpath(o.cacheDir);
+        I18n i18n;
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        QCOMPARE(run({ u"fan-files"_s }, o, i18n, out, err), 0);
+        out.flush();
+        QCOMPARE(outText, u"acer|2|pwm1_enable,pwm2_enable|pwm1,pwm2\n"_s);
+        QCOMPARE(run({ u"test"_s, u"Test/kbd"_s, u"--yes"_s }, o, i18n, out, err), 1);
+        QCOMPARE(run({ u"test"_s, u"Test/fan"_s, u"--yes"_s }, o, i18n, out, err), 0);
+        QVERIFY(QFileInfo::exists(plugins + u"/Test/fan.testing"_s));
+        QCOMPARE(run({ u"test"_s, u"Test/fan"_s, u"off"_s }, o, i18n, out, err), 0);
+        QVERIFY(!QFileInfo::exists(plugins + u"/Test/fan.testing"_s));
+        QCOMPARE(run({ u"test"_s, u"Test/none"_s, u"--yes"_s }, o, i18n, out, err), 1);
+    }
 };
 
 QTEST_GUILESS_MAIN(TstCatalog)

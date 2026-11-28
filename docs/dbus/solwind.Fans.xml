@@ -2,6 +2,7 @@
 <interface name="solwind.Fans">
     <property name="Plugin" type="s" access="read"/>
     <property name="CanSetSpeeds" type="b" access="read"/>
+    <property name="Trust" type="s" access="read"/>
     <property name="HasService" type="b" access="read"/>
     <property name="Running" type="b" access="read"/>
     <property name="ReadOnly" type="b" access="read"/>

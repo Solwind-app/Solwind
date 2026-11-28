@@ -25,6 +25,9 @@ class FansApi : public QObject, protected QDBusContext
     Q_CLASSINFO("D-Bus Interface", "solwind.Fans")
     Q_PROPERTY(QString Plugin READ plugin)                    // the fan plugin's id ("" = no fan plugin installed)
     Q_PROPERTY(bool CanSetSpeeds READ canSetSpeeds)          // false: only automatic and max fan
+    // (API 2) How far the fan plugin was tried: "writeTested" (it writes), "testing" (untested, the user tries it on this
+    // laptop: it writes), "untested" / "readOnly" (it only reads: speeds are refused), "" (no fan plugin)
+    Q_PROPERTY(QString Trust READ trust)
     Q_PROPERTY(bool HasService READ hasService)              // it has a service (NBFC): the service / config parts below
     Q_PROPERTY(bool Running READ running)
     Q_PROPERTY(bool ReadOnly READ readOnly)
@@ -74,6 +77,8 @@ public:
     bool hasService() const;
     bool canSetSpeeds() const;
     bool speedsRefused(int mode);
+    QString trust() const;
+    bool writeRefused();                  // the plugin doesn't write at all (untested, read only): said, true
     bool running() const;
     bool readOnly() const;
     double temp() const;

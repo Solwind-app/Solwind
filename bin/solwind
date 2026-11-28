@@ -61,6 +61,7 @@ Kullanım: solwind [komut]
 
   (komutsuz) | open  Pencereyi aç; Solwind çalışmıyorsa önce arka plan servisini (solwindd) başlatır
   start              Sadece arka plan servisini başlat (pencere yok; Quickshell gerekmez)
+  restart            Arka plan servisini yeniden başlat (eklenti kurduktan ya da değiştirdikten sonra)
   hide | toggle      Pencereyi gizle / aç-kapat
   log [-f]           Arka plan servisinin günlüğü; -f canlı izler
   status             Fanlar, sıcaklıklar, aktif profil
@@ -83,8 +84,11 @@ Kullanım: solwind [komut]
   plugin update [ad] Kurulu eklentileri katalogdaki commit'e ve bu Solwind'e göre yeniden kur
   plugin remove <ad> Eklentiyi kaldır
   plugin disable <ad> Eklentiyi kapat (silinmez; solwindd yeniden başlayınca yüklemez), enable ile açılır
+  plugin test <ad> [off]
+                     Henüz test edilmemiş bir fan eklentisini bu laptopta dene: sen denerken fanlara yazar; off bitirir
   fan-permission [off]
-                     HP ve MSI fan eklentileri: fan hızını yazma izni (senin kullanıcın için udev kuralı; off kaldırır)
+                     HP, MSI ve kurulu JSON fan eklentileri: fan hızını yazma izni (senin kullanıcın için udev kuralı;
+                     off kaldırır; sonradan kurulan bir eklenti için yeniden çalıştır)
   report             Hata bildirmek için tanı raporu oluştur (ev klasörüne bir metin dosyası)
   quit               Tamamen kapat: pencere ve arka plan servisi (Solwind'in kontrol ettiği fanlar otomatiğe döner,
                      klavye ışığı seçilen renginde kalır); çalışmıyorsa bir şey yapmaz
@@ -100,6 +104,7 @@ Usage: solwind [command]
 
   (no command) | open Open the window; if Solwind isn't running, its background service (solwindd) is started first
   start              Start only the background service (no window; Quickshell isn't needed)
+  restart            Restart the background service (after installing or changing a plugin)
   hide | toggle      Hide / show-or-hide the window
   log [-f]           The background service's log; -f follows it
   status             Fans, temperatures, active profile
@@ -126,8 +131,11 @@ Usage: solwind [command]
                      Remove a plugin
   plugin disable <name>
                      Turn a plugin off without removing it (solwindd doesn't load it when it starts again); enable: on
+  plugin test <name> [off]
+                     Try an untested fan plugin on this laptop: it writes to the fans while you test it; off ends it
   fan-permission [off]
-                     HP and MSI fan plugins: permission to write the fan speed (a udev rule for your user; off removes it)
+                     HP, MSI and the installed JSON fan plugins: permission to write the fan speed (a udev rule for your
+                     user; off removes it; run it again for a plugin installed later)
   report             Create a diagnostic report for bug reports (a text file in your home folder)
   quit               Quit completely: the window and the background service (fans driven by Solwind go back to
                      automatic, the keyboard light stays on its chosen color); does nothing if it isn't running
@@ -313,6 +321,11 @@ case "${1:-}" in
         # The background service alone (a backend for another program, or no Quickshell); already running: nothing
         start_daemon
         exit ${start_failed:-0} ;;
+    restart)
+        # (after installing or changing a plugin: they are loaded when solwindd starts)
+        "$self" quit || exit $?
+        start_daemon
+        exit ${start_failed:-0} ;;
     hide|toggle)
         need_qs
         if ui_running; then ui_ipc call cc "$1" >/dev/null; exit 0; fi
@@ -378,25 +391,60 @@ case "${1:-}" in
             speed) dcall keyboard SetSpeed i "$3" ;;
         esac ;;
     fan-permission)
-        # Only the owner of the fan files of the HP and MSI drivers changes, to the user who authenticated (no silent
-        # permissions: nothing runs this but you). Any program of yours can then set the fan speed.
+        # Only the owner of the fan files of the HP and MSI drivers and of the installed JSON fan plugins changes, to the
+        # user who authenticated (no silent permissions: nothing runs this but you). Any program of yours can then set
+        # the fan speed. A plugin installed later needs it run again.
         rule=/etc/udev/rules.d/91-solwind-fans.rules
+        # (and the files of the JSON fan plugins installed now, as solwind-plugin reads them: checked again as root)
+        jsonfans=""
+        [ -x "$lib/solwind-plugin" ] && jsonfans=$("$lib/solwind-plugin" --catalog "$dir/plugin-catalog.json" fan-files 2>/dev/null)
+        set -f; IFS='
+'
+        # shellcheck disable=SC2086
+        set -- "$1" "${2:-}" $jsonfans
+        unset IFS; set +f
         case "${2:-}" in
-            "") exec pkexec sh -c 'uid=$PKEXEC_UID; case "$uid" in ""|*[!0-9]*) echo "unknown user" >&2; exit 1 ;; esac
-                { printf "# Solwind: lets one user set the speed of the hp-wmi and MSI fans. Remove it: solwind fan-permission off\n"
+            "") shift 2; exec pkexec sh -c 'uid=$PKEXEC_UID; case "$uid" in ""|*[!0-9]*) echo "unknown user" >&2; exit 1 ;; esac
+                rule=$1
+                { printf "# Solwind: lets one user set the speed of the hp-wmi, MSI and JSON plugins'"'"' fans. Remove it: solwind fan-permission off\n"
                   printf "SUBSYSTEM==\"hwmon\", ACTION==\"add|change\", ATTR{name}==\"hp\", TEST==\"pwm1_enable\", RUN+=\"/bin/chown %s /sys%%p/pwm1 /sys%%p/pwm2 /sys%%p/pwm1_enable\"\n" "$uid"
                   printf "SUBSYSTEM==\"hwmon\", ACTION==\"add|change\", ATTR{name}==\"msi_wmi_platform\", TEST==\"pwm1_auto_point1_pwm\", RUN+=\"/bin/sh -c '"'"'chown %s /sys%%p/pwm[12]_enable /sys%%p/pwm[12]_auto_point*_pwm'"'"'\"\n" "$uid"
                   printf "SUBSYSTEM==\"platform\", ACTION==\"add|bind|change\", KERNEL==\"msi-ec\", TEST==\"cooler_boost\", RUN+=\"/bin/chown %s /sys%%p/cooler_boost\"\n" "$uid"
-                } > "$1.new" && chmod 644 "$1.new" && mv "$1.new" "$1" && udevadm control --reload-rules &&
+                shift
+                for x in "$@"; do
+                    n=${x%%|*}; r=${x#*|}; a=${r%%|*}; r=${r#*|}; m=${r%%|*}; v=${r#*|}
+                    case "$n" in ""|*[!A-Za-z0-9_-]*) echo "bad plugin line" >&2; rm -f "$rule.new"; exit 1 ;; esac
+                    case "$a" in [0-9]) ;; *) echo "bad plugin line" >&2; rm -f "$rule.new"; exit 1 ;; esac
+                    case "$m|$v" in *[!A-Za-z0-9_,\|]*|*\|) echo "bad plugin line" >&2; rm -f "$rule.new"; exit 1 ;; esac
+                    p=""; for f in $(printf "%s,%s" "$m" "$v" | tr , " "); do p="$p /sys%p/$f"; done
+                    printf "SUBSYSTEM==\"hwmon\", ACTION==\"add|change\", ATTR{name}==\"%s\", TEST==\"%s\", RUN+=\"/bin/chown %s%s\"\n" "$n" "${m%%,*}" "$uid" "$p"
+                done
+                } > "$rule.new" && chmod 644 "$rule.new" && mv "$rule.new" "$rule" && udevadm control --reload-rules &&
                 udevadm trigger --action=change --subsystem-match=hwmon --attr-match=name=hp &&
                 udevadm trigger --action=change --subsystem-match=hwmon --attr-match=name=msi_wmi_platform &&
-                udevadm trigger --action=change --subsystem-match=platform --sysname-match=msi-ec && udevadm settle' sh "$rule" ;;
+                udevadm trigger --action=change --subsystem-match=platform --sysname-match=msi-ec &&
+                for x in "$@"; do udevadm trigger --action=change --subsystem-match=hwmon --attr-match=name="${x%%|*}" || exit 1; done &&
+                udevadm settle' sh "$rule" "$@" ;;
             # (automatic first: without the permission nothing else could hand the fans back. Not while solwindd runs:
             # it has to put its curves away itself)
             off) if pgrep -x -u "$(id -u)" solwindd >/dev/null; then
                     usage_error "solwind fan-permission off: quit first: solwind quit" "solwind fan-permission off: önce kapat: solwind quit"
                  fi
+                 shift 2
                  exec pkexec sh -c 'rm -f "$1" && udevadm control --reload-rules || exit 1
+                shift
+                # (the JSON plugins'"'"' fans: back to automatic, their files back to root; each line checked as above)
+                for x in "$@"; do
+                    n=${x%%|*}; r=${x#*|}; a=${r%%|*}; r=${r#*|}; m=${r%%|*}; v=${r#*|}
+                    case "$n" in ""|*[!A-Za-z0-9_-]*) exit 1 ;; esac
+                    case "$a" in [0-9]) ;; *) exit 1 ;; esac
+                    case "$m|$v" in *[!A-Za-z0-9_,\|]*|*\|) exit 1 ;; esac
+                    for h in /sys/class/hwmon/hwmon*; do
+                        [ "$(cat "$h/name" 2>/dev/null)" = "$n" ] || continue
+                        for f in $(printf "%s" "$m" | tr , " "); do [ -e "$h/$f" ] && { echo "$a" > "$h/$f"; chown 0 "$h/$f" || exit 1; }; done
+                        for f in $(printf "%s" "$v" | tr , " "); do [ -e "$h/$f" ] && { chown 0 "$h/$f" || exit 1; }; done
+                    done
+                done
                 for h in /sys/class/hwmon/hwmon*; do
                     case "$(cat "$h/name" 2>/dev/null)" in
                         hp) [ -e "$h/pwm1_enable" ] && { echo 2 > "$h/pwm1_enable"; chown 0 "$h/pwm1" "$h/pwm2" "$h/pwm1_enable" || exit 1; } ;;
@@ -405,7 +453,7 @@ case "${1:-}" in
                     esac
                 done
                 e=/sys/devices/platform/msi-ec/cooler_boost
-                if [ -e "$e" ]; then echo off > "$e"; chown 0 "$e" || exit 1; fi' sh "$rule" ;;
+                if [ -e "$e" ]; then echo off > "$e"; chown 0 "$e" || exit 1; fi' sh "$rule" "$@" ;;
             *) usage_error "Usage: solwind fan-permission [off]" "Kullanım: solwind fan-permission [off]" ;;
         esac ;;
     report)

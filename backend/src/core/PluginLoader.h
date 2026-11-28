@@ -23,7 +23,7 @@ class SolwindPlugin;
 // another SDK (its "sdk": the Solwind version and a hash of the SDK headers, SOLWIND_SDK_ID), a link, a file another
 // user could change, or one in a folder (up to the plugin folder) another user could change (writable by group /
 // others, or owned by someone else than you or root). A plugin turned off by `solwind plugin disable` (a file
-// <plugin>.disabled next to it) isn't opened at all.
+// <plugin>.disabled next to it) isn't opened at all. <plugin>.testing (solwind plugin test) marks one the user tries.
 class PluginLoader
 {
 public:
@@ -32,6 +32,9 @@ public:
         QString format = QStringLiteral("so");   // "so" (a C++ plugin) | "json"
         int priority = 100;
         bool used = false;                 // its fan plugin drives the fans (only one does) / it has keyboard plugins
+        // `solwind plugin test` made a marker <plugin>.testing next to it: an Untested fan plugin may write (the user
+        // tries it on this laptop and watches the fans)
+        bool testing = false;
         SolwindPlugin *instance = nullptr;
     };
     struct Failure { QString file, why; };
@@ -51,7 +54,7 @@ public:
     FanPlugin *createFan(const PluginHost &host, QObject *parent, QString *id);
 
 private:
-    void loadJson(const QString &file, const QString &id, QStringList &seen);
+    void loadJson(const QString &file, const QString &id, QStringList &seen, bool testing);
     QList<Plugin> m_plugins;
     QList<Failure> m_failures;
     QStringList m_turnedOff;

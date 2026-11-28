@@ -45,6 +45,7 @@ Start and stop:
 solwind start                                   # the service alone, no window
 systemctl --user enable --now solwind.service   # or: start it at every login
 solwind quit                                    # quits; the fans go back to automatic first
+solwind restart                                 # after installing or changing a plugin
 solwind log -f                                  # its log
 ```
 
@@ -63,6 +64,10 @@ what it offers: a solwindd without that property is API 1 (Solwind 1.0.0). The "
 what came in which version, so you can check for a feature instead of a Solwind version.
 
 ## First calls
+
+> **Sensors are read only while someone needs them.** A client that shows temperatures calls `Watch("fans")` on
+> `/solwind` first (`busctl --user call solwind.Daemon /solwind solwind.Daemon Watch s fans`); otherwise `Cpu`, `Gpu`
+> and `Readings` stay where they were. It is forgotten by itself when your program's D-Bus connection closes.
 
 ```sh
 # read
@@ -111,6 +116,8 @@ can't be turned on now.
 A client can't turn it off.
 
 **What a fan plugin can do**: `Plugin` is its id (`""` = none installed: every change is refused, with that reason).
+`Trust` says whether it writes at all: `writeTested` and `testing` (an untested plugin the user tries on this laptop,
+`solwind plugin test`) write; `untested` and `readOnly` only read, and a change is refused, saying so.
 `CanSetSpeeds` false means only Auto and max fan (no Fixed, Curve or profiles). `ReadOnly` / `Running` say whether it
 takes speeds now; when a change is refused, the error message says why in the user's language (for example the
 missing write permission and the command that gives it).

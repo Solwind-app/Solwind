@@ -59,6 +59,9 @@ struct JsonFanSpec {
     QString temperature = QStringLiteral("cpu");
     QString configId;
     bool conflictsNbfc = false, firmwareTakesOver = false;
+    bool testing = false;                  // (not from the file) the user tries an untested plugin: solwind plugin test
+    // It writes: trusted to, or untested and being tested on this laptop (FanController::canWrite is the same rule)
+    bool mayWrite() const { return trust == FanPlugin::Trust::WriteTested || (testing && trust == FanPlugin::Trust::Untested); }
     bool sharedMode() const { return !modeFile.contains(QLatin1String("{n}")); }
     QString modeOf(int fan) const { QString f = modeFile; return f.replace(QLatin1String("{n}"), QString::number(fan + 1)); }
 };
@@ -72,6 +75,7 @@ public:
     static std::unique_ptr<JsonPlugin> parse(const QByteArray &json, const QString &id, QString *error);
     const Meta &meta() const { return m_meta; }
     const JsonFanSpec &fanSpec() const { return m_fan; }
+    void setTesting() { m_fan.testing = true; }
     FanPlugin *createFan(const PluginHost &host, QObject *parent) override;
     QList<const KeyboardPlugin *> keyboardPlugins() const override;
 

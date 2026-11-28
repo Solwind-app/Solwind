@@ -92,7 +92,8 @@ void PluginLoader::load(const QStringList &folders)
                 if (dir == root) break;
             }
             if (!why.isEmpty()) { m_failures.append({ file, why }); continue; }
-            if (json) { loadJson(file, QDir(root).relativeFilePath(base), seen); continue; }
+            const bool testing = QFileInfo::exists(base + u".testing"_s);
+            if (json) { loadJson(file, QDir(root).relativeFilePath(base), seen, testing); continue; }
             auto *loader = new QPluginLoader(file);
             const QJsonObject meta = loader->metaData();
             if (meta.value(u"IID"_s).toString() != QLatin1String(SolwindPlugin_iid)) {
@@ -111,6 +112,7 @@ void PluginLoader::load(const QStringList &folders)
             p.description = md.value(u"description"_s).toString();
             p.priority = md.value(u"priority"_s).toInt(100);
             p.file = file;
+            p.testing = testing;
             if (p.id.isEmpty() || (p.kind != u"fan"_s && p.kind != u"keyboard"_s)) {
                 m_failures.append({ file, u"no id or kind in its metadata"_s });
                 delete loader;
@@ -144,7 +146,7 @@ void PluginLoader::load(const QStringList &folders)
 }
 
 // A JSON plugin: read and checked whole (JsonPlugin::parse) before anything of it is used
-void PluginLoader::loadJson(const QString &file, const QString &id, QStringList &seen)
+void PluginLoader::loadJson(const QString &file, const QString &id, QStringList &seen, bool testing)
 {
     QFile f(file);
     if (!f.open(QIODevice::ReadOnly)) { m_failures.append({ file, f.errorString() }); return; }
@@ -165,6 +167,8 @@ void PluginLoader::loadJson(const QString &file, const QString &id, QStringList 
     p.priority = m.priority;
     p.file = file;
     p.format = u"json"_s;
+    p.testing = testing;
+    if (testing) j->setTesting();
     p.instance = j.get();
     seen << p.id;
     m_json.push_back(std::move(j));

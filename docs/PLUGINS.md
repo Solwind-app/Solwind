@@ -34,12 +34,14 @@ Every fan plugin says how far it was tried:
 
 | `trust` | solwindd |
 |---|---|
-| `readOnly` | only reads (temperatures, speeds); every change is refused |
-| `untested` | only reads, like `readOnly`: the plugin is finished, but nobody ran it on real hardware yet |
+| `readOnly` | only reads (temperatures, speeds); every change is refused, saying so |
+| `untested` | only reads, like `readOnly`: the plugin is finished, but nobody ran it on real hardware yet. A change is refused with how to test it. On your own laptop, `solwind plugin test <id>` lets it write while you test it |
 | `writeTested` | writes. Only for a plugin someone ran on that hardware and watched: the speeds took, automatic came back, the RPM followed |
 
-Don't mark a plugin `writeTested` for a laptop you haven't tested it on. A plugin goes into the catalog as `untested`
-until someone with the hardware reports back.
+Don't mark a plugin `writeTested` for a laptop you haven't tested it on; testing it is what `solwind plugin test` is
+for: it leaves the file as it is, asks you first, and solwindd says at every start (log and notification) that an
+untested plugin drives your fans, until `solwind plugin test <id> off`. Clients see it as `Trust` = `testing` on
+`/solwind/Fans`. A plugin goes into the catalog as `untested` until someone with the hardware reports back.
 
 ## JSON plugins
 
@@ -144,7 +146,7 @@ More in [`examples/plugins/`](examples/plugins/). A test reads every file there,
    ```sh
    mkdir -p ~/.local/share/solwind/plugins/ASUS
    cp asus-fan.plugin.json ~/.local/share/solwind/plugins/ASUS/
-   solwind quit; solwind start
+   solwind restart
    busctl --user get-property --json=pretty solwind.Daemon /solwind solwind.Daemon PluginFailures
    solwind status
    ```
@@ -152,16 +154,11 @@ More in [`examples/plugins/`](examples/plugins/). A test reads every file there,
    Or from a folder laid out like the plugin repository (`<folder>/ASUS/asus-fan/asus-fan.plugin.json`):
    `solwind plugin install --source <folder> ASUS/asus-fan` checks it the way solwindd will and copies it.
 
-2. **Write permission.** Driver files in `/sys` belong to root. Until a udev rule gives them to you, solwindd only
-   reads and a change says which files need the permission. A rule for one user (put your user id for `1000`), in
-   `/etc/udev/rules.d/92-solwind-<name>.rules`:
-
-   ```
-   SUBSYSTEM=="hwmon", ACTION=="add|change", ATTR{name}=="hp", TEST=="pwm1_enable", RUN+="/bin/chown 1000 /sys%p/pwm1 /sys%p/pwm2 /sys%p/pwm1_enable"
-   ```
-
-   then `sudo udevadm control --reload-rules && sudo udevadm trigger --action=change --subsystem-match=hwmon`.
-   Removing the file and running the same commands takes it back (after a reboot the files are root's again).
+2. **Write permission.** Driver files in `/sys` belong to root. Until you get the permission, solwindd only reads and
+   a change says which files need it. `solwind fan-permission` gives it (it asks for your password): one udev rule
+   for your user, with the mode and speed files of every installed JSON fan plugin (and the HP and MSI ones). Run it
+   again after installing another plugin. `solwind fan-permission off` (with solwindd quit) puts the fans back to
+   automatic and the files back to root.
 
 3. **Without touching real fans**, against a fake `/sys`, on a D-Bus session of its own (so it doesn't meet your
    running solwindd), with its own settings and runtime folders. In a Solwind checkout:
@@ -170,8 +167,8 @@ More in [`examples/plugins/`](examples/plugins/). A test reads every file there,
    f=/tmp/fake; h=$f/sys/sys/class/hwmon/hwmon3
    mkdir -p $h $f/plugins/HP $f/config $f/run $f/nbfc
    echo hp > $h/name; echo 2 > $h/pwm1_enable; echo 0 > $h/pwm1; echo 0 > $h/pwm2
-   # the example above, with "trust": "writeTested" for this try only
-   sed 's/"untested"/"writeTested"/' docs/examples/plugins/HP/hp-wmi-fan.plugin.json > $f/plugins/HP/hp-wmi-fan.plugin.json
+   cp docs/examples/plugins/HP/hp-wmi-fan.plugin.json $f/plugins/HP/
+   touch $f/plugins/HP/hp-wmi-fan.testing         # what `solwind plugin test` makes: the untested plugin may write
    dbus-run-session -- sh -c "env SOLWIND_SYS=$f/sys SOLWIND_PLUGIN_PATH=$f/plugins XDG_CONFIG_HOME=$f/config \
        SOLWIND_RUNTIME_DIR=$f/run SOLWIND_NBFC_ROOT=$f/nbfc /usr/local/lib/solwind/solwindd 2>/dev/null & sleep 2;
        busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2 mode i 1 fixed d 0.6; sleep 1;
@@ -183,9 +180,10 @@ More in [`examples/plugins/`](examples/plugins/). A test reads every file there,
    no CPU temperature, so after 15 seconds the safety rule would run the fan at full speed: the try is shorter.)
 
 4. **On the real laptop**, plugged in, with something to watch the temperature and RPM (`sensors`, `watch -n1 cat
-   /sys/class/hwmon/hwmon*/fan*_input`): a fixed low speed, a fixed high one, Auto, `solwind quit` (back to automatic?),
-   and a crash: `kill -KILL $(pidof solwindd)` (the service's hand-back puts them back to automatic within seconds).
-   Only then is it `writeTested`, and only for what you tried it on.
+   /sys/class/hwmon/hwmon*/fan*_input`): `solwind plugin test <id>` and `solwind restart`, then a fixed low speed, a
+   fixed high one, Auto, `solwind quit` (back to automatic?), and a crash: `kill -KILL $(pidof solwindd)` (the
+   service's hand-back puts them back to automatic within seconds). `solwind plugin test <id> off` when you are done.
+   If everything did what it should, send it with what you saw: then it can be `writeTested`, for what you tried it on.
 
 ## C++ plugins
 

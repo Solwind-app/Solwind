@@ -114,6 +114,17 @@ int main(int argc, char **argv)
     fans.gpuTemp = [&] { return sensors.state().gpu(); };
     fans.cpuTemp = [&] { return sensors.state().cpu(); };
     fans.setSafety(std::isfinite(settings.safety()) ? settings.safety() : 90);
+    // A fan plugin nobody tested on hardware, which the user tries on this laptop (solwind plugin test): it writes, and
+    // that is said at every start, in the log and as a notification
+    for (const PluginLoader::Plugin &p : plugins.plugins()) {
+        if (p.id != fanPluginId || !p.testing || fan.trust() != FanPlugin::Trust::Untested) continue;
+        fans.setTesting(true);
+        std::fprintf(stderr, "solwindd: TESTING the untested fan plugin %s: it writes to the fans. Watch the temperatures; "
+                             "solwind plugin test %s off ends it\n", qPrintable(p.id), qPrintable(p.id));
+        notifier.send(i18n.t(u"Testing a fan plugin"_s),
+                      i18n.t(u"%1 hasn't been tested on hardware and now drives your fans. Watch the temperatures and the fan speeds; to stop: solwind plugin test %1 off"_s).arg(p.id),
+                      Notifier::Normal, u"dialog-warning"_s, true);
+    }
     FanState fanState(fan, fans, settings, i18n, notifier);
     Alerts alerts(fan, fans, i18n, notifier);
     alerts.sensorCpu = [&] { return sensors.state().cpu(); };

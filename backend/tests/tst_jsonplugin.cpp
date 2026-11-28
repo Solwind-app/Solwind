@@ -285,6 +285,22 @@ private slots:
         load(tested, u"Test/perfan"_s);
         QCOMPARE(p->handBackCommand().mid(4), (QStringList{ hw + u"/pwm1_enable"_s, hw + u"/pwm2_enable"_s }));
     }
+    // Tested on this laptop (solwind plugin test): like a writeTested one, a manual mode left behind goes back, and the
+    // hand-back is recorded
+    void testingMayWrite()
+    {
+        world("it87");
+        put(hw + u"/pwm1_enable"_s, "1");
+        QString why;
+        spec = JsonPlugin::parse(perFan, u"Test/perfan"_s, &why);
+        QVERIFY(spec);
+        spec->setTesting();
+        p.reset(spec->createFan(*host, nullptr));
+        p->start();
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(p->handBackCommand().size(), 6);
+        QCOMPARE(p->trust(), FanPlugin::Trust::Untested);           // (the core decides it may write: FanController)
+    }
     // An untested plugin leaves a manual mode alone at start (it may be another program's)
     void untestedLeavesManualAlone()
     {

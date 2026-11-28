@@ -33,7 +33,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 | `SavedLanguage` | s | The saved choice: `tr`, `en`, or `""` (the system's) |
 | `NotifyEnabled`, `NotifyProfile` | b | Notifications on; notify when a profile is changed from a terminal or keybind |
 | `TrayEnabled` | b | The window app shows a tray icon |
-| `Plugins` | aa{sv} | The plugins solwindd loaded at start: `id` (`HP/hp-wmi-keyboard` ...), `brand`, `module`, `kind` (`fan` or `keyboard`), `version`, `description`, `file`, `format` (`so` a C++ plugin, `json` a [JSON plugin](PLUGINS.md); API 2), `used` (it drives the fans - only one fan plugin does - or it has keyboard lights to offer) |
+| `Plugins` | aa{sv} | The plugins solwindd loaded at start: `id` (`HP/hp-wmi-keyboard` ...), `brand`, `module`, `kind` (`fan` or `keyboard`), `version`, `description`, `file`, `format` (`so` a C++ plugin, `json` a [JSON plugin](PLUGINS.md); API 2), `testing` (API 2: `solwind plugin test` marks it), `used` (it drives the fans - only one fan plugin does - or it has keyboard lights to offer) |
 | `PluginFailures` | aa{sv} | Plugin files it didn't load: `file`, `why` (built for another Solwind, others could change it, a link, ...) |
 
 | Method | Arguments → answer | |
@@ -53,6 +53,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 |---|---|---|
 | `Plugin` | s | The fan plugin's id (`NBFC/nbfc`); `""` = none is installed |
 | `CanSetSpeeds` | b | False: the fan plugin only does automatic and max fan (no Fixed, Curve or fan profiles) |
+| `Trust` | s | (API 2) `writeTested`, `testing` (untested, being tried on this laptop: `solwind plugin test`): it writes; `untested`, `readOnly`: it only reads, and `SetFan`, `SetGlobal`, `SetGlobalOn`, `ApplyProfile`, `SetBoost` are refused with `solwind.Error.Failed`; `""` no fan plugin |
 | `HasService` | b | It has a service and configs (NBFC) |
 | `Running`, `ReadOnly` | b | The fan driver (or NBFC's service) answers; it takes no speeds now (NBFC's read-only mode, no write permission, ...) |
 | `Temp` | d | The fan driver's own temperature (°C) |
@@ -163,4 +164,4 @@ busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2
 | ApiVersion | Solwind | Changes |
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
-| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` in `Plugins`; the `HandedBack` signal; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
+| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
