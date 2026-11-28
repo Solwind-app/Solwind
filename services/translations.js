@@ -384,6 +384,7 @@ var dict = {
         "The NBFC service is running and drives these fans too. Stop it first: sudo nbfc stop": "NBFC servisi çalışıyor ve bu fanları o da sürüyor. Önce durdur: sudo nbfc stop",
         "Solwind can't write the fan speed yet. In a terminal: solwind fan-permission": "Solwind fan hızını henüz yazamıyor. Terminalde: solwind fan-permission",
         "No such fan": "Böyle bir fan yok",
+        "Only if %1 says it is untested does this change anything: solwindd's log says whether it is being tested.": "Bu sadece %1 kendini test edilmemiş olarak bildiriyorsa bir şey değiştirir: denenip denenmediğini solwindd'nin günlüğü söyler.",
         "The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind plugin test %1": "%1 fan eklentisi henüz donanımda test edilmedi, bu yüzden Solwind fanları sadece okuyor. Bu laptopta denemek için: solwind plugin test %1",
         "The fan plugin %1 only reads the fans": "%1 fan eklentisi fanları sadece okuyor",
         "Testing a fan plugin": "Bir fan eklentisi deneniyor",

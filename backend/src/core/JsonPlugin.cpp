@@ -182,6 +182,9 @@ std::unique_ptr<JsonPlugin> JsonPlugin::parse(const QByteArray &json, const QStr
     const QJsonObject mode = r.object(f, u"mode"_s, w, true);
     r.only(mode, { u"file"_s, u"manual"_s, u"auto"_s }, u"fan.mode"_s);
     s.modeFile = r.file(r.str(mode, u"file"_s, u"fan.mode"_s, true), u"fan.mode.file"_s, true);
+    // Only the hwmon fan files (Documentation/hwmon/sysfs-interface): what solwind fan-permission gives, nothing else
+    static const QRegularExpression modeRe(u"^pwm([1-9][0-9]?|\\{n\\})_enable$"_s), speedRe(u"^(pwm[1-9][0-9]?|fan[1-9][0-9]?_target)$"_s);
+    if (r.ok && !modeRe.match(s.modeFile).hasMatch()) r.fail(u"fan.mode: \"file\" must be pwm<N>_enable or pwm{n}_enable"_s);
     s.manual = r.integer(mode, u"manual"_s, u"fan.mode"_s, 0, 9, std::nullopt);
     s.autoValue = r.integer(mode, u"auto"_s, u"fan.mode"_s, 0, 9, std::nullopt);
     if (r.ok && s.manual == s.autoValue) r.fail(u"fan.mode: \"manual\" and \"auto\" must differ"_s);
@@ -194,9 +197,8 @@ std::unique_ptr<JsonPlugin> JsonPlugin::parse(const QByteArray &json, const QStr
         if (!x.isObject()) { r.fail(u"fan.fans: every fan is an object"_s); break; }
         r.only(fo, { u"name"_s, u"pwm"_s }, u"fan.fans"_s);
         JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.file(r.str(fo, u"pwm"_s, u"fan.fans"_s, true), u"fan.fans.pwm"_s) };
-        // A speed goes only into a speed file: never a mode file (or any *_enable)
-        if (r.ok && (one.pwm.endsWith(u"_enable"_s) || one.pwm == s.modeOf(int(s.fans.size())) || one.pwm == s.modeFile))
-            r.fail(u"fan.fans: \"%1\" is a mode file, not a speed file"_s.arg(one.pwm));
+        if (r.ok && !speedRe.match(one.pwm).hasMatch())
+            r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N> or fan<N>_target)"_s.arg(one.pwm));
         if (r.ok && (one.name.isEmpty() || one.name.size() > 32)) r.fail(u"fan.fans: a fan's \"name\" has 1 to 32 characters"_s);
         s.fans << one;
     }

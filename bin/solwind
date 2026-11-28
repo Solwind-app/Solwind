@@ -61,7 +61,7 @@ Kullanım: solwind [komut]
 
   (komutsuz) | open  Pencereyi aç; Solwind çalışmıyorsa önce arka plan servisini (solwindd) başlatır
   start              Sadece arka plan servisini başlat (pencere yok; Quickshell gerekmez)
-  restart            Arka plan servisini yeniden başlat (eklenti kurduktan ya da değiştirdikten sonra)
+  restart            Arka plan servisini yeniden başlat (eklenti kurduktan ya da değiştirdikten sonra; pencere kapanır)
   hide | toggle      Pencereyi gizle / aç-kapat
   log [-f]           Arka plan servisinin günlüğü; -f canlı izler
   status             Fanlar, sıcaklıklar, aktif profil
@@ -104,7 +104,7 @@ Usage: solwind [command]
 
   (no command) | open Open the window; if Solwind isn't running, its background service (solwindd) is started first
   start              Start only the background service (no window; Quickshell isn't needed)
-  restart            Restart the background service (after installing or changing a plugin)
+  restart            Restart the background service (after installing or changing a plugin; the window closes)
   hide | toggle      Hide / show-or-hide the window
   log [-f]           The background service's log; -f follows it
   status             Fans, temperatures, active profile
@@ -395,9 +395,15 @@ case "${1:-}" in
         # user who authenticated (no silent permissions: nothing runs this but you). Any program of yours can then set
         # the fan speed. A plugin installed later needs it run again.
         rule=/etc/udev/rules.d/91-solwind-fans.rules
-        # (and the files of the JSON fan plugins installed now, as solwind-plugin reads them: checked again as root)
+        # (and the fan files of the JSON fan plugins installed now, as solwind-plugin reads them: checked again as root,
+        # and shown first)
         jsonfans=""
         [ -x "$lib/solwind-plugin" ] && jsonfans=$("$lib/solwind-plugin" --catalog "$dir/plugin-catalog.json" fan-files 2>/dev/null)
+        if [ -n "$jsonfans" ] && [ -z "${2:-}" ]; then
+            t "Also for the fans of these JSON plugins (hwmon name | auto value | mode files | speed files):" \
+              "Şu JSON eklentilerinin fanları için de (hwmon adı | otomatik değeri | mod dosyaları | hız dosyaları):"
+            printf '  %s\n' $jsonfans
+        fi
         set -f; IFS='
 '
         # shellcheck disable=SC2086
@@ -405,20 +411,29 @@ case "${1:-}" in
         unset IFS; set +f
         case "${2:-}" in
             "") shift 2; exec pkexec sh -c 'uid=$PKEXEC_UID; case "$uid" in ""|*[!0-9]*) echo "unknown user" >&2; exit 1 ;; esac
-                rule=$1
+                rule=$1; shift
+                # A line of solwind-plugin fan-files, checked here as root: a hwmon name, the auto digit, and only the
+                # hwmon fan files (pwm<N>_enable modes; pwm<N> / fan<N>_target speeds). Sets n a m v.
+                ok() {
+                    n=${1%%|*}; r=${1#*|}; a=${r%%|*}; r=${r#*|}; m=${r%%|*}; v=${r#*|}
+                    case "$n" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
+                    case "$a" in [0-9]) ;; *) return 1 ;; esac
+                    [ -n "$m" ] && [ -n "$v" ] || return 1
+                    # (letters, digits, _ and commas only: nothing a shell would expand when they are split below)
+                    case "$m$v" in *[!A-Za-z0-9_,]*) return 1 ;; esac
+                    for f in $(printf "%s" "$m" | tr , " "); do case "$f" in pwm[1-9]_enable|pwm[1-9][0-9]_enable) ;; *) return 1 ;; esac; done
+                    for f in $(printf "%s" "$v" | tr , " "); do case "$f" in pwm[1-9]|pwm[1-9][0-9]|fan[1-9]_target|fan[1-9][0-9]_target) ;; *) return 1 ;; esac; done
+                }
+                for x in "$@"; do ok "$x" || { echo "solwind: not a fan plugin line: $x" >&2; exit 1; }; done
                 { printf "# Solwind: lets one user set the speed of the hp-wmi, MSI and JSON plugins'"'"' fans. Remove it: solwind fan-permission off\n"
                   printf "SUBSYSTEM==\"hwmon\", ACTION==\"add|change\", ATTR{name}==\"hp\", TEST==\"pwm1_enable\", RUN+=\"/bin/chown %s /sys%%p/pwm1 /sys%%p/pwm2 /sys%%p/pwm1_enable\"\n" "$uid"
                   printf "SUBSYSTEM==\"hwmon\", ACTION==\"add|change\", ATTR{name}==\"msi_wmi_platform\", TEST==\"pwm1_auto_point1_pwm\", RUN+=\"/bin/sh -c '"'"'chown %s /sys%%p/pwm[12]_enable /sys%%p/pwm[12]_auto_point*_pwm'"'"'\"\n" "$uid"
                   printf "SUBSYSTEM==\"platform\", ACTION==\"add|bind|change\", KERNEL==\"msi-ec\", TEST==\"cooler_boost\", RUN+=\"/bin/chown %s /sys%%p/cooler_boost\"\n" "$uid"
-                shift
-                for x in "$@"; do
-                    n=${x%%|*}; r=${x#*|}; a=${r%%|*}; r=${r#*|}; m=${r%%|*}; v=${r#*|}
-                    case "$n" in ""|*[!A-Za-z0-9_-]*) echo "bad plugin line" >&2; rm -f "$rule.new"; exit 1 ;; esac
-                    case "$a" in [0-9]) ;; *) echo "bad plugin line" >&2; rm -f "$rule.new"; exit 1 ;; esac
-                    case "$m|$v" in *[!A-Za-z0-9_,\|]*|*\|) echo "bad plugin line" >&2; rm -f "$rule.new"; exit 1 ;; esac
-                    p=""; for f in $(printf "%s,%s" "$m" "$v" | tr , " "); do p="$p /sys%p/$f"; done
-                    printf "SUBSYSTEM==\"hwmon\", ACTION==\"add|change\", ATTR{name}==\"%s\", TEST==\"%s\", RUN+=\"/bin/chown %s%s\"\n" "$n" "${m%%,*}" "$uid" "$p"
-                done
+                  for x in "$@"; do
+                      ok "$x"
+                      p=""; for f in $(printf "%s,%s" "$m" "$v" | tr , " "); do p="$p /sys%p/$f"; done
+                      printf "SUBSYSTEM==\"hwmon\", ACTION==\"add|change\", ATTR{name}==\"%s\", TEST==\"%s\", RUN+=\"/bin/chown %s%s\"\n" "$n" "${m%%,*}" "$uid" "$p"
+                  done
                 } > "$rule.new" && chmod 644 "$rule.new" && mv "$rule.new" "$rule" && udevadm control --reload-rules &&
                 udevadm trigger --action=change --subsystem-match=hwmon --attr-match=name=hp &&
                 udevadm trigger --action=change --subsystem-match=hwmon --attr-match=name=msi_wmi_platform &&
@@ -426,34 +441,44 @@ case "${1:-}" in
                 for x in "$@"; do udevadm trigger --action=change --subsystem-match=hwmon --attr-match=name="${x%%|*}" || exit 1; done &&
                 udevadm settle' sh "$rule" "$@" ;;
             # (automatic first: without the permission nothing else could hand the fans back. Not while solwindd runs:
-            # it has to put its curves away itself)
+            # it has to put its curves away itself. A JSON line that fails doesn't stop the others: said at the end)
             off) if pgrep -x -u "$(id -u)" solwindd >/dev/null; then
                     usage_error "solwind fan-permission off: quit first: solwind quit" "solwind fan-permission off: önce kapat: solwind quit"
                  fi
                  shift 2
                  exec pkexec sh -c 'rm -f "$1" && udevadm control --reload-rules || exit 1
                 shift
-                # (the JSON plugins'"'"' fans: back to automatic, their files back to root; each line checked as above)
-                for x in "$@"; do
-                    n=${x%%|*}; r=${x#*|}; a=${r%%|*}; r=${r#*|}; m=${r%%|*}; v=${r#*|}
-                    case "$n" in ""|*[!A-Za-z0-9_-]*) exit 1 ;; esac
-                    case "$a" in [0-9]) ;; *) exit 1 ;; esac
-                    case "$m|$v" in *[!A-Za-z0-9_,\|]*|*\|) exit 1 ;; esac
-                    for h in /sys/class/hwmon/hwmon*; do
-                        [ "$(cat "$h/name" 2>/dev/null)" = "$n" ] || continue
-                        for f in $(printf "%s" "$m" | tr , " "); do [ -e "$h/$f" ] && { echo "$a" > "$h/$f"; chown 0 "$h/$f" || exit 1; }; done
-                        for f in $(printf "%s" "$v" | tr , " "); do [ -e "$h/$f" ] && { chown 0 "$h/$f" || exit 1; }; done
-                    done
-                done
+                rc=0
                 for h in /sys/class/hwmon/hwmon*; do
                     case "$(cat "$h/name" 2>/dev/null)" in
-                        hp) [ -e "$h/pwm1_enable" ] && { echo 2 > "$h/pwm1_enable"; chown 0 "$h/pwm1" "$h/pwm2" "$h/pwm1_enable" || exit 1; } ;;
-                        msi_wmi_platform) for f in "$h"/pwm[12]_enable; do [ -e "$f" ] && { echo 2 > "$f"; chown 0 "$f" || exit 1; }; done
-                            for f in "$h"/pwm[12]_auto_point*_pwm; do [ -e "$f" ] && { chown 0 "$f" || exit 1; }; done ;;
+                        hp) [ -e "$h/pwm1_enable" ] && { echo 2 > "$h/pwm1_enable"; chown 0 "$h/pwm1" "$h/pwm2" "$h/pwm1_enable" || rc=1; } ;;
+                        msi_wmi_platform) for f in "$h"/pwm[12]_enable; do [ -e "$f" ] && { echo 2 > "$f"; chown 0 "$f" || rc=1; }; done
+                            for f in "$h"/pwm[12]_auto_point*_pwm; do [ -e "$f" ] && { chown 0 "$f" || rc=1; }; done ;;
                     esac
                 done
                 e=/sys/devices/platform/msi-ec/cooler_boost
-                if [ -e "$e" ]; then echo off > "$e"; chown 0 "$e" || exit 1; fi' sh "$rule" "$@" ;;
+                if [ -e "$e" ]; then echo off > "$e"; chown 0 "$e" || rc=1; fi
+                # A line of solwind-plugin fan-files, checked here as root: a hwmon name, the auto digit, and only the
+                # hwmon fan files (pwm<N>_enable modes; pwm<N> / fan<N>_target speeds). Sets n a m v.
+                ok() {
+                    n=${1%%|*}; r=${1#*|}; a=${r%%|*}; r=${r#*|}; m=${r%%|*}; v=${r#*|}
+                    case "$n" in ""|*[!A-Za-z0-9_-]*) return 1 ;; esac
+                    case "$a" in [0-9]) ;; *) return 1 ;; esac
+                    [ -n "$m" ] && [ -n "$v" ] || return 1
+                    # (letters, digits, _ and commas only: nothing a shell would expand when they are split below)
+                    case "$m$v" in *[!A-Za-z0-9_,]*) return 1 ;; esac
+                    for f in $(printf "%s" "$m" | tr , " "); do case "$f" in pwm[1-9]_enable|pwm[1-9][0-9]_enable) ;; *) return 1 ;; esac; done
+                    for f in $(printf "%s" "$v" | tr , " "); do case "$f" in pwm[1-9]|pwm[1-9][0-9]|fan[1-9]_target|fan[1-9][0-9]_target) ;; *) return 1 ;; esac; done
+                }
+                for x in "$@"; do
+                    ok "$x" || { echo "solwind: not a fan plugin line: $x" >&2; rc=1; continue; }
+                    for h in /sys/class/hwmon/hwmon*; do
+                        [ "$(cat "$h/name" 2>/dev/null)" = "$n" ] || continue
+                        for f in $(printf "%s" "$m" | tr , " "); do [ -e "$h/$f" ] && { echo "$a" > "$h/$f"; chown 0 "$h/$f" || rc=1; }; done
+                        for f in $(printf "%s" "$v" | tr , " "); do [ -e "$h/$f" ] && { chown 0 "$h/$f" || rc=1; }; done
+                    done
+                done
+                exit $rc' sh "$rule" "$@" ;;
             *) usage_error "Usage: solwind fan-permission [off]" "Kullanım: solwind fan-permission [off]" ;;
         esac ;;
     report)

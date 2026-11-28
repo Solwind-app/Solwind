@@ -40,7 +40,8 @@ Every fan plugin says how far it was tried:
 
 Don't mark a plugin `writeTested` for a laptop you haven't tested it on; testing it is what `solwind plugin test` is
 for: it leaves the file as it is, asks you first, and solwindd says at every start (log and notification) that an
-untested plugin drives your fans, until `solwind plugin test <id> off`. Clients see it as `Trust` = `testing` on
+untested plugin drives your fans, until `solwind plugin test <id> off` (or a new version of it is installed: that one
+is untested again). A C++ plugin is tested this way only if it has a hand-back for a crash. Clients see it as `Trust` = `testing` on
 `/solwind/Fans`. A plugin goes into the catalog as `untested` until someone with the hardware reports back.
 
 ## JSON plugins
@@ -90,9 +91,9 @@ Every field:
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only on laptops whose `/sys/class/dmi/id/<field>` is one of the values (`sys_vendor`, `product_name`, `board_name`, ...). Every field listed must match |
 | `fan.hwmon.name` | required | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
 | `fan.hwmon.files` | | more files the driver must have; the mode and pwm files are required anyway |
-| `fan.mode.file` | required | the file that switches between manual and automatic. With `{n}` in it (`pwm{n}_enable`) every fan has its own (`{n}` = 1, 2, ...); without, one file switches all fans |
+| `fan.mode.file` | required | the file that switches between manual and automatic: `pwm<N>_enable`, or `pwm{n}_enable` if every fan has its own (`{n}` = 1, 2, ...); with a fixed number, one file switches all fans |
 | `fan.mode.manual`, `fan.mode.auto` | required | the values (0–9) for manual and automatic |
-| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the file with its speed; never a mode file or a `*_enable`) |
+| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the file with its speed: `pwm<N>` or `fan<N>_target`, the kernel's hwmon fan files; nothing else can be written) |
 | `fan.pwmMax` | | the speed file's top value (default 255) |
 | `fan.minPercent` | required | 0–100: a speed is never written below this. Find out the lowest speed your fans really run at; `0` only if 0 is safe on this driver |
 | `fan.temperature` | | `cpu` (coretemp / k10temp, the default) or a file in the driver's folder (millidegrees) |
@@ -156,8 +157,9 @@ More in [`examples/plugins/`](examples/plugins/). A test reads every file there,
 
 2. **Write permission.** Driver files in `/sys` belong to root. Until you get the permission, solwindd only reads and
    a change says which files need it. `solwind fan-permission` gives it (it asks for your password): one udev rule
-   for your user, with the mode and speed files of every installed JSON fan plugin (and the HP and MSI ones). Run it
-   again after installing another plugin. `solwind fan-permission off` (with solwindd quit) puts the fans back to
+   for your user, with the mode and speed files of every installed JSON fan plugin, also an untested one (and the HP
+   and MSI ones). It lists them before asking for the password; only hwmon fan files are ever given. Run it again
+   after installing another plugin. `solwind fan-permission off` (with solwindd quit) puts the fans back to
    automatic and the files back to root.
 
 3. **Without touching real fans**, against a fake `/sys`, on a D-Bus session of its own (so it doesn't meet your

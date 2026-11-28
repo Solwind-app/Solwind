@@ -117,7 +117,16 @@ int main(int argc, char **argv)
     // A fan plugin nobody tested on hardware, which the user tries on this laptop (solwind plugin test): it writes, and
     // that is said at every start, in the log and as a notification
     for (const PluginLoader::Plugin &p : plugins.plugins()) {
-        if (p.id != fanPluginId || !p.testing || fan.trust() != FanPlugin::Trust::Untested) continue;
+        if (p.id != fanPluginId || !p.testing) continue;
+        if (fan.trust() != FanPlugin::Trust::Untested) {
+            std::fprintf(stderr, "solwindd: %s is marked for testing, but it isn't an untested plugin: the mark changes nothing\n", qPrintable(p.id));
+            continue;
+        }
+        // Writing needs a way to give the fans back after a crash; a plugin without one is never tested this way
+        if (fan.handBackCommand().isEmpty()) {
+            std::fprintf(stderr, "solwindd: %s is marked for testing, but it has no hand-back after a crash: it only reads\n", qPrintable(p.id));
+            continue;
+        }
         fans.setTesting(true);
         std::fprintf(stderr, "solwindd: TESTING the untested fan plugin %s: it writes to the fans. Watch the temperatures; "
                              "solwind plugin test %s off ends it\n", qPrintable(p.id), qPrintable(p.id));

@@ -561,6 +561,8 @@ private slots:
         QCOMPARE(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Trust"_s).toString(), u"testing"_s);
         const VariantMapList list = qvariant_cast<VariantMapList>(getProperty(path, service, u"Plugins"_s));
         QVERIFY(list.size() == 1 && list[0].value(u"testing"_s).toBool());
+        // (written only with a hand-back recorded first)
+        QVERIFY(read(m_world.runtime() + u"/solwind/fan-hand-back"_s).contains(QFile::encodeName(hw + u"/pwm1_enable"_s)));
         QCOMPARE(fans.call(u"SetFan"_s, 0, st).type(), QDBusMessage::ReplyMessage);
         QTRY_COMPARE_WITH_TIMEOUT(read(hw + u"/pwm1_enable"_s), QByteArray("1"), 8000);
         QCOMPARE(read(hw + u"/pwm1"_s), QByteArray("153"));

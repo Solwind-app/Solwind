@@ -118,6 +118,9 @@ private slots:
         QByteArray path = sharedFan;
         path.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"../../../dmi/id/x\"");
         QCOMPARE(refused(path, u"Test/shared"_s), u"fan.fans.pwm: \"../../../dmi/id/x\" is not a plain file name"_s);
+        QByteArray notFan = sharedFan;
+        notFan.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"power1_cap\"");
+        QCOMPARE(refused(notFan, u"Test/shared"_s), u"fan.fans: \"power1_cap\" is not a speed file (pwm<N> or fan<N>_target)"_s);
         QByteArray noFloor = sharedFan;
         noFloor.replace("\"minPercent\": 42, ", "");
         QCOMPARE(refused(noFloor, u"Test/shared"_s), u"fan: \"minPercent\" is missing"_s);
@@ -126,7 +129,7 @@ private slots:
         QCOMPARE(refused(noTrust, u"Test/shared"_s), u"fan: \"trust\" is missing"_s);
         QByteArray modeAsSpeed = sharedFan;
         modeAsSpeed.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm1_enable\"");
-        QCOMPARE(refused(modeAsSpeed, u"Test/shared"_s), u"fan.fans: \"pwm1_enable\" is a mode file, not a speed file"_s);
+        QCOMPARE(refused(modeAsSpeed, u"Test/shared"_s), u"fan.fans: \"pwm1_enable\" is not a speed file (pwm<N> or fan<N>_target)"_s);
         QByteArray same = sharedFan;
         same.replace("\"auto\": 2", "\"auto\": 1");
         QCOMPARE(refused(same, u"Test/shared"_s), u"fan.mode: \"manual\" and \"auto\" must differ"_s);

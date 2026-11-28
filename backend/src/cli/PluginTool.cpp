@@ -513,6 +513,8 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
     if (!lock(lk)) return 1;
     // A plugin that isn't there has no state: a marker its file left behind (deleted by hand) would turn the new one off
     if (fileOf(id).isEmpty()) QFile::remove(o.pluginDir + u'/' + id + u".disabled"_s);
+    // A test was of the files tested: a new version (update, another source) is untested again until asked
+    QFile::remove(o.pluginDir + u'/' + id + u".testing"_s);
     const QString work = o.cacheDir + u'/' + QString(id).replace(u'/', u'-');
     QDir(work).removeRecursively();
     if (!QDir().mkpath(work)) return fail(t(u"Can't make %1"_s).arg(work));
@@ -630,6 +632,8 @@ int Runner::setTesting(const QString &id, bool on, bool yes)
         }
     } else {
         kind = QPluginLoader(file).metaData().value(u"MetaData"_s).toObject().value(u"kind"_s).toString();
+        // (a C++ plugin's trust is in its code: only an untested one writes because of this; solwindd says so)
+        if (kind == u"fan"_s) out << t(u"Only if %1 says it is untested does this change anything: solwindd's log says whether it is being tested."_s).arg(id) << Qt::endl;
     }
     if (kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins are tested this way"_s).arg(id));
     if (trust == u"writeTested"_s) return fail(t(u"%1 is tested already: it writes without this"_s).arg(id));
