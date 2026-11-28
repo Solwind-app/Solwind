@@ -1,9 +1,10 @@
 // Runs fan control scenarios through the core (FanController, FanState, Settings, I18n), one JSON scenario per line
 // on stdin -> one JSON object { steps: [snapshot, ...] } per line on stdout. tst_controlgolden runs the scenarios in
 // data/control_scenarios.jsonl (made by data/control_scenarios.py) and compares the answers with
-// data/control_golden.jsonl: what the loop sends to the plugin and what it shows (targets, levels, held fans, max fan),
-// FanState and the settings document, after every step. Only behaviour seen from outside is recorded, so the loop's
-// insides can change; a deliberate change of behaviour writes the golden file again (SOLWIND_UPDATE_GOLDEN=1).
+// data/control_golden.*: what the loop sends to the plugin and what it shows (targets, levels, held fans, max fan),
+// FanState and the settings document, after every step (the last three only when they changed). Only behaviour seen
+// from outside is recorded, so the loop's insides can change; a deliberate change of behaviour writes the golden files
+// again (SOLWIND_UPDATE_GOLDEN=1).
 // The plugin here keeps a queue of commands with one running at a time, a waiting one replaced by a newer one for the
 // same fan, and a status read in two halves (readStart / readEnd), like the NBFC plugin. Runs nothing.
 #include "core/FanController.h"
@@ -17,6 +18,7 @@
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -25,6 +27,8 @@
 #include <QTimer>
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 
 using namespace Qt::StringLiterals;
@@ -199,9 +203,17 @@ public:
     }
 };
 
+// Everything that was queued runs (commands started a moment later, the restore after a read), until nothing is left;
+// a chain that never ends is an error, not a silent cut
 void settle()
 {
-    for (int i = 0; i < 50; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents);
+    QEventLoop loop;
+    for (int n = 0; loop.processEvents(QEventLoop::AllEvents); ++n) {
+        if (n > 10000) {
+            std::fprintf(stderr, "control_probe: the queued work doesn't end\n");
+            std::exit(3);
+        }
+    }
 }
 
 QJsonObject stJson(const FanSt &s) { return s.toJson(); }
@@ -259,20 +271,14 @@ QJsonObject runOne(const QJsonObject &sc)
         fans.control();
         QTimer::singleShot(0, &state, [&] { if (!fans.quitting()) state.restore(); });
     });
+    // What quitting answered, as data (what solwindd says about it is main.cpp's business, not the loop's)
     auto quit = [&] {
         fans.quit([&](const FanController::QuitResult &r) {
-            if (r.handBackFailed)
-                notifier.send(i18n.t(u"Fans may stay at a fixed speed"_s),
-                              i18n.t(u"Solwind could not hand the fans back to NBFC's automatic control (%1). Run `nbfc set -a` or open Solwind."_s).arg(r.error),
-                              Notifier::Critical, u"dialog-warning"_s, true, false);
-            if (r.fixedSpeedsSaved)
-                notifier.send(i18n.t(u"Fans may stay at a fixed speed"_s),
-                              i18n.t(u"NBFC is stopped and has saved fixed fan speeds; it sets them again when it starts. After starting it, run `nbfc set -a` or open Solwind."_s),
-                              Notifier::Normal, u"dialog-warning"_s, true, false);
-            events.append(QJsonArray{ u"quit"_s });
+            events.append(QJsonArray{ u"quit"_s, r.handBackFailed, r.error, r.fixedSpeedsSaved });
         });
     };
 
+    QJsonObject prev;
     auto snapshot = [&](const QJsonValue &ret) {
         // (only what can be seen from outside: up to three fans)
         QJsonObject targets, level;
@@ -304,6 +310,11 @@ QJsonObject runOne(const QJsonObject &sc)
             { u"ret"_s, ret } };
         plugin.started.clear();
         events = QJsonArray();
+        // (the loop's state, FanState and the settings only when they changed since the step before: short, readable)
+        for (const QString &k : { u"c"_s, u"s"_s, u"settings"_s }) {
+            if (prev.contains(k) && prev.value(k) == snap.value(k)) snap.remove(k);
+            else prev.insert(k, snap.value(k));
+        }
         return snap;
     };
 

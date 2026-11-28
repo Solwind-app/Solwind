@@ -164,6 +164,17 @@ def fixed():
                 "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, {"op": "boost", "min": -1}, F, R, {"op": "sim", "config": "TestB"}, R, F, R, F,
                           {"op": "boost", "min": 0}, F, R, F, R]})
+    # No temperature at all: a Fixed fan keeps its speed for 15 s, then full speed; a Curve fan keeps its last level,
+    # then full speed; exactly at 15000 ms, not a millisecond before; its setting again once a temperature is read
+    NT = [{"op": "simFan", "fan": 0, "temp": None}, {"op": "simFan", "fan": 1, "temp": None}, {"op": "gpu", "v": None}]
+    out.append({"settings": sv({"fans": {"0": S(), "1": S(mode=2)}}), "sim": sim2(), "clock0": CLOCK0,
+                "steps": [R, F] + NT + [R, F, {"op": "clock", "ms": 14999}, R, F, {"op": "clock", "ms": 1}, R, F,
+                                        {"op": "clock", "ms": 5000}, R, F] + T(50) + [R, F, R]})
+    # A Fixed fan whose own temperature is gone while the GPU's is read: the safety limit still sees heat, so it stays
+    # at its setting (a Curve fan following the CPU goes to full speed after 15 s)
+    out.append({"settings": sv({"fans": {"0": S(), "1": S(mode=2)}}), "sim": sim2(), "clock0": CLOCK0,
+                "steps": [R, F, {"op": "simFan", "fan": 0, "temp": None}, {"op": "simFan", "fan": 1, "temp": None},
+                          {"op": "gpu", "v": 60}, R, F, {"op": "clock", "ms": 16000}, R, F, {"op": "clock", "ms": 1000}, R, F]})
     return out
 
 scs = fixed() + [scenario() for _ in range(N)]
