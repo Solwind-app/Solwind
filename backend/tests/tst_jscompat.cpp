@@ -1,4 +1,4 @@
-// JavaScript rules the settings validators depend on (SPEC.md ST-4). Expected values are what JS gives.
+// The JavaScript rules the settings file is read with. Expected values are what JavaScript gives.
 #include "core/JsCompat.h"
 
 #include <QJsonArray>

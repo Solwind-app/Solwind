@@ -1,5 +1,4 @@
-// Alerts and translations: SPEC.md NT-2..NT-6 (what is notified, when, how often), I-1 (the language, the dictionary
-// built in from translations.js). Notifications go to a bus that doesn't exist; the `sent` signal is checked.
+// Alerts and translations: what is notified, when and how often, and the language (the dictionary, the fallback).
 #include "FakePlugin.h"
 #include "core/Alerts.h"
 #include "core/FanController.h"
@@ -48,7 +47,7 @@ class TstAlerts : public QObject
 private slots:
     void initTestCase() { qputenv("LANG", "en_US.UTF-8"); }
 
-    // ---------- NT-2 ----------
+    // ---------- critical temperature: only when the hottest temperature changes ----------
     void criticalOnceAndRearm()
     {
         Rig r;
@@ -140,7 +139,7 @@ private slots:
         QCOMPARE(r.sent.count(), 0);
     }
 
-    // ---------- NT-3..NT-6 ----------
+    // ---------- driver lost, failed speeds and hand-backs, max fan ended ----------
     void serviceLost()
     {
         Rig r;
@@ -178,7 +177,7 @@ private slots:
         QCOMPARE(r.sent[0][2].toInt(), int(Notifier::Low));
     }
 
-    // ---------- I-1 ----------
+    // ---------- the language ----------
     void translations()
     {
         I18n i;

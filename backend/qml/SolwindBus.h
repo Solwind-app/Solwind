@@ -19,7 +19,7 @@ public:
     explicit DBusMirror(QObject *parent) : QQmlPropertyMap(this, parent) {}
 };
 
-// The QML app's way to solwindd (ARCH-PLAN.md phase 5): import Solwind, then Solwind.fans.Running,
+// The QML module of solwindd's API: import Solwind, then Solwind.fans.Running,
 // Solwind.call("fans", "SetFan", "ia{sv}", [0, st]) ... The daemon's D-Bus objects are mirrored as property maps
 // (bindable in QML: every PropertiesChanged updates them), its methods are called with the D-Bus signature given, so
 // each argument goes out as exactly that type. The daemon coming and going is followed: when it (re)appears every

@@ -106,60 +106,60 @@ def fixed():
     R, F = {"op": "read"}, {"op": "finishAll", "ok": True}
     T = lambda t: [{"op": "simFan", "fan": 0, "temp": t}, {"op": "simFan", "fan": 1, "temp": t}]
     out = []
-    # Safety limit and its hysteresis (C-7)
+    # Safety limit and its hysteresis
     out.append({"settings": sv({"fans": {"0": S()}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F] + sum([T(t) + [R, F] for t in (89, 90, 88, 87.5, 87, 86.9, 90.5)], [])})
-    # Curve: up at once, down by hysteresis and at most 5% a round (C-9)
+    # Curve: up at once, down by hysteresis and at most 5% a round
     out.append({"settings": sv({"fans": {"0": S(mode=2, hyst=4), "1": S(mode=2, smooth=False)}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F] + sum([T(t) + [R, F] for t in (70, 78, 60, 58, 50, 45, 44, 30, 30, 30)], [])})
-    # Handing a fan back: retried every 4 s, at most 5 times, then reported (C-12)
+    # Handing a fan back: retried every 4 s, at most 5 times, then reported
     out.append({"settings": sv({"fans": {"0": S()}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, R, {"op": "setFan", "fan": 0, "st": S(mode=0)}, {"op": "finish", "ok": False, "err": "Error: x"}]
                          + sum([[{"op": "simFan", "fan": 0, "auto": False}, {"op": "clock", "ms": 4000}, R, {"op": "finish", "ok": False, "err": "Error: x"}] for _ in range(7)], [])})
-    # Max fan for a minute, then back (B-1..B-5)
+    # Max fan for a minute, then back
     out.append({"settings": sv({"fans": {"1": S(mode=2)}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, {"op": "boost", "min": 1}, F, R, {"op": "clock", "ms": 59999}, R, F, {"op": "clock", "ms": 1}, R, F, R]})
-    # Another config with its own settings (CF-1)
+    # Another config with its own settings
     out.append({"settings": {"version": 1, "configs": {"TestA": {"fans": {"0": S()}}, "TestB": {"global": {"on": True, "st": S(fixed=0.7)}}}},
                 "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, {"op": "sim", "config": "TestB"}, R, F, R, F, {"op": "sim", "config": "TestA"}, R, F, R]})
-    # Quit while NBFC runs; quit while it doesn't, with fixed speeds saved (QT-2, QT-3)
+    # Quit while NBFC runs; quit while it doesn't, with fixed speeds saved
     out.append({"settings": sv({"fans": {"0": S()}}), "sim": sim2(), "clock0": CLOCK0, "steps": [R, F, {"op": "quit"}, F]})
     out.append({"settings": sv({"fans": {"0": S()}}), "sim": sim2(fixedSaved=True), "clock0": CLOCK0,
                 "steps": [R, F, {"op": "sim", "running": False}, R, {"op": "quit"}, F, {"op": "clock", "ms": 1000}]})
-    # A failed speed: reported, but not while an admin action explains it (C-11)
+    # A failed speed: reported, but not while an admin action explains it
     out.append({"settings": sv({"fans": {"0": S(), "1": S(fixed=0.6)}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, {"op": "finish", "ok": False, "err": "Error: boom"}, F, {"op": "quiet", "ms": 5000}, R,
                           {"op": "simFan", "fan": 0, "auto": True}, R, {"op": "finishAll", "ok": False, "err": "Error: boom"}, R]})
-    # Changed outside Solwind, critical mode, a read that started before the command ended (C-3, C-4)
+    # Changed outside Solwind, critical mode, a read that started before the command ended
     out.append({"settings": sv({"fans": {"0": S(), "1": S()}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, R, {"op": "simFan", "fan": 0, "target": 77}, R, F, {"op": "simFan", "fan": 1, "critical": True, "target": 100},
                           R, F, {"op": "setFan", "fan": 0, "st": S(fixed=0.55)}, {"op": "readStart"}, F, {"op": "readEnd"}, R, F, R]})
-    # Profiles by name, in Turkish, from the terminal, with the notification switched off (PR-*, NT-7)
+    # Profiles by name, in Turkish, from the terminal, with the notification switched off
     out.append({"settings": {"version": 1, "ui": {"lang": "tr"}, "configs": {"TestA": {"profiles": [{"name": "Mine", "fans": {"0": S()}}]}}},
                 "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, {"op": "apply", "name": "Sessiz", "ipc": True}, F, {"op": "apply", "name": "mine", "ipc": True},
                           {"op": "apply", "name": "nope", "ipc": True}, {"op": "save", "name": "Gece"}, {"op": "apply", "name": "Dengeli", "ipc": False},
                           {"op": "remove", "name": "Mine"}, {"op": "apply", "name": "Mine", "ipc": True}, R, F]})
     # The status text (`solwind status`) in Turkish with speeds of 0..5% (the chained .arg() made "%%5" a placeholder
-    # again, SPEC.md §21e), and temperatures right between two decimals (Number.toFixed: a half goes up)
+    # again), and temperatures right between two decimals (Number.toFixed: a half goes up)
     out.append({"settings": {"version": 1, "ui": {"lang": "tr"}, "configs": {"TestA": {"fans": {"0": S(fixed=0.01), "1": S(fixed=0.05)}}}},
                 "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, R, F, R, {"op": "setFan", "fan": 0, "st": S(fixed=0)}, F, R]
                          + sum([T(t) + [{"op": "gpu", "v": g}, R] for t, g in ((45.25, 50.5), (45.75, 49.5), (0.05, 0.5), (50, None))], [])
                          + sum([[{"op": "simFan", "fan": 0, "current": c}, {"op": "simFan", "fan": 1, "current": 5 - c}, R]
                                 for c in (0, 1, 5, 6, 0.4, 100)], [])})
-    # Read-only and stopped NBFC: nothing written, max fan refused (C-1, B-2)
+    # Read-only and stopped NBFC: nothing written, max fan refused
     out.append({"settings": sv({"fans": {"0": S()}}), "sim": sim2(readOnly=True), "clock0": CLOCK0,
                 "steps": [R, F, {"op": "boost", "min": 5}, {"op": "sim", "readOnly": False}, R, F, {"op": "boost", "min": -1}, F,
                           {"op": "sim", "running": False}, R, R, {"op": "boost", "min": 0}, {"op": "sim", "running": True}, R, F]})
-    # Small temperature steps: the 2% threshold and the exact 0% / 100% ends (C-10)
+    # Small temperature steps: the 2% threshold and the exact 0% / 100% ends
     out.append({"settings": sv({"fans": {"0": S(mode=2, hyst=0, curve=[{"t": 40, "s": 0}, {"t": 80, "s": 100}])}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F] + sum([T(t) + [R, F] for t in (50, 50.4, 50.8, 51.2, 52, 52.4, 53.2, 79.6, 80, 79.8, 78.8)], [])})
     # Down 5% a round from 51% to 1%, then the last 1% to 0% (only the exact-end rule sends that)
     out.append({"settings": sv({"fans": {"0": S(mode=2, hyst=0, curve=[{"t": 40, "s": 0}, {"t": 80, "s": 100}])}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F] + sum([T(t) + [R, F] for t in [60.4] + [30] * 12], [])})
-    # Another config while max fan runs: nothing handed back then (CF-1, B-3)
+    # Another config while max fan runs: nothing handed back then
     out.append({"settings": {"version": 1, "configs": {"TestA": {"fans": {"0": S()}}, "TestB": {"fans": {"1": S(fixed=0.6)}}}},
                 "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, {"op": "boost", "min": -1}, F, R, {"op": "sim", "config": "TestB"}, R, F, R, F,

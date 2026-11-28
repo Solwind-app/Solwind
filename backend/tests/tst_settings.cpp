@@ -1,5 +1,5 @@
-// settings.json: validation (SPEC.md ST-4, PR-2, PR-6/7, K-30, SE-1..SE-5) and writing. Each test works in its own
-// temporary folder; the real ~/.config/solwind is never touched.
+// settings.json: what is accepted from the file (fan settings, profiles, keyboard settings, everything else) and
+// writing it. Each test works in its own temporary folder; the real ~/.config/solwind is never touched.
 #include "core/Paths.h"
 #include "core/Settings.h"
 
@@ -37,7 +37,7 @@ class TstSettings : public QObject
 {
     Q_OBJECT
 private slots:
-    // ---------- ST-4 ----------
+    // ---------- a fan setting read from the file ----------
     void cleanStValid()
     {
         const auto st = Settings::cleanSt(val("{\"mode\":2,\"fixed\":0.4,\"curve\":[{\"t\":60,\"s\":50},{\"t\":40,\"s\":20}], \"smooth\":false,\"src\":\"gpu\",\"hyst\":5}"));
@@ -119,7 +119,7 @@ private slots:
         QVERIFY(h && h->hyst == 10);
     }
 
-    // ---------- PR-2 ----------
+    // ---------- profiles in the file ----------
     void cleanProfile()
     {
         QVERIFY(!Settings::cleanProfile(val("{\"name\":\"  \"}")));
@@ -174,7 +174,7 @@ private slots:
         QCOMPARE(s.safety(), 95.0);
     }
 
-    // ---------- K-30 ----------
+    // ---------- keyboard settings ----------
     void kbdDefaults()
     {
         QTemporaryDir tmp;
@@ -207,7 +207,7 @@ private slots:
         QCOMPARE(k.color, u"#b557ff"_s);
     }
 
-    // ---------- PR-6 / PR-7 ----------
+    // ---------- saving and removing profiles ----------
     void profiles()
     {
         QTemporaryDir tmp;
@@ -230,7 +230,7 @@ private slots:
         QCOMPARE(s.activeOf(u"HP"_s), QString());
     }
 
-    // ---------- SE-3, SE-4 ----------
+    // ---------- reading and writing the file ----------
     void missingAndInvalidFile()
     {
         QTemporaryDir tmp;

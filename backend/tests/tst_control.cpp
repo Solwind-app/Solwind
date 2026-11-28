@@ -1,5 +1,6 @@
-// FanController: one test (or more) per rule of SPEC.md §6 (C-1..C-12), §7 (B-1..B-5), §11 (CF-1), §10 (QT-2, QT-3),
-// on an in-process fake plugin whose commands and reads the test steps by hand, and a hand-moved clock.
+// FanController: a test or more per rule (writing only when it may, applying a setting, "did it take", failed
+// speeds, temperatures, the safety limit, curves, handing back, max fan, another config, quitting), on an in-process
+// fake plugin whose commands and reads the test steps by hand, and a hand-moved clock.
 #include "FakePlugin.h"
 #include "core/FanController.h"
 #include "core/I18n.h"
@@ -51,7 +52,7 @@ struct Rig {
         c.now = [this] { return t; };
         c.gpuTemp = [this] { return gpu; };
     }
-    // One status read as the daemon handles it (N-12): read, then max fan's end, then the loop
+    // One status read as the daemon handles it: read, then max fan's end, then the loop
     void round() { p.read(); c.checkBoost(); c.control(); }
     void temp(double v) { p.driverTemp = v; for (auto &f : p.fanList) f.temp = v; }
 };
@@ -61,7 +62,7 @@ class TstControl : public QObject
 {
     Q_OBJECT
 private slots:
-    // ---------- C-2 ----------
+    // ---------- a new setting: applied at once, Auto hands the fan back ----------
     void applyFixed()
     {
         Rig r;
@@ -81,7 +82,7 @@ private slots:
         QCOMPARE(r.c.targetFans(), (QList<int>{ 0, 1 }));
     }
 
-    // ---------- C-1 ----------
+    // ---------- nothing written while the driver is down, read-only, holding or not trusted ----------
     void noWritesWhenNotPossible_data()
     {
         QTest::addColumn<int>("which");
@@ -109,7 +110,7 @@ private slots:
     }
     void untrustedGetsNoCommandAtAll()
     {
-        // ARCH-PLAN rule 4: a plugin not trusted to write gets nothing, not even "auto"
+        // A plugin not trusted to write gets nothing, not even "auto"
         Rig r;
         r.p.trustLevel = FanPlugin::Trust::ReadOnly;
         r.c.applyTarget(0, autoSt());
@@ -127,7 +128,7 @@ private slots:
         QCOMPARE(r.p.pending(), QStringList{ u"auto 0"_s });
     }
 
-    // ---------- C-8, C-10 ----------
+    // ---------- Fixed, rounding, the 2% threshold ----------
     void fixedRounds()
     {
         Rig r;
@@ -161,7 +162,7 @@ private slots:
         QCOMPARE(r.p.log.last(), u"spd 0 0"_s);
     }
 
-    // ---------- C-3 ----------
+    // ---------- a speed is judged only from a read started after the driver took it ----------
     void verifyRewrites()
     {
         Rig r(1);
@@ -214,7 +215,7 @@ private slots:
         QCOMPARE(r.p.log.size(), 1);
     }
 
-    // ---------- C-11 ----------
+    // ---------- a failed speed ----------
     void failedSpeedIsRetriedAndReported()
     {
         Rig r(1);
@@ -230,7 +231,7 @@ private slots:
         QCOMPARE(failed.count(), 1);
     }
 
-    // ---------- C-6 ----------
+    // ---------- temperatures ----------
     void noTemperatureForACurve()
     {
         Rig r(1);
@@ -269,7 +270,7 @@ private slots:
         QVERIFY(std::isnan(r.c.sourceTemp(0, u"cpu"_s)));
     }
 
-    // ---------- C-7 ----------
+    // ---------- the safety limit ----------
     void safetyLimit()
     {
         Rig r(1);
@@ -288,7 +289,7 @@ private slots:
         QCOMPARE(r.p.log.last(), u"spd 0 30"_s);
         QVERIFY(!r.c.hot(0));
     }
-    // No readable temperature at all (C-7): never held, the fixed speed is written; once held, held
+    // No readable temperature at all: never held, the fixed speed is written; once held, held
     void safetyWithNoTemperature()
     {
         Rig r(1);
@@ -348,7 +349,7 @@ private slots:
         QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
     }
 
-    // ---------- C-9 ----------
+    // ---------- curves ----------
     void curveAt()
     {
         const FanSt s = curveSt({ { 40, 20 }, { 60, 60 }, { 80, 100 } });
@@ -395,7 +396,7 @@ private slots:
         QVERIFY(r.p.log.isEmpty());
     }
 
-    // ---------- C-12 ----------
+    // ---------- handing a fan back ----------
     void releaseConfirmedByALaterRead()
     {
         Rig r(1);
@@ -448,7 +449,7 @@ private slots:
         QCOMPARE(r.p.log.size(), 2);
     }
 
-    // ---------- B-1..B-5 ----------
+    // ---------- max fan ----------
     void boostOnOff()
     {
         Rig r;
@@ -484,7 +485,7 @@ private slots:
         r.p.isHolding = false;
         QVERIFY(r.c.setBoost(-1));
         QCOMPARE(r.c.boostUntil(), -1);
-        r.p.isRunning = false;                                  // B-4: on stays on through a stop
+        r.p.isRunning = false;                                  // on stays on through a stop
         r.round();
         QVERIFY(r.c.boosting());
     }
@@ -504,7 +505,7 @@ private slots:
         QVERIFY(r.p.log.contains(u"auto 0"_s) && r.p.log.contains(u"auto 1"_s));
     }
 
-    // ---------- CF-1 ----------
+    // ---------- another config ----------
     void forgetFans()
     {
         Rig r(3);
@@ -538,7 +539,7 @@ private slots:
         QVERIFY(s.p.log.isEmpty());
     }
 
-    // ---------- QT-2, QT-3 ----------
+    // ---------- quitting ----------
     void quitHandsBack()
     {
         Rig r;
@@ -570,7 +571,7 @@ private slots:
         r.c.quit([&](const FanController::QuitResult &q) { fixed = q.fixedSpeedsSaved; });
         QVERIFY(fixed);
     }
-    // Deliberate (SPEC.md QT-2): a hand-back NBFC didn't take is reported; the QML quit silently
+    // A hand-back the driver didn't take is reported
     void quitHandBackFailed()
     {
         Rig r;
@@ -586,7 +587,7 @@ private slots:
         QCOMPARE(got.error, u"Error: not running"_s);
         QVERIFY(!got.fixedSpeedsSaved);
     }
-    // Deliberate (SPEC.md QT-2): a fan still being handed back counts as owned (the QML forgot it)
+    // A fan still being handed back counts as owned
     void quitWithAFanStillBeingHandedBack()
     {
         Rig r;

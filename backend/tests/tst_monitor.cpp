@@ -1,5 +1,5 @@
-// NbfcMonitor against the fake nbfc (tests/fake/nbfc): SPEC.md N-9..N-14 (which config the fans belong to - the
-// scenarios of the QML app's .dev/configtest.sh), A-8, A-10..A-12, L-1..L-3, P-2's pace. Each test has its own world.
+// NbfcMonitor against the fake nbfc (tests/fake/nbfc): which config the fans belong to, the admin action's refresh,
+// the config lists, a lost service, how often it reads. Each test has its own world.
 #include "TestEnv.h"
 #include "NbfcMonitor.h"
 
@@ -126,7 +126,7 @@ private slots:
         QTRY_COMPARE(m->configCurves().size(), 3);
     }
 
-    // ---------- which config (N-13): the scenarios of the QML app's configtest.sh ----------
+    // ---------- which config the fans belong to ----------
     void configSelectedWithoutRestart()
     {
         startMonitor();
@@ -203,7 +203,7 @@ private slots:
         QVERIFY(!m->running());
     }
 
-    // ---------- lost service (L-1..L-3) ----------
+    // ---------- lost service ----------
     void serviceLost()
     {
         startMonitor();

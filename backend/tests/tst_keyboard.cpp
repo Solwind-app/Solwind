@@ -1,9 +1,8 @@
-// KeyboardController against fake /sys trees (SPEC.md §16): the colour restored at start (K-15, K-16), writing (colour
-// first, then brightness; turning a dark light on; the brightness read again after Fn; no permission, K-20..K-22),
-// effects only where tested (K-12, K-27), a write error stopping the effect and the recovery (K-24, K-26), the fix
-// after waking up (K-33), quitting (K-25), a read-only controller, the permission actions (K-34..K-36, never run: the fake pkexec
-// only logs), one read at a time (K-18), the theme's colours following Caelestia's scheme, a light no plugin takes.
-// The plugins: HP's three, and one of the tests' own. Real threads and timers.
+// KeyboardController against fake /sys trees: the saved colour written again at start, writing (colour first, then
+// brightness; turning a dark light on; the brightness read again after Fn; no permission), effects only where tested,
+// a write error stopping the effect and the recovery after it, the fix after waking up, quitting, a read-only
+// controller, the permission actions (never run: the fake pkexec only logs), one read at a time, the theme's colours
+// following Caelestia's scheme, a light no plugin takes.
 #include "HpWmiKeyboard.h"
 #include "HpWmiKeyboardZones.h"
 #include "HpWmiRgbZones.h"
@@ -180,7 +179,7 @@ private slots:
     }
     void cleanup() { k.reset(); settings.reset(); }
 
-    // ---------- start (K-15, K-16) ----------
+    // ---------- start: the saved colour written again ----------
     void startAppliesTheSavedColour()
     {
         const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
@@ -214,7 +213,7 @@ private slots:
         QCOMPARE(wrote.count(), 1);                              // only at the first read
     }
 
-    // ---------- writing (K-20..K-22) ----------
+    // ---------- writing: the values, colour before brightness, one waiting write ----------
     void colourFirstThenBrightness()
     {
         const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
@@ -293,7 +292,7 @@ private slots:
         QCOMPARE(content(z + u"zone00"_s), u"12AB9C"_s);
     }
 
-    // ---------- effects (K-12, K-27, K-31) ----------
+    // ---------- effects: only where tested, the frames ----------
     void effectRuns()
     {
         light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
@@ -337,7 +336,7 @@ private slots:
         QCOMPARE(content(d + u"/multi_intensity"_s), u"10 20 30"_s);
     }
 
-    // ---------- a write error, recovery (K-24, K-26) ----------
+    // ---------- a write error, recovery ----------
     void writeErrorStopsTheEffectThenRecovers()
     {
         const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
@@ -376,7 +375,7 @@ private slots:
         QCOMPARE(k->error(), QString());
     }
 
-    // K-26: 2, 4, 8, 16, 32 s, then a minute; a light that is there gets 5 tries, a missing one is looked for on;
+    // Looked at again after 2, 4, 8, 16, 32 s, then every minute; a light that is there gets 5 tries, a missing one is looked for on;
     // a healthy minute resets the count
     void recoveryTiming()
     {
@@ -404,7 +403,7 @@ private slots:
         }
         QCOMPARE(seen, (QList<int>{ 2000, 4000, 8000, 16000, 32000, 60000, 60000 }));
     }
-    // K-28: a cycle needs several colours
+    // A colour cycle needs several colours
     void cycleNeedsColours()
     {
         light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
@@ -420,7 +419,7 @@ private slots:
         QVERIFY(k->setSource(u"single"_s));                      // fine for breathing
     }
 
-    // ---------- after waking up (K-33) ----------
+    // ---------- after waking up ----------
     void wakeFixesABrightnessLeftAtZero()
     {
         const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
@@ -529,7 +528,7 @@ private slots:
         QCOMPARE(content(d + u"/multi_intensity"_s), u"10 20 30"_s);
     }
 
-    // ---------- permission (K-34..K-36): only the command, never run ----------
+    // ---------- permission: only the command, never run ----------
     void permissionActions()
     {
         light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
@@ -553,7 +552,7 @@ private slots:
         QVERIFY(QString::fromUtf8(w->calls()).contains(u"pkexec sh -c rm -f /etc/udev/rules.d/90-solwind.rules"_s));
     }
 
-    // ---------- reading (K-18), theme ----------
+    // ---------- reading one at a time, theme ----------
     void oneReadAtATime()
     {
         light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);

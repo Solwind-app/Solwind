@@ -1,6 +1,6 @@
-// NbfcPlugin against the fake nbfc / pkexec / systemctl: SPEC.md Q-1, Q-2 (one queue, keys), A-1..A-9 (admin actions,
-// hand-back first, holding, messages, quiet), L-2, L-3 (lost service), QT-3 (saved fixed speeds). Each test has its
-// own fake world; nothing real is run.
+// NbfcPlugin against the fake nbfc / pkexec / systemctl: one command queue with keys, the admin actions (the fans
+// handed back first, holding, messages, quiet), a lost service, saved fixed speeds. Each test has its own fake world;
+// nothing real is run.
 #include "TestEnv.h"
 #include "NbfcPlugin.h"
 #include "TestHost.h"
@@ -166,7 +166,7 @@ private slots:
         QVERIFY(!p->monitor().bootEnabled());
         QFile::remove(w->cct() + u"/pkexec-cancel"_s);
         p->setBoot(true);
-        QTRY_VERIFY(p->monitor().bootEnabled());               // refreshed after the action (A-8)
+        QTRY_VERIFY(p->monitor().bootEnabled());               // refreshed after the action
         QVERIFY(!p->messageError());
     }
     void readOnlyRestarts()

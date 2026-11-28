@@ -1,4 +1,4 @@
-// The Sensors service: reading in the worker thread, hardware names first, P-2 pace, P-3 (no stale values).
+// The Sensors service: reading in the worker thread, hardware names first, how often it reads, no stale values.
 #include "TestEnv.h"
 #include "core/Sensors.h"
 

@@ -1,5 +1,5 @@
-// Cmd and CommandQueue: SPEC.md X-1..X-5 (the callback exactly once, 127, 124 with SIGTERM then SIGKILL) and
-// Q-1, Q-2 (one at a time, a waiting command replaced by a newer one with the same key, "" never replaced).
+// Cmd and CommandQueue: the callback exactly once (also with 127 for a missing program, 124 after SIGTERM then
+// SIGKILL), one command at a time, a waiting command replaced by a newer one with the same key, "" never replaced.
 #include "core/Cmd.h"
 #include "core/CommandQueue.h"
 #include "core/HandBack.h"

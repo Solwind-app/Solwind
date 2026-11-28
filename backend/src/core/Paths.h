@@ -12,7 +12,7 @@ struct Paths {
     // The app's own files the keyboard permission uses (dist/90-solwind.rules, scripts/kbd-rule-check.sh):
     // SOLWIND_APP_DIR, else the source tree solwindd was built from (until phase 6 installs it next to them)
     QString appDir;
-    QString home;          // $HOME: Caelestia's colour scheme is ~/.local/state/caelestia/scheme.json (Colours.qml)
+    QString home;          // $HOME: Caelestia's colour scheme is ~/.local/state/caelestia/scheme.json
 
     static Paths fromEnvironment();
     // sys("/class/leds") -> /sys/class/leds, or <root>/sys/class/leds (as scripts/kbdinfo.sh does)

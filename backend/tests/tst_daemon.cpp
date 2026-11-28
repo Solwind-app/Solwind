@@ -321,7 +321,7 @@ private slots:
         expectCleanExit(*p);
     }
 
-    // ---------- plugins (PLUGIN-PLAN.md P1, P2) ----------
+    // ---------- plugins ----------
     void pluginsOfThisBuild()
     {
         std::unique_ptr<QProcess> p;

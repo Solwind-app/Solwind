@@ -1,5 +1,4 @@
-// The pure parts of Nbfc.qml and Sensors.qml (SPEC.md N-1..N-8, A-10..A-12, S-4..S-11, Q-5). The same functions are
-// also compared with the QML itself by .dev/phase2diff.sh.
+// The pure parts of reading NBFC and the sensors: nbfc status, configs, sensor lines, the NVIDIA back-off.
 #include "core/Sensors.h"
 #include "NbfcParse.h"
 
@@ -42,7 +41,7 @@ private slots:
         QCOMPARE(s.fans[0].target, 44.0);
         QCOMPARE(s.fans[1].autoControl, true);
         QCOMPARE(s.fans[1].critical, true);
-        QCOMPARE(s.temp, 49.86);                              // N-8: no service temperature -> the hottest fan's
+        QCOMPARE(s.temp, 49.86);                              // no service temperature: the hottest fan's
     }
     void statusVariants()
     {
@@ -204,7 +203,7 @@ private slots:
     }
     void nvidiaBackoff()
     {
-        // S-9: wait 0 after the 1st failure, then 30 s, 1, 2, 4 ... min, at most 10 min; a success resets
+        // NVIDIA back-off: wait 0 after the 1st failure, then 30 s, 1, 2, 4 ... min, at most 10 min; a success resets
         SensorParser p;
         QStringList logs;
         p.log = [&](const QString &s) { logs << s; };
@@ -246,7 +245,7 @@ private slots:
     {
         SensorParser p;
         p.parse(u"coretemp|Package|50000\nfan|hp|1|3000\n"_s, 0);
-        p.deactivate();                                       // P-3
+        p.deactivate();                                       // (no stale values)
         QVERIFY(std::isnan(p.cpu()));
         QVERIFY(p.rpms.isEmpty());
         QVERIFY(p.rpmWorks);                                  // stays known

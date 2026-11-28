@@ -1,6 +1,6 @@
-// FanState: SPEC.md §5 F-1..F-8 (restore, changes) and PR-1..PR-10 (profiles), with the real Settings in a temporary
-// folder, the real FanController and an in-process fake plugin. Notifications go to a bus that doesn't exist (the
-// `sent` signal is checked), never to the desktop.
+// FanState: restoring the saved settings, changes, and profiles, with the real Settings in a temporary folder, the
+// real FanController and an in-process fake plugin. Notifications go to a bus that doesn't exist (the `sent` signal is
+// checked), never to the desktop.
 #include "FakePlugin.h"
 #include "core/FanController.h"
 #include "core/FanState.h"
@@ -55,7 +55,7 @@ class TstFanState : public QObject
 private slots:
     void initTestCase() { qputenv("LANG", "en_US.UTF-8"); }
 
-    // ---------- F-1..F-4 ----------
+    // ---------- restoring the saved settings ----------
     void restoreSaved()
     {
         Rig r("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");
@@ -63,7 +63,7 @@ private slots:
         r.p.fanList[1].target = 63;
         r.s.restore();
         QVERIFY(r.s.restored());
-        QCOMPARE(r.p.log, QStringList{ u"spd 0 40"_s });        // fan 1 gets no command (F-2)
+        QCOMPARE(r.p.log, QStringList{ u"spd 0 40"_s });        // fan 1 gets no command (nothing saved for it)
         QCOMPARE(r.s.fanSt()[1].mode, 1);                      // only shown as it is
         QCOMPARE(r.s.fanSt()[1].fixed, 0.63);
         QCOMPARE(r.s.fanSt()[0].curve, FanState::defaultCurve());   // full(): the default curve filled in
@@ -99,7 +99,7 @@ private slots:
     }
     void restoreKeepsAnOldGlobal()
     {
-        // F-3 port note: a config without a saved global keeps the previous globalSt (only globalOn goes off)
+        // A config without a saved global keeps the previous globalSt (only globalOn goes off)
         Rig r("{\"configs\":{\"TestA\":{\"global\":{\"on\":true,\"st\":{\"mode\":1,\"fixed\":0.7}}},\"TestB\":{}}}");
         r.s.restore();
         r.p.config = u"TestB"_s;
@@ -109,7 +109,7 @@ private slots:
         QCOMPARE(r.s.globalSt().fixed, 0.7);
     }
 
-    // ---------- F-5..F-8 ----------
+    // ---------- changes: saved, the active profile becomes custom ----------
     void setFanSavesAndApplies()
     {
         Rig r("{\"configs\":{\"TestA\":{\"active\":\"quiet\"}}}");
@@ -143,7 +143,7 @@ private slots:
         QCOMPARE(r.settings.globalOf(u"TestA"_s)->on, false);
     }
 
-    // ---------- PR-1, PR-8 ----------
+    // ---------- built-in profiles, applying one ----------
     void builtinQuiet()
     {
         Rig r;
@@ -169,7 +169,7 @@ private slots:
         QVERIFY(!r.c.controlling());
     }
 
-    // ---------- PR-9 ----------
+    // ---------- applying by name ----------
     void nameLookup()
     {
         Rig r("{\"configs\":{\"TestA\":{\"profiles\":[{\"name\":\"Gece\",\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.3}}}, {\"name\":\"gece\",\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.6}}}, {\"name\":\"quiet\",\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.9}}}]}}}");
@@ -207,7 +207,7 @@ private slots:
         r.s.restore();
         QVERIFY(r.s.applyByName(u"quiet"_s, false).ok);         // from the UI: no notification
         QCOMPARE(sent.count(), 0);
-        QVERIFY(r.s.applyByName(u"balanced"_s, true).ok);       // from a terminal: one (NT-7)
+        QVERIFY(r.s.applyByName(u"balanced"_s, true).ok);       // from a terminal: one notification
         QCOMPARE(sent.count(), 1);
         QCOMPARE(sent[0][0].toString(), u"Fan profile: Balanced"_s);
         QCOMPARE(sent[0][2].toInt(), int(Notifier::Low));
@@ -246,7 +246,7 @@ private slots:
         QCOMPARE(r.s.globalSt().mode, 0);
     }
 
-    // ---------- saving, removing (UI-7, PR-5..PR-7) ----------
+    // ---------- saving, removing ----------
     void saveAndRemove()
     {
         Rig r("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");

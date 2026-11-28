@@ -1,6 +1,6 @@
 // solwindd in control mode, end to end: the process on a private D-Bus session (dbus-run-session), the fake nbfc,
 // a fake notification server in this test process. Restoring saved settings, the D-Bus control methods and their
-// errors, max fan, quitting (D-Bus, SIGTERM) with the fans handed back, notifications (NT-2, NT-3, NT-7, QT-3).
+// errors, max fan, quitting (D-Bus, SIGTERM) with the fans handed back, notifications.
 // Nothing real is touched.
 #include "TestEnv.h"
 #include "dbus/DBusUtil.h"
@@ -353,7 +353,7 @@ private slots:
             QVERIFY2(reserved.contains(n), qPrintable(n));
         QVERIFY(!reserved.contains(u"Quiet"_s));                     // (lower case only)
 
-        // In Turkish, a speed of 1%: the line is formatted in one pass ("%%5" isn't a placeholder again, SPEC.md §21e)
+        // In Turkish, a speed of 1%: the line is formatted in one pass ("%%5" isn't a placeholder again)
         QCOMPARE(dcall(u"SetLanguage"_s, { u"tr"_s }).type(), QDBusMessage::ReplyMessage);
         QCOMPARE(dprop(u"Language"_s).toString(), u"tr"_s);
         QCOMPARE(dprop(u"SavedLanguage"_s).toString(), u"tr"_s);
@@ -460,7 +460,7 @@ private slots:
         startAndWait(p);
         QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
         QCOMPARE(kprop(u"Backend"_s).toString(), u"led-rgb"_s);
-        QTRY_COMPARE(content(d + u"/multi_intensity"_s), u"255 0 0"_s);     // the saved colour, at start (K-15)
+        QTRY_COMPARE(content(d + u"/multi_intensity"_s), u"255 0 0"_s);     // the saved colour, at start
         QDBusMessage r = kcall(u"SetColor"_s, { u"zz"_s });
         QCOMPARE(r.errorName(), u"solwind.Error.Usage"_s);
         QCOMPARE(r.errorMessage(), u"The color must look like #rrggbb (e.g. #ff0000)"_s);
@@ -526,24 +526,24 @@ private slots:
         std::unique_ptr<QProcess> p;
         startAndWait(p);
         QTRY_VERIFY_WITH_TIMEOUT(prop(u"Restored"_s).toBool(), 8000);
-        call(u"ApplyProfile"_s, { u"balanced"_s, true });       // as from a terminal (NT-7)
+        call(u"ApplyProfile"_s, { u"balanced"_s, true });       // as from a terminal
         QTRY_COMPARE(notes.sent.size(), 1);
         QCOMPARE(notes.sent[0].app, u"Solwind"_s);
         QCOMPARE(notes.sent[0].summary, u"Fan profile: Balanced"_s);
         QCOMPARE(notes.sent[0].urgency, 0);
         QCOMPARE(notes.sent[0].icon, u"dialog-information"_s);
-        // Critical temperature (NT-2): the fake's temperature goes over the limit
+        // Critical temperature: the fake's temperature goes over the limit
         w->state(true, false, u"TestA"_s, 93, { { u"CPU Fan"_s }, { u"GPU Fan"_s } });
         QTRY_VERIFY_WITH_TIMEOUT(notes.sent.size() >= 2, 8000);
         QCOMPARE(notes.sent[1].summary, u"Critical temperature: 93°C (CPU)"_s);
         QCOMPARE(notes.sent[1].body, u"Safety limit (90°C) exceeded; fans driven by Solwind were set to 100%."_s);
         QCOMPARE(notes.sent[1].urgency, 2);
         QTRY_VERIFY_WITH_TIMEOUT(fanIs(0, false, 100) && fanIs(1, false, 100), 6000);   // (Global curve: both)
-        // NBFC goes away (NT-3)
+        // NBFC goes away
         QCOMPARE(w->run(u"nbfc"_s, { u"stop"_s }), 0);
         QTRY_VERIFY_WITH_TIMEOUT(notes.sent.size() >= 3, 8000);
         QCOMPARE(notes.sent[2].summary, u"NBFC stopped"_s);
-        // Quitting with fixed speeds saved by NBFC (QT-3): said even with notifications off
+        // Quitting with fixed speeds saved by NBFC: said even with notifications off
         QDBusInterface api(service, u"/solwind"_s, service);
         QCOMPARE(api.call(u"SetNotify"_s, u"enabled"_s, false).type(), QDBusMessage::ReplyMessage);
         api.call(u"Quit"_s);

@@ -32,7 +32,7 @@ void CaelestiaScheme::load()
     const QJsonValue c = doc->toObject().value(u"colours"_s);
     if (!c.isObject()) return;
     const QJsonObject o = c.toObject();
-    // (Colours.qml: a key that is there and truthy is "#" + its value; only real colours are taken here)
+    // (a key that is there and set is "#" + its value; only real colours are taken here)
     auto colour = [&](const QString &key, QColor *out) {
         const QColor v = QColor::fromString(u"#"_s + o.value(key).toString());
         if (o.value(key).isString() && v.isValid()) *out = v;
