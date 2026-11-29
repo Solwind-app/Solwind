@@ -63,7 +63,10 @@ void FanController::refreshIds()
     const bool broke = m_idProblem.isEmpty();
     m_idProblem = why;
     if (!broke) {
+        // (what was kept by position while they weren't goes: the state kept by id is what counts again)
+        for (auto it = m_fans.begin(); it != m_fans.end();) it = FanId::position(it.key()) ? m_fans.erase(it) : std::next(it);
         std::fprintf(stderr, "solwindd: the fan plugin's fan ids are usable again\n");
+        emit changed();
         return;
     }
     std::fprintf(stderr, "solwindd: the fan plugin's fan ids can't be used (%s): only reads, and the fans go back to "
@@ -71,19 +74,43 @@ void FanController::refreshIds()
     const bool owned = boosting() || std::any_of(m_fans.cbegin(), m_fans.cend(), [](const FanRuntime &r) {
         return r.target.has_value() || r.releasing.has_value();
     });
+    if (boosting()) {                                     // (nothing would be written for it any more)
+        m_boostUntil = 0;
+        emit boostEnded();
+    }
     if (owned) handBackAll();
 }
 
 void FanController::handBackAll()
 {
-    for (int i = 0; i < m_plugin.fans().size(); ++i) {
-        FanRuntime &r = m_fans[keyOf(i)];
+    // Every speed is written again afterwards (a fan with a setting gets it back on the next round), every fan without
+    // one is checked as it goes back
+    for (FanRuntime &r : m_fans) {
         r.lastSent.reset();
         r.inFlight = false;
-        r.releasing = Release{ now(), m_plugin.pollSeq(), 0 };
+    }
+    for (int i = 0; i < m_plugin.fans().size(); ++i) {
+        FanRuntime &r = m_fans[keyOf(i)];
+        if (!r.target) r.releasing = Release{ now(), m_plugin.pollSeq(), 0 };
     }
     if (m_plugin.running()) sendAuto(-1);
     emit changed();
+}
+
+void FanController::fullIfHot(int i, qint64 t)
+{
+    const FanPlugin::Fan &f = m_plugin.fans()[i];
+    FanRuntime &r = m_fans[keyOf(i)];
+    if (f.autoControl || f.critical) { r.noTempSince.reset(); return; }
+    const double H = hottest(i);
+    bool noTempLong = false;
+    if (std::isfinite(H)) r.noTempSince.reset();
+    else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
+    else noTempLong = t - *r.noTempSince >= noTempMs;
+    if (!(std::isfinite(H) && H >= m_safety) && !noTempLong) return;
+    if (r.lastSent == 100) return;
+    r.lastSent = 100;
+    m_plugin.setPercent(i, 100, nullptr);                 // (trusted: checked by the caller)
 }
 
 int FanController::indexOf(const QString &key) const
@@ -224,10 +251,29 @@ void FanController::control()
     refreshIds();
     if (!m_plugin.running() || m_plugin.readOnly() || m_quitting || m_plugin.holding() || !trusted()) return;
     const qint64 t = now();
-    // Ids that can't be used: no speed, but the fans being given back are still checked (and asked again)
+    // Ids that can't be used: no speed, but the fans being given back are still checked (and asked again), and one
+    // that stays manual while hot gets 100 %
     if (!m_idProblem.isEmpty()) {
-        for (int i = 0; i < m_plugin.fans().size(); ++i) checkRelease(i, t);
+        for (int i = 0; i < m_plugin.fans().size(); ++i) {
+            checkRelease(i, t);
+            fullIfHot(i, t);
+        }
         return;
+    }
+    // A fan Solwind drives (or sent a speed) that has gone from the list for a few reads may still be manual, with
+    // nothing watching it: every fan goes back to automatic (the others get their settings again on the next round)
+    {
+        bool gone = false;
+        for (auto it = m_fans.begin(); it != m_fans.end(); ++it) {
+            if (indexOf(it.key()) >= 0) { it->missingReads = 0; continue; }
+            // (once for a fan that went, not every few reads after it)
+            if ((it->target || it->lastSent) && ++it->missingReads == missingReadsMax) gone = true;
+        }
+        if (gone) {
+            std::fprintf(stderr, "solwindd: a fan Solwind drove is gone from the fan plugin's list: every fan back to automatic\n");
+            handBackAll();
+            return;
+        }
     }
     const auto &fans = m_plugin.fans();
     bool hotChanged = false;

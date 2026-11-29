@@ -390,18 +390,53 @@ private slots:
         r.round();
         QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
         QVERIFY(r.p.fanList[0].autoControl && r.p.fanList[1].autoControl);
-        // Asked again while it doesn't take (a driver that says it is still manual)
+        // Asked again while it doesn't take (a driver that says it is still manual and doesn't finish commands)
+        r.p.autoFinish = false;
         r.p.fanList[0].autoControl = false;
         r.p.log.clear();
         for (int n = 0; n < 4; ++n) { r.t += 5000; r.round(); }
         QVERIFY2(r.p.log.contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
-        QVERIFY(!r.p.log.contains(u"spd 0 100"_s));            // (no speed with unusable ids)
+        // Still manual at 99 C: 100 % to it (the command goes by position: safe for whichever fan is there), once,
+        // and no other speed
+        QCOMPARE(r.p.log.count(u"spd 0 100"_s), 1);
+        QVERIFY(!r.p.log.contains(u"spd 0 30"_s) && !r.p.log.contains(u"spd 1 100"_s));
+        QCOMPARE(r.c.boostUntil(), 0);
         // Usable again: the setting kept by id applies again
+        r.p.finishAll(true);
+        r.p.autoFinish = true;
         r.p.fanList[1].id = u"json:b"_s;
         r.p.fanList[0].temp = 50;
         r.p.log.clear();
         r.round();
         QCOMPARE(r.p.log, QStringList{ u"spd 0 30"_s });
+    }
+
+    // A fan Solwind drives goes from the plugin's list (a list that is still usable): for two reads nothing happens
+    // (a read in between), at the third every fan goes back to automatic, once; back in the list, its setting applies
+    void goneFanHandsBack()
+    {
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.p.fanList[0].id = u"json:a"_s;
+        r.p.fanList[1].id = u"json:b"_s;
+        r.temp(50);
+        r.c.applyTarget(1, fixedSt(0.6));
+        QCOMPARE(r.p.log.last(), u"spd 1 60"_s);
+        const FanPlugin::Fan b = r.p.fanList.takeAt(1);
+        r.p.log.clear();
+        r.round();
+        r.round();
+        QVERIFY2(r.p.log.isEmpty(), qPrintable(r.p.log.join(u", "_s)));
+        r.round();
+        QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
+        r.p.log.clear();
+        for (int n = 0; n < 5; ++n) { r.t += 5000; r.round(); }
+        QVERIFY2(!r.p.log.contains(u"auto all"_s), qPrintable(r.p.log.join(u", "_s)));   // once
+        r.p.fanList.append(b);
+        r.p.fanList[1].autoControl = true;
+        r.p.log.clear();
+        r.round();
+        QCOMPARE(r.p.log, QStringList{ u"spd 1 60"_s });
     }
 
     // ---------- the safety limit ----------

@@ -148,7 +148,12 @@ General rules:
     is checked as it goes back, whether the provider's list is still the old config's or already the new one's: when
     the config-change signal comes relative to the list's update is not part of the provider contract.
   - If the ids become unusable while Solwind drives fans, every fan goes back to automatic the same way, and the
-    hand-back is still checked; no speed is written until they are usable again (then the settings kept by id apply).
+    hand-back is still checked; no speed is written until they are usable again (then the settings kept by id apply),
+    except 100 % to a fan that stays manual while hot or without a temperature for long (a command goes to a position,
+    and 100 % is safe for whichever fan is there). Max fan ends then.
+  - A fan Solwind drives that is gone from a usable list for 3 reads in a row: every fan goes back to automatic once
+    (the gone one may still be manual with nothing watching it; the others get their settings again next round), and
+    its setting applies again when it comes back.
   - **Commands go to a fan by its id**, not its position, in solwind-hwd's provider interface (today's plugins take a
     position): a list reordered while a command waits must not send one fan's speed to another. Settings are stored by id. A fan that is gone keeps its setting (unowned); when it comes back, the
     setting applies again.

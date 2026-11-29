@@ -94,6 +94,9 @@ private:
     // Every fan back to automatic in one command, each one then checked as it goes back (another config, ids that
     // became unusable): what is safe whatever the plugin's list looks like right now
     void handBackAll();
+    // Ids that can't be used: a fan the hand-back didn't take, hot or without a temperature for long, gets 100 % (the
+    // command goes to a position, and 100 % is safe for whichever fan is there); no other speed
+    void fullIfHot(int fan, qint64 now);
     double tempOf(int fan) const;
     void markReleasing(int fan);
     void checkRelease(int fan, qint64 now);
@@ -115,7 +118,9 @@ private:
         bool hot = false;                     // held at 100% by the safety limit
         std::optional<qint64> noTempSince;    // since when it has no temperature (Curve: its source; Fixed: any)
         std::optional<Release> releasing;     // handed back to automatic, not confirmed yet
+        int missingReads = 0;                 // reads in a row it wasn't in the plugin's list (a fan with an id)
     };
+    static constexpr int missingReadsMax = 3;  // then every fan is handed back: the gone one may still be manual
     // By fan key: the fan's id, or "#<position>" for a fan the plugin gives no id (FanId::positional)
     QMap<QString, FanRuntime> m_fans;
     QString keyOf(int fan) const;                         // the key of the fan at this position (as of refreshIds)
