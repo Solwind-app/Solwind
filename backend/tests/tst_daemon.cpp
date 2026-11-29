@@ -19,6 +19,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "core/JsonPlugin.h"
+
 #include <csignal>
 #include <cstring>
 #include <sys/socket.h>
@@ -292,6 +294,34 @@ private slots:
         m_askedCalls = m_world.calls().mid(callsBefore);
         // (the fake NBFC as the other tests know it: these speeds went to it)
         m_world.state(true, false, u"TestA"_s, 50, { { u"CPU Fan"_s, false, 44 }, { u"GPU Fan"_s } });
+    }
+
+    // Daemon.ProbePlugins (API 2): the drafts of solwind plugin probe for a client (a "add your laptop" page)
+    void probeOverDBus()
+    {
+        const QString hw = m_world.sysRoot() + u"/sys/class/hwmon/hwmon1"_s;
+        const QStringList added{ hw + u"/pwm1"_s, hw + u"/pwm1_enable"_s, hw + u"/pwm2"_s };
+        FakeWorld::writeAt(added[0], "128\n");
+        FakeWorld::writeAt(added[1], "2\n");
+        FakeWorld::writeAt(added[2], "128\n");
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        QDBusMessage m = QDBusMessage::createMethodCall(service, path, u"solwind.Daemon"_s, u"ProbePlugins"_s);
+        const QDBusMessage r = QDBusConnection::sessionBus().call(m, QDBus::Block, 10000);
+        for (const QString &f : added) QFile::remove(f);              // (the other tests know hwmon1 without them)
+        QCOMPARE(r.type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(r.signature(), u"aa{sv}as"_s);
+        const VariantMapList drafts = qdbus_cast<VariantMapList>(r.arguments().at(0).value<QDBusArgument>());
+        const auto fan = std::find_if(drafts.begin(), drafts.end(), [](const QVariantMap &d) { return d.value(u"kind"_s) == u"fan"_s; });
+        QVERIFY(fan != drafts.end());
+        QVERIFY2(fan->value(u"id"_s).toString().endsWith(u"/hp-fan"_s), qPrintable(fan->value(u"id"_s).toString()));
+        QCOMPARE(fan->value(u"dir"_s).toString(), hw);
+        QString why;
+        QVERIFY2(JsonPlugin::parse(fan->value(u"json"_s).toString().toUtf8(), fan->value(u"id"_s).toString(), &why), qPrintable(why));
+        QVERIFY(fan->value(u"verify"_s).toStringList().join(u'\n').contains(u"minPercent"_s));
+        QVERIFY(!fan->value(u"read"_s).toStringList().isEmpty());
+        QVERIFY(signalProcess(*p, SIGTERM));
+        expectCleanExit(*p);
     }
 
     void readingsOverDBus()

@@ -20,7 +20,7 @@ foreach(t jscompat settings cmd reader sensors control fanstate alerts catalog j
     solwind_test(tst_${t})
     add_test(NAME ${t} COMMAND tst_${t})
 endforeach()
-target_sources(tst_catalog PRIVATE ../src/cli/PluginTool.cpp ../src/cli/Probe.cpp)
+target_sources(tst_catalog PRIVATE ../src/cli/PluginTool.cpp)
 solwind_test(tst_controlgolden)
 target_compile_definitions(tst_controlgolden PRIVATE CONTROL_PROBE="$<TARGET_FILE:control_probe>" DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 add_dependencies(tst_controlgolden control_probe)
@@ -33,7 +33,6 @@ target_compile_definitions(tst_helper PRIVATE HELPER_BIN="$<TARGET_FILE:solwind-
 add_dependencies(tst_helper solwind-helper)
 # solwind plugin probe / check
 solwind_test(tst_probe)
-target_sources(tst_probe PRIVATE ../src/cli/Probe.cpp)
 add_test(NAME probe COMMAND tst_probe)
 # solwindd's JSON fans through the helper, both in this process (the core brings the sysfs helpers)
 solwind_test(tst_jsonhelper)

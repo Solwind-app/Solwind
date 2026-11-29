@@ -44,6 +44,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 | `SetLanguage` | s | `tr`, `en`, or `""` |
 | `SetUi` | s key, b on | key: `tray` |
 | `Quit` | | Quits cleanly: fans back to automatic control, the keyboard light on its static color. The answer comes first. |
+| `ProbePlugins` | → aa{sv} drafts, as notes | (API 2) What `solwind plugin probe` finds: a JSON plugin draft for every fan driver with speed files and for the keyboard light, each `id`, `kind` (`fan` / `keyboard`), `dir` (the hwmon or LED folder), `json` (the file's text, valid), `read` (what it read, in the user's language), `verify` (what the user must check before trusting it). `notes`: drivers it couldn't describe and why. Only reads; can take a moment (allow 10 s) |
 
 ## `/solwind/Fans` — `solwind.Fans`
 
@@ -191,4 +192,4 @@ busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2
 | ApiVersion | Solwind | Changes |
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
-| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
+| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |

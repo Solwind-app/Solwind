@@ -117,6 +117,7 @@ add_library(solwind_core STATIC
     src/core/HandBack.cpp
     src/core/HelperClient.cpp
     src/core/WriteBlocked.cpp
+    src/cli/Probe.cpp
     src/core/I18n.cpp
     src/core/JsonPlugin.cpp
     src/core/CaelestiaScheme.cpp
@@ -160,7 +161,7 @@ install(TARGETS solwindd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # The plugin tool (solwind plugins / solwind plugin ...): the catalog, downloading and building plugins, as the user.
 # A program of its own: solwindd never downloads or builds anything.
-add_executable(solwind-plugin src/cli/plugin_main.cpp src/cli/PluginTool.cpp src/cli/PluginTool.h src/cli/Probe.cpp src/cli/Probe.h)
+add_executable(solwind-plugin src/cli/plugin_main.cpp src/cli/PluginTool.cpp src/cli/PluginTool.h)
 target_link_libraries(solwind-plugin PRIVATE solwind_core)
 set_target_properties(solwind-plugin PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "\$ORIGIN")
 

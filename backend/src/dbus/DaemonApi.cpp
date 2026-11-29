@@ -1,5 +1,9 @@
 #include "DaemonApi.h"
 
+#include "cli/Probe.h"
+
+#include <QThread>
+
 #include "ClientHints.h"
 
 #include "core/I18n.h"
@@ -107,6 +111,35 @@ void DaemonApi::SetUi(const QString &key, bool on)
         return;
     }
     m_settings.setUi(key, on);
+}
+
+VariantMapList DaemonApi::ProbePlugins(QStringList &)
+{
+    if (!calledFromDBus()) return {};
+    setDelayedReply(true);
+    const QDBusMessage msg = QDBusContext::message();
+    QDBusConnection conn = connection();
+    // (copies only: the thread touches nothing of solwindd's; the texts in today's language)
+    const Paths paths = m_paths;
+    // (the language's dictionary copied, implicitly shared: nothing of solwindd's is read from the thread, which may
+    // outlive a quit)
+    const QHash<QString, QString> dict = m_i18n.lang() == u"en"_s ? QHash<QString, QString>() : m_i18n.dict().value(m_i18n.lang());
+    QThread *worker = QThread::create([msg, conn, paths, dict]() mutable {
+        const auto t = [&](const QString &s) { return dict.value(s, s); };
+        QStringList notes;
+        VariantMapList out;
+        const auto add = [&](const QList<probe::Draft> &ds, const QString &kind) {
+            for (const probe::Draft &d : ds)
+                out.append({ { u"id"_s, d.id }, { u"kind"_s, kind }, { u"dir"_s, d.dir }, { u"json"_s, QString::fromUtf8(d.json) },
+                             { u"read"_s, d.read }, { u"verify"_s, d.verify } });
+        };
+        add(probe::drafts(paths, &notes, t), u"fan"_s);
+        add(probe::keyboardDrafts(paths, &notes, t), u"keyboard"_s);
+        conn.send(msg.createReply(QVariantList{ QVariant::fromValue(out), notes }));
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+    return {};
 }
 
 void DaemonApi::Quit()

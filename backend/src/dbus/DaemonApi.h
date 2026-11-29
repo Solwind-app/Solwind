@@ -74,6 +74,9 @@ public slots:
     Q_SCRIPTABLE void SetUi(const QString &key, bool on);
     // Quits cleanly (pending settings written first); the reply is sent before the daemon goes away
     Q_SCRIPTABLE void Quit();
+    // (API 2) JSON plugin drafts for this laptop (solwind plugin probe): only reads /sys. Answered from a worker
+    // thread (a keyboard light's file can go into its driver): drafts {id, kind, dir, json, read, verify}, notes
+    Q_SCRIPTABLE VariantMapList ProbePlugins(QStringList &notes);
 
 signals:
     void quitRequested();

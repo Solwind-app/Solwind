@@ -138,6 +138,11 @@ allow`) and `action` (a method you may call yourself, e.g. `StartService`). Show
 button for the `action`, and follow its `PropertiesChanged`: it changes as soon as the cause goes. A code you don't
 know: treat it as read-only.
 
+**Adding a laptop from your window**: `ProbePlugins` on `/solwind` gives the drafts `solwind plugin probe` makes
+(the JSON text, what was read, what the user must check). Show them, let the user fill in what must be checked (for
+fans the lowest speed), save the file and offer `solwind helper install <file>` and `solwind helper test <Brand>/<name>`
+(they ask for the password). [PLUGINS.md](PLUGINS.md) explains the fields.
+
 **The firmware taking the fans back**: some laptops reload their own fan curve on their own, for example when the power
 profile changes. A plugin that knows this sends `HandedBack(fan, reason)`: solwindd sets those fans to Auto (saved)
 instead of fighting the firmware, and shows a notification. Update what your program shows; don't set the speed

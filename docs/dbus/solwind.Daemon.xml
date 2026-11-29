@@ -37,4 +37,9 @@
     </method>
     <method name="Quit">
     </method>
+    <method name="ProbePlugins">
+      <arg type="aa{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>
+      <arg name="notes" type="as" direction="out"/>
+    </method>
   </interface>
