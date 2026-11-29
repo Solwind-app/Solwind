@@ -241,6 +241,9 @@ private slots:
         FakeWorld::writeAt(work + u"/HP/cpp/CMakeLists.txt"_s, "project(x)\n");
         FakeWorld::writeAt(work + u"/HP/cpp/cpp.plugin.json"_s, fan);
         FakeWorld::writeAt(work + u"/HP/bad/bad.plugin.json"_s, "{ \"solwind\": 1, \"id\": \"HP/bad\" }");
+        // a folder that is a link to another one of the download
+        QVERIFY(QFile::link(u"x-fan"_s, work + u"/HP/linked"_s));
+        QVERIFY(QFile::link(u"x-fan.plugin.json"_s, work + u"/HP/x-fan/linked.plugin.json"_s));
         git({ u"add"_s, u"-A"_s });
         git({ u"commit"_s, u"-qm"_s, u"plugins"_s });
         const QString commit = git({ u"rev-parse"_s, u"HEAD"_s });
@@ -249,7 +252,7 @@ private slots:
         git({ u"config"_s, u"uploadpack.allowFilter"_s, u"true"_s }, bare);
         git({ u"config"_s, u"uploadpack.allowAnySHA1InWant"_s, u"true"_s }, bare);
         QByteArray entries;
-        for (const char *id : { "HP/x-fan", "HP/cpp", "HP/bad" })
+        for (const char *id : { "HP/x-fan", "HP/cpp", "HP/bad", "HP/linked" })
             entries += "{\"id\": \"" + QByteArray(id) + "\", \"kind\": \"fan\", \"description\": \"x\", \"commit\": \"" + commit.toLatin1()
                        + "\", \"fits\": {\"vendors\": [\"HP\"]}},";
         entries += "{\"id\": \"HP/kbd\", \"kind\": \"keyboard\", \"description\": \"x\", \"commit\": \"" + commit.toLatin1()
@@ -284,6 +287,7 @@ private slots:
         QVERIFY2(e.contains(u"isn't a JSON plugin"_s), qPrintable(e));
         QCOMPARE(fetch(u"HP/bad"_s, &e).first, 1);
         QVERIFY2(e.contains(u"isn't a valid JSON plugin"_s), qPrintable(e));
+        QCOMPARE(fetch(u"HP/linked"_s, &e).first, 1);          // (the folder is a link)
         QCOMPARE(fetch(u"HP/none"_s, &e).first, 2);
         QVERIFY(fetch(u"HP/bad"_s).second.isEmpty());
     }

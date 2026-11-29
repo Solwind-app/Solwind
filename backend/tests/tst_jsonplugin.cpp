@@ -319,6 +319,28 @@ private slots:
         bad.replace("\"rpm\": \"fan1_input\"", "\"rpm\": \"pwm1\"");
         QCOMPARE(refused(bad, u"Test/shared"_s), u"fan.fans: \"pwm1\" is not a fan speed file (fan<N>_input)"_s);
     }
+    // A hand-back that fails isn't said (no notice every 15 s); once it can be written, it goes and is said
+    void notTurningHandBackFails()
+    {
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        QByteArray withRpm = sharedFan;
+        withRpm.replace("\"pwm\": \"pwm1\" }", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\" }");
+        load(withRpm, u"Test/shared"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 9'000'000;
+        jf->now = [&] { return t; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 60);
+        QVERIFY(QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner));   // (the write fails)
+        jf->readNow();                                                       // (sees it can't write: still tries)
+        for (int s = 0; s < 4; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 0);
+        QVERIFY(QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner | QFile::WriteOwner));
+        for (int s = 0; s < 4; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
     // One mode file per fan: only the fan that doesn't turn goes back
     void notTurningPerFan()
     {

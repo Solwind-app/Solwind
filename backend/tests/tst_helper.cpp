@@ -462,6 +462,17 @@ private slots:
         advance(1000);
         QCOMPARE(file(u"pwm1"_s), 128);
         QCOMPARE(file(u"pwm2"_s), 153);
+        // a restore that fails is tried again each second
+        temp(96);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner);
+        temp(80);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner | QFile::WriteOwner);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 128);
         // and 100 % asked while hot stays 100 %
         temp(96);
         advance(1000);

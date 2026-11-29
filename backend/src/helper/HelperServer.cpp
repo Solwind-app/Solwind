@@ -132,6 +132,7 @@ struct HelperServer::Lease {
     std::unique_ptr<FanDriver> drv;
     QList<int> pct;                // per fan, what is written: -1 automatic (100 at the hard limit)
     QList<int> asked;              // per fan, what the client asked (written again once the hard limit lets go)
+    bool restore = false;          // the limit let go and the speeds asked aren't written yet (tried each second)
     QList<int> mode;               // the mode files as last written / read
     QList<int> written;            // the pwm value written last per fan (-1: none)
     QString lastError;             // the last write's failure ("" = it worked)
@@ -535,14 +536,18 @@ void HelperServer::hotRule()
     }
     if (!l.hot) {
         // Let go: the speeds the client asked are written again (a Fixed fan would stay at 100 % otherwise: the client
-        // sent its speed and sees no reason to send it again)
+        // sent its speed and sees no reason to send it again), each second until that took
         if (wasHot && l.pct != l.asked) {
             log(u"%1: below the temperature limit again: back to the speeds asked"_s.arg(l.plugin));
+            l.restore = true;
+        }
+        if (l.restore) {
             l.pct = l.asked;
-            apply();
+            if (apply().isEmpty()) l.restore = false;
         }
         return;
     }
+    l.restore = false;
     bool change = false;
     for (int &p : l.pct) if (p >= 0 && p != 100) { p = 100; change = true; }
     if (change) log(u"%1: at the temperature limit (%2 °C): 100 %"_s.arg(l.plugin).arg(std::isfinite(t) ? QString::number(t) : u"none"_s));

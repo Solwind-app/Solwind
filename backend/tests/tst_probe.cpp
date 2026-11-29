@@ -128,6 +128,23 @@ private slots:
         QString why;
         QVERIFY2(JsonPlugin::parse(ds[0].json, ds[0].id, &why), qPrintable(why));
     }
+    // Two drivers of the same name: two drafts, two ids
+    void sameDriverTwice()
+    {
+        world();
+        for (int n : { 5, 6 }) {
+            put(hw(n) + u"/name"_s, "hp");
+            put(hw(n) + u"/pwm1_enable"_s, "2");
+            put(hw(n) + u"/pwm1"_s, "0");
+        }
+        QStringList notes;
+        const auto ds = probe::drafts(paths, &notes);
+        QCOMPARE(ds.size(), 2);
+        QCOMPARE(ds[0].id, u"ASUSTeK/hp-fan"_s);
+        QCOMPARE(ds[1].id, u"ASUSTeK/hp-fan-2"_s);
+        QString why;
+        QVERIFY2(JsonPlugin::parse(ds[1].json, ds[1].id, &why), qPrintable(why));
+    }
     // Mode files not all on one automatic value (a fan program drives them): 2, and said
     void modeNotAutomaticNow()
     {

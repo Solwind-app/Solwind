@@ -501,6 +501,29 @@ private slots:
         QVERIFY2(!r.p.log.mid(first).contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
     }
 
+    // Fans handed back on purpose (a fan that doesn't turn, the firmware taking them) end max fan: else every round
+    // would write 100 % to them again
+    void handedBackEndsBoost()
+    {
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.3));
+        QVERIFY(r.c.setBoost(-1));
+        r.round();
+        QVERIFY(r.p.log.contains(u"spd 0 100"_s) && r.p.log.contains(u"spd 1 100"_s));
+        emit r.p.handedBack(-1, u"why"_s);
+        QTest::qWait(10);                                      // (after the read that said so)
+        QVERIFY(!r.c.boosting());
+        r.p.log.clear();
+        r.round();
+        QVERIFY2(!r.p.log.contains(u"spd 0 100"_s) && !r.p.log.contains(u"spd 1 100"_s), qPrintable(r.p.log.join(u", "_s)));
+        // without max fan nothing changes
+        emit r.p.handedBack(0, u"why"_s);
+        QTest::qWait(10);
+        QVERIFY(!r.c.boosting());
+    }
+
     // As a real plugin: the list shows a command only after the next read. The round the ids break sends "auto all"
     // and no 100 % yet (the fan still looks manual only because the list wasn't read); 100 % only once a read started
     // after the hand-back still shows it manual; a failed 100 % is tried again

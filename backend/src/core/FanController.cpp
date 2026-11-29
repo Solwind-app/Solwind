@@ -21,6 +21,17 @@ FanController::FanController(FanPlugin &plugin, const I18n &i18n, QObject *paren
 {
     now = [] { return QDateTime::currentMSecsSinceEpoch(); };
     gpuTemp = [] { return NaN; };
+    // The firmware, or the plugin, gave fans back on purpose (a power profile change, a fan that doesn't turn): max
+    // fan ends, or the next round would write 100 % to them again and again. After the read that said so (not inside
+    // it), each fan back to its own setting.
+    connect(&m_plugin, &FanPlugin::handedBack, this, [this] {
+        if (!boosting()) return;
+        QTimer::singleShot(0, this, [this] {
+            if (!boosting()) return;
+            std::fprintf(stderr, "solwindd: max fan off: the fans were handed back\n");
+            setBoost(0);
+        });
+    });
 }
 
 // Writing only through a plugin trusted to write; a ReadOnly / Untested plugin gets no command, but an Untested one

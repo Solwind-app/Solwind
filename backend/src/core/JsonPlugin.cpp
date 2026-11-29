@@ -248,20 +248,26 @@ void JsonFan::poll()
         const QString why = m_host.t(u"%1 didn't turn for 15 s although Solwind asked for half its speed or more: back on automatic. The driver may not take speeds on this laptop, or the fan is stuck."_s)
                                 .arg(named.join(u", "_s));
         std::fprintf(stderr, "solwindd: %s\n", qPrintable(why));
-        // (one mode file: none can be handed back alone)
+        // (one mode file: none can be handed back alone.) Said only once it took: a hand-back that failed is tried
+        // again by the same rule, without a new notice each time
         const bool all = m_spec.sharedMode() || still.size() == m_pct.size();
+        auto gone = [this, why](int fan) {
+            return [this, fan, why](bool ok, const QString &error) {
+                if (ok) emit handedBack(fan, why);
+                else std::fprintf(stderr, "solwindd: handing it back failed: %s\n", qPrintable(error));
+            };
+        };
         if (m_helperSha.isEmpty()) {
             if (all) m_pct.fill(-1);
             else for (int i : still) m_pct[i] = -1;
             const QString e = apply();
-            if (!e.isEmpty()) std::fprintf(stderr, "solwindd: handing it back failed: %s\n", qPrintable(e));
+            const QList<int> which = all ? QList<int>{ -1 } : still;
+            for (int i : which) gone(i)(e.isEmpty(), e);
         } else if (all) {
-            helperChange(-1, -1, nullptr);
+            helperChange(-1, -1, gone(-1));
         } else {
-            for (int i : still) helperChange(i, -1, nullptr);
+            for (int i : still) helperChange(i, -1, gone(i));
         }
-        if (all) emit handedBack(-1, why);
-        else for (int i : still) emit handedBack(i, why);
     }
     if (!takenBack.isEmpty()) {
         const QString why = m_host.t(u"The firmware took the fans back; Solwind leaves them to it"_s);

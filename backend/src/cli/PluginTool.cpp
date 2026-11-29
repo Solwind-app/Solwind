@@ -561,7 +561,11 @@ int Runner::fetchJson(const QString &id, QTextStream &to)
     const QString file = src + u'/' + id.section(u'/', 1) + u".plugin.json"_s;
     if (QFileInfo::exists(src + u"/CMakeLists.txt"_s) || !QFileInfo::exists(file) || QFileInfo(file).isSymLink())
         return fail(t(u"%1 isn't a JSON plugin (the fan helper takes only those): its folder has no %2"_s).arg(id, QFileInfo(file).fileName()));
-    QFile f(file);
+    // (and really in its own folder of the download: no link in the way leads elsewhere)
+    const QString real = QFileInfo(file).canonicalFilePath(), base = QFileInfo(src).canonicalFilePath();
+    if (real.isEmpty() || base.isEmpty() || !real.startsWith(base + u'/') || QFileInfo(src).isSymLink())
+        return fail(t(u"%1 isn't a JSON plugin (the fan helper takes only those): its folder has no %2"_s).arg(id, QFileInfo(file).fileName()));
+    QFile f(real);
     if (!f.open(QIODevice::ReadOnly)) return fail(t(u"Can't read %1"_s).arg(file));
     const QByteArray text = f.read(256 * 1024 + 1);
     QString why;

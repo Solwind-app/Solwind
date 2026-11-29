@@ -106,6 +106,9 @@ QList<probe::Draft> probe::drafts(const Paths &paths, QStringList *notes, const 
         Draft d;
         d.dir = dir;
         d.id = brand + u'/' + clean(name, 48) + u"-fan"_s;
+        // (two drivers of the same name: the second one's draft gets another id)
+        for (int n = 2; std::any_of(out.begin(), out.end(), [&](const Draft &o) { return o.id == d.id; }); ++n)
+            d.id = brand + u'/' + clean(name, 48) + u"-fan-"_s + QString::number(n);
         const bool shared = !modeFile.contains(u"{n}"_s);
         // The automatic value: what the mode files say now, if that is an automatic mode (2 and up) and the same for all
         QList<int> modes;
