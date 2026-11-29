@@ -258,7 +258,11 @@ private slots:
         QVERIFY(bus.connect(service, u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Sampled"_s, this, SLOT(onSampled(QVariantMap))));
         QDBusInterface api(service, path, service);
         QVERIFY(api.call(u"Watch"_s, u"window"_s).type() == QDBusMessage::ReplyMessage);   // NBFC every 2 s
+        // The first read and what it changed (ConfigId among it) are over before anything is counted: signals of one
+        // connection arrive in order, so once a second read's sample is here, the first read's changes came before it
+        QTRY_VERIFY_WITH_TIMEOUT(m_sampled >= 2, 10000);
         m_changed.clear();
+        m_sampled = 0;
         m_world.state(true, false, u"TestA"_s, 50, { { u"CPU Fan"_s, false, 61 }, { u"GPU Fan"_s } });
         QTRY_VERIFY_WITH_TIMEOUT(m_changed.contains(u"Fans"_s), 6000);
         QVERIFY(!m_changed.contains(u"ConfigId"_s));          // only what changed
