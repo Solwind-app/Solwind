@@ -54,6 +54,28 @@ installed: that one is untested again). A C++ plugin is tested this way only if 
 
 ## JSON plugins
 
+### Starting from this laptop
+
+```sh
+solwind plugin probe --out ~/drafts     # a draft for every hwmon fan driver here: ~/drafts/<Brand>/<name>.plugin.json
+solwind plugin check ~/drafts/HP/hp-fan.plugin.json
+```
+
+`probe` only reads `/sys`. It writes the draft from what the files say and the kernel's meaning of them
+(`Documentation/ABI/testing/sysfs-class-hwmon`: `pwm<N>` 0–255, `pwm<N>_enable` 0 full speed, 1 manual, 2 and up
+automatic), and lists apart what it couldn't know:
+
+- `minPercent` is 100 in the draft: while Solwind drives them the fans never go below full speed. The lowest speed
+  your fans really run at can't be read from the files; find it (watch the RPM) and lower it to that.
+- `auto` is what the mode file says when you run it. Run it with nothing driving the fans (Solwind quit, no other fan
+  program): otherwise it can't tell, writes 2, and says so.
+- `match` names only your board; `trust` is `untested`.
+
+`check` reads a file the way solwindd does and says what it finds here: whether the match fits, the driver folder (or
+which files it lacks), the mode files and speeds now, the lowest speed it would write, the trust on this board, and
+whether the fan helper has the same file installed. Exit codes: 0 valid and its driver is here, 1 not valid, 3 valid
+but not for this laptop.
+
 ### A fan plugin
 
 [`examples/plugins/HP/hp-wmi-fan.plugin.json`](examples/plugins/HP/hp-wmi-fan.plugin.json) describes HP Victus /

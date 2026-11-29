@@ -1,0 +1,219 @@
+// solwind plugin probe / check (src/cli/Probe) against fake /sys trees: the drafts parse and say what they read and
+// what to check; shared and per-fan mode files, a gap, a fan without a mode file, labels, no CPU temperature; --out
+// never over a file; check's answers (valid here, not here and why, not valid, the helper's copy).
+#include "TestEnv.h"
+#include "cli/Probe.h"
+#include "core/I18n.h"
+#include "core/JsonPlugin.h"
+
+#include <QDir>
+#include <QTemporaryDir>
+#include <QTest>
+
+using namespace Qt::StringLiterals;
+
+class TstProbe : public QObject
+{
+    Q_OBJECT
+
+    std::unique_ptr<QTemporaryDir> d;
+    Paths paths;
+    I18n i18n;
+
+    QString root() const { return d->path(); }
+    QString hw(int n) const { return root() + u"/sys/class/hwmon/hwmon%1"_s.arg(n); }
+    static void put(const QString &path, const QByteArray &v) { FakeWorld::writeAt(path, v + "\n"); }
+    void world(bool cpu = true)
+    {
+        d = std::make_unique<QTemporaryDir>();
+        paths = Paths();
+        paths.sysRoot = root();
+        put(root() + u"/sys/class/dmi/id/sys_vendor"_s, "ASUSTeK COMPUTER INC.");
+        put(root() + u"/sys/class/dmi/id/board_name"_s, "FX507ZM");
+        put(root() + u"/sys/class/dmi/id/product_name"_s, "TUF Gaming");
+        put(hw(0) + u"/name"_s, "acpitz");
+        put(hw(0) + u"/temp1_input"_s, "40000");
+        if (cpu) {
+            put(hw(1) + u"/name"_s, "coretemp");
+            put(hw(1) + u"/temp1_input"_s, "50000");
+        }
+    }
+    static QJsonObject fanOf(const QByteArray &json) { return QJsonDocument::fromJson(json).object().value(u"fan"_s).toObject(); }
+    int probeOut(const QString &outDir, QString *outText, QString *errText)
+    {
+        QTextStream out(outText), err(errText);
+        return probe::runProbe(paths, outDir, u"en"_s, i18n, out, err);
+    }
+    int check(const QString &file, QString *outText, const QString &helper = {})
+    {
+        QString e;
+        QTextStream out(outText), err(&e);
+        const int rc = probe::runCheck(paths, file, helper.isEmpty() ? root() + u"/nohelper"_s : helper, u"en"_s, i18n, out, err);
+        out.flush();
+        *outText += e;
+        return rc;
+    }
+
+private slots:
+    // One mode file for both fans, as HP's: the draft is the plugin a person would write, minPercent 100
+    void sharedModeFile()
+    {
+        world();
+        put(hw(5) + u"/name"_s, "hp");
+        put(hw(5) + u"/pwm1_enable"_s, "2");
+        put(hw(5) + u"/pwm1"_s, "0");
+        put(hw(5) + u"/pwm2"_s, "0");
+        put(hw(5) + u"/fan1_input"_s, "0");
+        put(hw(5) + u"/fan1_label"_s, "CPU %1 Fan");             // (a label with a placeholder stays as it is)
+        QStringList notes;
+        const auto ds = probe::drafts(paths, &notes);
+        QCOMPARE(ds.size(), 1);
+        QVERIFY2(notes.isEmpty(), qPrintable(notes.join(u"; "_s)));
+        const probe::Draft &dr = ds[0];
+        QCOMPARE(dr.id, u"ASUSTeK/hp-fan"_s);
+        QString why;
+        QVERIFY2(JsonPlugin::parse(dr.json, dr.id, &why), qPrintable(why));
+        const QJsonObject f = fanOf(dr.json);
+        QCOMPARE(f.value(u"trust"_s).toString(), u"untested"_s);
+        QCOMPARE(f.value(u"mode"_s).toObject(), (QJsonObject{ { u"file"_s, u"pwm1_enable"_s }, { u"manual"_s, 1 }, { u"auto"_s, 2 } }));
+        QCOMPARE(f.value(u"minPercent"_s).toInt(), 100);
+        QCOMPARE(f.value(u"temperature"_s).toString(), u"cpu"_s);
+        QCOMPARE(f.value(u"match"_s).toObject().value(u"dmi"_s).toObject().value(u"board_name"_s).toArray(), QJsonArray{ u"FX507ZM"_s });
+        const QJsonArray fans = f.value(u"fans"_s).toArray();
+        QCOMPARE(fans.size(), 2);
+        QCOMPARE(fans[0].toObject().value(u"name"_s).toString(), u"CPU %1 Fan"_s);
+        QCOMPARE(fans[1].toObject().value(u"name"_s).toString(), u"Fan 2"_s);
+        QVERIFY(dr.read.join(u"\n"_s).contains(u"one mode file for all 2 fans"_s));
+        QVERIFY(dr.read.join(u"\n"_s).contains(u"no fan2_input"_s));
+        QVERIFY(dr.verify.join(u"\n"_s).contains(u"\"minPercent\": 100"_s));
+        QVERIFY(dr.verify.join(u"\n"_s).contains(u"\"auto\": 2 is what the mode file says now"_s));
+    }
+    // A mode file per fan, an automatic value other than 2 read from them; a gap and a fan without its mode file left out
+    void perFanModeFiles()
+    {
+        world();
+        put(hw(3) + u"/name"_s, "it87");
+        for (int n : { 1, 2, 3 }) put(hw(3) + u"/pwm%1"_s.arg(n), "128");
+        put(hw(3) + u"/pwm5"_s, "128");                           // (after a gap)
+        put(hw(3) + u"/pwm1_enable"_s, "5");
+        put(hw(3) + u"/pwm2_enable"_s, "5");                      // (pwm3 has none)
+        QStringList notes;
+        const auto ds = probe::drafts(paths, &notes);
+        QCOMPARE(ds.size(), 1);
+        const QJsonObject f = fanOf(ds[0].json);
+        QCOMPARE(f.value(u"mode"_s).toObject(), (QJsonObject{ { u"file"_s, u"pwm{n}_enable"_s }, { u"manual"_s, 1 }, { u"auto"_s, 5 } }));
+        QCOMPARE(f.value(u"fans"_s).toArray().size(), 2);
+        const QString n = notes.join(u"\n"_s);
+        QVERIFY2(n.contains(u"pwm5 is left out"_s) && n.contains(u"pwm3 is left out"_s), qPrintable(n));
+        QString why;
+        QVERIFY2(JsonPlugin::parse(ds[0].json, ds[0].id, &why), qPrintable(why));
+    }
+    // Mode files not all on one automatic value (a fan program drives them): 2, and said
+    void modeNotAutomaticNow()
+    {
+        world(false);                                           // (and no CPU temperature driver)
+        put(hw(4) + u"/name"_s, "nct6775");
+        put(hw(4) + u"/pwm1"_s, "200");
+        put(hw(4) + u"/pwm2"_s, "200");
+        put(hw(4) + u"/pwm1_enable"_s, "1");
+        put(hw(4) + u"/pwm2_enable"_s, "2");
+        put(hw(4) + u"/temp1_input"_s, "45000");
+        QStringList notes;
+        const auto ds = probe::drafts(paths, &notes);
+        QCOMPARE(ds.size(), 1);
+        const QJsonObject f = fanOf(ds[0].json);
+        QCOMPARE(f.value(u"mode"_s).toObject().value(u"auto"_s).toInt(), 2);
+        QCOMPARE(f.value(u"temperature"_s).toString(), u"temp1_input"_s);
+        const QString v = ds[0].verify.join(u"\n"_s);
+        QVERIFY2(v.contains(u"says 1, 2 now"_s) && v.contains(u"temp1_input is used"_s), qPrintable(v));
+    }
+    // Nothing a plugin can describe: said, and no draft
+    void nothingToDescribe()
+    {
+        world();
+        put(hw(2) + u"/name"_s, "thinkpad");
+        put(hw(2) + u"/pwm1"_s, "128");                           // (no mode file)
+        QStringList notes;
+        QVERIFY(probe::drafts(paths, &notes).isEmpty());
+        QVERIFY2(notes.join(u"\n"_s).contains(u"no mode file"_s), qPrintable(notes.join(u"\n"_s)));
+        QString o, e;
+        QCOMPARE(probeOut(QString(), &o, &e), 1);
+        QVERIFY2(e.contains(u"NBFC"_s), qPrintable(e));
+        QVERIFY(o.isEmpty());
+    }
+    // --out writes <Brand>/<name>.plugin.json, never over an existing one
+    void outFolder()
+    {
+        world();
+        put(hw(5) + u"/name"_s, "hp");
+        put(hw(5) + u"/pwm1_enable"_s, "2");
+        put(hw(5) + u"/pwm1"_s, "0");
+        const QString dir = root() + u"/drafts"_s;
+        QString o, e;
+        QCOMPARE(probeOut(dir, &o, &e), 0);
+        QVERIFY(o.isEmpty());
+        const QString file = dir + u"/ASUSTeK/hp-fan.plugin.json"_s;
+        QVERIFY2(QFileInfo::exists(file), qPrintable(e));
+        put(file, "mine");
+        QCOMPARE(probeOut(dir, &o, &e), 1);
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), QByteArray("mine\n"));
+    }
+    // check: valid and found; the helper's copy; not here (the board, a missing file); not valid; a keyboard plugin
+    void checking()
+    {
+        world();
+        put(hw(5) + u"/name"_s, "hp");
+        put(hw(5) + u"/pwm1_enable"_s, "2");
+        put(hw(5) + u"/pwm1"_s, "0");
+        put(hw(5) + u"/pwm2"_s, "0");
+        QStringList notes;
+        const QByteArray json = probe::drafts(paths, &notes).value(0).json;
+        const QString file = root() + u"/hp.plugin.json"_s;
+        FakeWorld::writeAt(file, json);
+        QString o;
+        QCOMPARE(check(file, &o), 0);
+        QVERIFY2(o.contains(u"driver: "_s + hw(5)) && o.contains(u"lowest speed written: 100 % = 255 of 255"_s)
+                     && o.contains(u"trust here: untested"_s) && o.contains(u"not installed for the fan helper"_s), qPrintable(o));
+        const QString helper = root() + u"/helper"_s;
+        FakeWorld::writeAt(helper + u"/ASUSTeK/hp-fan.plugin.json"_s, json);
+        o.clear();
+        QCOMPARE(check(file, &o, helper), 0);
+        QVERIFY2(o.contains(u"installed for the fan helper, the same file"_s), qPrintable(o));
+        FakeWorld::writeAt(helper + u"/ASUSTeK/hp-fan.plugin.json"_s, json + " ");
+        o.clear();
+        QCOMPARE(check(file, &o, helper), 0);
+        QVERIFY2(o.contains(u"another version"_s), qPrintable(o));
+        // another board
+        put(root() + u"/sys/class/dmi/id/board_name"_s, "OTHER");
+        o.clear();
+        QCOMPARE(check(file, &o), 3);
+        QVERIFY2(o.contains(u"doesn't fit"_s) && o.contains(u"isn't on this laptop"_s), qPrintable(o));
+        put(root() + u"/sys/class/dmi/id/board_name"_s, "FX507ZM");
+        // a file gone
+        QFile::remove(hw(5) + u"/pwm2"_s);
+        o.clear();
+        QCOMPARE(check(file, &o), 3);
+        QVERIFY2(o.contains(hw(5) + u" lacks: pwm2"_s), qPrintable(o));
+        // not valid
+        QByteArray bad = json;
+        bad.replace("\"minPercent\": 100", "\"minPercent\": 150");
+        FakeWorld::writeAt(file, bad);
+        o.clear();
+        QCOMPARE(check(file, &o), 1);
+        QVERIFY2(o.contains(u"Not valid: fan: \"minPercent\" must be a whole number from 0 to 100"_s), qPrintable(o));
+        FakeWorld::writeAt(file, R"({ "solwind": 1, "id": "../x", "kind": "fan" })");
+        o.clear();
+        QCOMPARE(check(file, &o), 1);
+        // a keyboard plugin: valid, nothing more to check here
+        FakeWorld::writeAt(file, R"({ "solwind": 1, "id": "MSI/kbd", "kind": "keyboard", "version": "1",
+            "keyboard": { "backend": "led-mono", "lights": "named", "name": "msiacpi::kbd_backlight" } })");
+        o.clear();
+        QCOMPARE(check(file, &o), 0);
+        QVERIFY2(o.contains(u"Valid: MSI/kbd (keyboard plugin)"_s), qPrintable(o));
+    }
+};
+
+QTEST_GUILESS_MAIN(TstProbe)
+#include "tst_probe.moc"

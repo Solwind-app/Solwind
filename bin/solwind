@@ -86,6 +86,11 @@ Kullanım: solwind [komut]
   plugin disable <ad> Eklentiyi kapat (silinmez; solwindd yeniden başlayınca yüklemez), enable ile açılır
   plugin test <ad> [off]
                      Henüz test edilmemiş bir fan eklentisini bu laptopta dene: sen denerken fanlara yazar; off bitirir
+  plugin probe [--out <klasör>]
+                     Bu laptopun fan sürücülerinden JSON fan eklentisi taslağı çıkar (sadece okur); neyin okunduğunu,
+                     neyin kontrol edilmesi gerektiğini söyler
+  plugin check <dosya>
+                     JSON eklentisini Solwind'in okuduğu gibi kontrol et ve bu laptopta ne bulduğunu göster
   helper allow | deny Fan yardımcısı (solwind-helper, root): kullanıcının fan hızı yazmasına izin ver / izni kaldır
   helper install <dosya>
                      JSON fan eklentisini fan yardımcısı için kur (/etc/solwind/plugins; kontrol edilir, derlenmez)
@@ -136,6 +141,11 @@ Usage: solwind [command]
                      Turn a plugin off without removing it (solwindd doesn't load it when it starts again); enable: on
   plugin test <name> [off]
                      Try an untested fan plugin on this laptop: it writes to the fans while you test it; off ends it
+  plugin probe [--out <folder>]
+                     A JSON fan plugin draft from this laptop's fan drivers (only reads); says what it read and what
+                     has to be checked
+  plugin check <file>
+                     Check a JSON plugin the way Solwind reads it, and show what it finds on this laptop
   helper allow | deny The fan helper (solwind-helper, root): let your user write fan speeds / take that back
   helper install <file>
                      Install a JSON fan plugin for the fan helper (/etc/solwind/plugins; checked, nothing is built)

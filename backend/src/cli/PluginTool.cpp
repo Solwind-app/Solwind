@@ -1,7 +1,9 @@
 #include "PluginTool.h"
 
 #include "core/I18n.h"
+#include "Probe.h"
 #include "core/JsonPlugin.h"
+#include "core/PluginLoader.h"
 #include "plugins/SolwindPlugin.h"
 
 #include <QDateTime>
@@ -662,10 +664,18 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
     const QString cmd = args.value(0);
     const QStringList rest = args.mid(1);
     auto usage = [&] {
-        err << i18n.tIn(options.lang, u"Usage: solwind plugin list | install <name> | install --source <folder> <name> | update [<name>...] | remove <name> | enable <name> | disable <name> | test <name> [off]"_s)
+        err << i18n.tIn(options.lang, u"Usage: solwind plugin list | install <name> | install --source <folder> <name> | update [<name>...] | remove <name> | enable <name> | disable <name> | test <name> [off] | probe [--out <folder>] | check <file>"_s)
             << Qt::endl;
         return 2;
     };
+    // (only reading /sys and the file: no catalog, nothing installed)
+    Paths paths;
+    paths.sysRoot = options.sysRoot;
+    if (cmd == u"probe"_s && rest.isEmpty()) return probe::runProbe(paths, QString(), options.lang, i18n, out, err);
+    if (cmd == u"probe"_s && rest.size() == 2 && rest[0] == u"--out"_s && !rest[1].isEmpty())
+        return probe::runProbe(paths, rest[1], options.lang, i18n, out, err);
+    if (cmd == u"check"_s && rest.size() == 1)
+        return probe::runCheck(paths, rest[0], PluginLoader::helperFolder(), options.lang, i18n, out, err);
     if (cmd == u"list"_s && rest.isEmpty()) return r.list(false);
     if (cmd == u"list"_s && rest == QStringList{ u"--json"_s }) return r.list(true);
     if (cmd == u"install"_s && rest.size() == 1) return r.install(rest[0], QString());
