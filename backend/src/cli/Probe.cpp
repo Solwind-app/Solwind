@@ -193,7 +193,7 @@ QList<probe::Draft> probe::keyboardDrafts(const Paths &paths, QStringList *notes
         if (!c.rgbZones.isEmpty())
             notes->append(t(u"Keyboard: hp-wmi's rgb_zones files are there; a JSON plugin can't describe them (the C++ HP/hp-wmi-rgb-zones does)"_s));
         else if (c.leds.isEmpty())
-            notes->append(t(u"Keyboard: no keyboard light in /sys/class/leds (*::kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB or a C++ plugin"_s));
+            notes->append(t(u"Keyboard: no keyboard light in /sys/class/leds (*:kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB or a C++ plugin"_s));
         return out;
     }
     const KbdLight &first = lights.first();

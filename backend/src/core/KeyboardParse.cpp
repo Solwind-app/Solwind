@@ -38,11 +38,13 @@ KbdCandidates KeyboardParse::candidates(const QString &text)
     KbdCandidates c;
     c.leds = leds;
     c.rgbZones = rgbZones;
-    static const QRegularExpression numberedRe(u"::kbd_backlight_zone[0-9]+\\z"_s);
+    // (by the function part of the name, after its last ':' - the kernel's devicename:color:function)
+    const auto function = [](const QString &name) { return name.mid(name.lastIndexOf(u':') + 1); };
+    static const QRegularExpression numberedRe(u"\\Akbd_backlight_zone[0-9]+\\z"_s);
     QList<KbdLight> numbered, named;
     for (const KbdLight &l : leds) {
-        if (numberedRe.match(l.name).hasMatch()) numbered << l;
-        if (l.name.contains(u"::kbd_zoned_backlight-"_s)) named << l;
+        if (numberedRe.match(function(l.name)).hasMatch()) numbered << l;
+        if (function(l.name).startsWith(u"kbd_zoned_backlight-"_s)) named << l;
     }
     const bool oneDriver = std::all_of(numbered.begin(), numbered.end(), [&](const KbdLight &l) { return l.driver == numbered[0].driver; });
     c.zoned = !named.isEmpty() ? named : !numbered.isEmpty() && oneDriver ? numbered : QList<KbdLight>();
@@ -50,9 +52,9 @@ KbdCandidates KeyboardParse::candidates(const QString &text)
         // (the same entry, not just the same name)
         return std::any_of(c.zoned.begin(), c.zoned.end(), [&](const KbdLight &z) { return z.path == l.path && z.name == l.name && z.v == l.v; });
     };
-    for (const KbdLight &l : leds) if (l.name.endsWith(u"::kbd_backlight"_s)) { c.single = l; break; }
+    for (const KbdLight &l : leds) if (function(l.name) == u"kbd_backlight"_s) { c.single = l; break; }
     if (!c.single)
-        for (const KbdLight &l : leds) if (l.name.contains(u"::kbd_backlight"_s) && !inZoned(l)) { c.single = l; break; }
+        for (const KbdLight &l : leds) if (function(l.name).startsWith(u"kbd_backlight_"_s) && !inZoned(l)) { c.single = l; break; }
     return c;
 }
 

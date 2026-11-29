@@ -9,7 +9,7 @@ case "$uid" in ""|*[!0-9]*) echo "kbd-rule-check: bad user id" >&2; exit 1 ;; es
 # Only printable ASCII and newlines: udev also ends a line at a carriage return or a NUL byte, so one hidden inside
 # a "comment" would otherwise become an extra rule that this line-by-line check never sees.
 [ "$(LC_ALL=C tr -d '\n\040-\176' < "$f" | wc -c)" -eq 0 ] || { echo "kbd-rule-check: unexpected characters" >&2; exit 1; }
-leds='SUBSYSTEM=="leds", ACTION=="add|change", KERNEL=="*::kbd_backlight|*::kbd_backlight_*|*::kbd_zoned_backlight-*"'
+leds='SUBSYSTEM=="leds", ACTION=="add|change", KERNEL=="*:kbd_backlight|*:kbd_backlight_*|*:kbd_zoned_backlight-*"'
 hpwmi='SUBSYSTEM=="platform", ACTION=="add|bind|change", KERNEL=="hp-wmi"'
 n=0
 while IFS= read -r line || [ -n "$line" ]; do

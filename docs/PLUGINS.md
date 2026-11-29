@@ -73,7 +73,7 @@ automatic), and lists apart what it couldn't know:
 - `rpm` is the `fan<N>_input` next to `pwm<N>`: the usual pairing, not a rule. Set one fan faster than the others and
   watch which RPM follows.
 
-It also drafts the keyboard light Solwind's detection picks (`*::kbd_backlight`, or the zone lights of one keyboard):
+It also drafts the keyboard light Solwind's detection picks (`*:kbd_backlight`, such as `hp::kbd_backlight` or `rgb:kbd_backlight`, or the zone lights of one keyboard):
 colour if it has `multi_intensity` with red, green and blue, brightness if it has `brightness`, only for its driver.
 `tested` and `effectsTested` stay empty until you watched it work (software effects write many times a second). A
 keyboard plugin goes into `~/.local/share/solwind/plugins/<Brand>/`, not to the fan helper; writing it needs the

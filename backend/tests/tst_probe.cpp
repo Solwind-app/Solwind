@@ -301,6 +301,44 @@ private slots:
         QString why;
         QVERIFY2(JsonPlugin::parse(ds[0].json, ds[0].id, &why), qPrintable(why));
     }
+    // Names beyond <device>::kbd_backlight (the kernel's devicename:color:function): TUXEDO/Clevo rgb:kbd_backlight,
+    // uniwill white:kbd_backlight, Apple :white:kbd_backlight; a capslock light or a near-miss isn't a keyboard light
+    void keyboardOtherNames()
+    {
+        const QStringList yes = { u"rgb:kbd_backlight"_s, u"uniwill:white:kbd_backlight"_s, u":white:kbd_backlight"_s };
+        for (const QString &n : yes) {
+            world();
+            light(n, u"tuxedo_keyboard"_s, true);
+            light(u"input3::capslock"_s, u"other"_s, false);
+            light(u"x::kbd_backlightx"_s, u"other"_s, false);
+            QStringList notes;
+            const auto ds = probe::keyboardDrafts(paths, &notes);
+            QVERIFY2(ds.size() == 1, qPrintable(n + u": "_s + notes.join(u"\n"_s)));
+            const QJsonObject k = QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject();
+            QCOMPARE(k.value(u"lights"_s).toString(), u"single"_s);
+            QCOMPARE(k.value(u"driver"_s).toString(), u"tuxedo_keyboard"_s);
+            const QString file = root() + u"/kbd.plugin.json"_s;
+            FakeWorld::writeAt(file, ds[0].json);
+            QString o;
+            QCOMPARE(check(file, &o), 0);
+            QVERIFY2(o.contains(u"takes "_s + n + u" (driver tuxedo_keyboard)"_s), qPrintable(o));
+        }
+        world();
+        for (int z = 0; z < 3; ++z) light(u"rgb:kbd_backlight_zone%1"_s.arg(z), u"clevo"_s, true);
+        QStringList notes;
+        const auto ds = probe::keyboardDrafts(paths, &notes);
+        QCOMPARE(ds.size(), 1);
+        QCOMPARE(QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject()
+                     .value(u"lights"_s).toString(), u"zoned"_s);
+        QVERIFY(ds[0].read.join(u"\n"_s).contains(u"3 zone lights of one keyboard (rgb:kbd_backlight_zone0"_s));
+        world();
+        for (int z = 1; z <= 4; ++z) light(u"rgb:kbd_zoned_backlight-%1"_s.arg(z), u"clevo"_s, true);
+        QCOMPARE(probe::keyboardDrafts(paths, &notes).size(), 1);
+        world();
+        light(u"input3::capslock"_s, u"other"_s, false);
+        light(u"kbd_backlight"_s, u"other"_s, false);   // no ':' at all: not the kernel's naming
+        QVERIFY(probe::keyboardDrafts(paths, &notes).isEmpty());
+    }
     void noKeyboardLight()
     {
         world();

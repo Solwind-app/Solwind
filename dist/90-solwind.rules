@@ -6,15 +6,16 @@
 #   rgb_zones/zone00..zone03 of the hp-wmi device (HP four-zone keyboards with older copies of the
 #   hp-wmi-fan-and-backlight-control module; hex colour). These files appear while the driver is being bound,
 #   after the device's "add" event, so those lines also run on "bind".
-# Lights: *::kbd_backlight (HP, ASUS, Lenovo, ...) and *::kbd_zoned_backlight-* (four-zone keyboards).
+# Lights: *:kbd_backlight (HP, ASUS, Lenovo, Dell: e.g. hp::kbd_backlight; TUXEDO, Clevo: rgb:kbd_backlight; Apple: :white:kbd_backlight),
+# their zones *:kbd_backlight_* and *:kbd_zoned_backlight-* (four-zone keyboards).
 # No shell is involved: udev runs chown directly, and only if the file exists (TEST).
 # Manual equivalent: echo "r g b" | sudo tee /sys/class/leds/<light>/multi_intensity
 # Never installed silently. Location: /etc/udev/rules.d/90-solwind.rules. Removing it (app "Remove permission",
 # sudo make uninstall-udev) and giving the files back to root restores root-only access.
 # Before it is installed, every line of this file is checked: only comments and the seven lines below are accepted.
-SUBSYSTEM=="leds", ACTION=="add|change", KERNEL=="*::kbd_backlight|*::kbd_backlight_*|*::kbd_zoned_backlight-*", TEST=="brightness", RUN+="/bin/chown @UID@ /sys%p/brightness"
-SUBSYSTEM=="leds", ACTION=="add|change", KERNEL=="*::kbd_backlight|*::kbd_backlight_*|*::kbd_zoned_backlight-*", TEST=="multi_intensity", RUN+="/bin/chown @UID@ /sys%p/multi_intensity"
-SUBSYSTEM=="leds", ACTION=="add|change", KERNEL=="*::kbd_backlight|*::kbd_backlight_*|*::kbd_zoned_backlight-*", TEST=="kbd_rgb_mode", RUN+="/bin/chown @UID@ /sys%p/kbd_rgb_mode"
+SUBSYSTEM=="leds", ACTION=="add|change", KERNEL=="*:kbd_backlight|*:kbd_backlight_*|*:kbd_zoned_backlight-*", TEST=="brightness", RUN+="/bin/chown @UID@ /sys%p/brightness"
+SUBSYSTEM=="leds", ACTION=="add|change", KERNEL=="*:kbd_backlight|*:kbd_backlight_*|*:kbd_zoned_backlight-*", TEST=="multi_intensity", RUN+="/bin/chown @UID@ /sys%p/multi_intensity"
+SUBSYSTEM=="leds", ACTION=="add|change", KERNEL=="*:kbd_backlight|*:kbd_backlight_*|*:kbd_zoned_backlight-*", TEST=="kbd_rgb_mode", RUN+="/bin/chown @UID@ /sys%p/kbd_rgb_mode"
 SUBSYSTEM=="platform", ACTION=="add|bind|change", KERNEL=="hp-wmi", TEST=="rgb_zones/zone00", RUN+="/bin/chown @UID@ /sys%p/rgb_zones/zone00"
 SUBSYSTEM=="platform", ACTION=="add|bind|change", KERNEL=="hp-wmi", TEST=="rgb_zones/zone01", RUN+="/bin/chown @UID@ /sys%p/rgb_zones/zone01"
 SUBSYSTEM=="platform", ACTION=="add|bind|change", KERNEL=="hp-wmi", TEST=="rgb_zones/zone02", RUN+="/bin/chown @UID@ /sys%p/rgb_zones/zone02"

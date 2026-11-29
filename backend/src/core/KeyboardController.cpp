@@ -667,7 +667,7 @@ namespace {
 const QString resetPerms =
     u"rp() { [ -e \"$1\" ] || return 0; case \"$(stat -c \"%u %a\" \"$1\")\" in \"0 666\") ;; \"0 \"*) return 0 ;; esac; "_s
     u"chown root:root \"$1\"; [ -z \"${2:-}\" ] || chmod 0644 \"$1\"; }; "_s
-    u"for d in /sys/class/leds/*::kbd_backlight /sys/class/leds/*::kbd_backlight_* /sys/class/leds/*::kbd_zoned_backlight-*; do "_s
+    u"for d in /sys/class/leds/*:kbd_backlight /sys/class/leds/*:kbd_backlight_* /sys/class/leds/*:kbd_zoned_backlight-*; do "_s
     u"[ -d \"$d\" ] || continue; rp \"$d/brightness\" m; rp \"$d/multi_intensity\" m; rp \"$d/kbd_rgb_mode\"; done; "_s
     u"for f in /sys/devices/platform/hp-wmi/rgb_zones/zone*; do rp \"$f\" m; done; "_s;
 } // namespace

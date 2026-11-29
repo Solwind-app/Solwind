@@ -84,9 +84,15 @@ QByteArray driverOf(const QByteArray &link)
     return p.mid(p.lastIndexOf('/') + 1);
 }
 
-bool keyboardLight(const QByteArray &n)   // case "$n" in *::kbd_backlight|*::kbd_backlight_*|*::kbd_zoned_backlight-*
+// A keyboard light by the function part of its name (the kernel's LED naming, devicename:color:function, keeps only
+// that one fixed: "kbd_backlight"): hp::kbd_backlight, but also rgb:kbd_backlight and white:kbd_backlight (TUXEDO,
+// Clevo), uniwill:rgb:kbd_backlight, :white:kbd_backlight (Apple). Zones: ..._zone0, kbd_zoned_backlight-1.
+bool keyboardLight(const QByteArray &n)
 {
-    return n.endsWith("::kbd_backlight") || n.contains("::kbd_backlight_") || n.contains("::kbd_zoned_backlight-");
+    const qsizetype c = n.lastIndexOf(':');
+    if (c < 0) return false;
+    const QByteArray f = n.mid(c + 1);
+    return f == "kbd_backlight" || f.startsWith("kbd_backlight_") || f.startsWith("kbd_zoned_backlight-");
 }
 
 // grep -q [-s] -e 'chmod 0666' -e '/bin/sh' <file>
