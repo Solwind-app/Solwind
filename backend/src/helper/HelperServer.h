@@ -1,0 +1,112 @@
+#pragma once
+
+// solwind-helper (docs/HELPER.md): the only process that writes fan files. It runs as root, listens on a unix socket,
+// lets one allowed client at a time hold a lease and write through root-owned JSON fan plugins, and applies four rules
+// itself: only the plugin's files and values, the fans back to automatic when the client goes (closed connection or
+// 15 s without a ping), 100 % at the hard temperature limit, one writer.
+
+#include "core/Paths.h"
+#include "fan/FanDriver.h"
+
+#include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QTimer>
+
+#include <functional>
+#include <memory>
+#include <optional>
+
+#include <sys/types.h>
+
+class QLocalServer;
+class QLocalSocket;
+
+struct HelperOptions {
+    Paths paths;               // sysRoot / nbfcRoot: "" = the real ones
+    QString pluginDir;         // /etc/solwind/plugins
+    QString configFile;        // /etc/solwind/helper.conf
+    QString testingDir;        // /run/solwind/testing
+    uid_t owner = 0;           // the files above must belong to it: the helper's own user (root)
+    // The environment the tests give (the service sets none of it): SOLWIND_SYS, SOLWIND_NBFC_ROOT,
+    // SOLWIND_HELPER_PLUGINS, SOLWIND_HELPER_CONFIG, SOLWIND_HELPER_TESTING
+    static HelperOptions fromEnvironment();
+};
+
+// /etc/solwind/helper.conf: {"allow": [<uid>, ...], "limit": <°C>}. Anything wrong with it: nobody writes.
+struct HelperConfig {
+    QList<uint> allow;
+    double limit = 95;
+    static std::optional<HelperConfig> load(const QString &path, uid_t owner, QString *error, QString *note);
+};
+
+namespace helper {
+constexpr int protocol = 1;
+constexpr qint64 leaseMs = 15000;          // without a ping for this long: every fan back to automatic
+constexpr qint64 noTempMs = 15000;         // a fan Solwind set, no temperature for this long: 100 %
+constexpr qint64 applyEveryMs = 1000;      // speeds written at most this often (newer ones wait and replace)
+constexpr qint64 testingNs = 2LL * 3600 * 1000000000;   // a test mode mark lasts 2 h of CLOCK_BOOTTIME
+constexpr double maxLimit = 95, hyst = 3;
+constexpr int maxLine = 4096, maxClients = 16;
+constexpr qint64 idleMs = 60000;           // a connection without the lease that says nothing for this long is closed
+// A file the helper relies on: not a link, the owner's, nobody else may change it or a folder above it up to `top`
+QString unsafeFile(const QString &path, uid_t owner, const QString &top);
+// The current boot's id (/proc/sys/kernel/random/boot_id) and CLOCK_BOOTTIME in ns
+QByteArray bootId();
+qint64 boottimeNs();
+}
+
+class HelperServer : public QObject
+{
+    Q_OBJECT
+public:
+    explicit HelperServer(HelperOptions options, QObject *parent = nullptr);
+    ~HelperServer() override;
+
+    // Socket activation (the fd systemd passed) or a path of its own (tests, a manual start)
+    bool listenFd(int fd);
+    bool listenPath(const QString &path);
+    // At start: every mode file of a plugin that may write here, found on manual (left by a helper that died), goes to
+    // automatic. Also what --hand-back does. Returns the files written.
+    QStringList handBackLeftManual();
+    // Every fan of the lease back to automatic and the lease ends (quitting)
+    void endLease(const QString &why);
+
+    // For the tests: the clocks and the session check, and one tick of the timers
+    std::function<qint64()> now;               // ms, monotonic
+    std::function<qint64()> boottime;          // ns, CLOCK_BOOTTIME
+    std::function<bool(uid_t)> sessionActive;  // sd_uid_get_state(uid) == "active"
+    void tick();
+    bool hasLease() const { return m_lease != nullptr; }
+
+private:
+    struct Client;
+    struct Lease;
+    void accept();
+    void read(Client *c);
+    void drop(Client *c);
+    QJsonObject handle(Client *c, const QJsonObject &req);
+    QJsonObject claim(Client *c, const QJsonObject &req);
+    QJsonObject set(Client *c, const QJsonObject &req, bool toAuto);
+    QJsonObject status() const;
+    // The plugin's file, checked and read; its spec with the test mark applied
+    std::optional<JsonFanSpec> loadPlugin(const QString &id, QByteArray *sha256, QString *code, QString *error) const;
+    std::optional<HelperConfig> config(QString *error) const;
+    bool testingMark(const QString &id, qint64 *endsInMs = nullptr) const;
+    bool mayWriteNow() const;                  // the lease's plugin may still write (its test mode may have ended)
+    // Writes the lease's speeds now ("" or what went wrong)
+    QString apply();
+    void handBackAll(Lease &l);
+    void hotRule();
+
+    HelperOptions m_opt;
+    QLocalServer *m_server = nullptr;
+    QList<Client *> m_clients;
+    std::unique_ptr<Lease> m_lease;
+    QTimer m_timer;
+    qint64 m_lastCheck = -1;                   // when the files were checked last (tick)
+};

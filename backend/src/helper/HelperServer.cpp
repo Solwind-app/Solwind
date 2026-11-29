@@ -1,0 +1,571 @@
+// SAFETY: this runs as root. It writes only through FanDriver (the plugin's plain file names in its hwmon folder,
+// whole numbers by the plugin's rules), only for a client whose uid the root-owned config allows, only from plugin files
+// root owns and nobody else can change. Anything it can't check (a broken config, a changed or unsafe plugin file) means
+// no writing and the fans back to automatic, never "go on with the defaults".
+#include "HelperServer.h"
+
+#include "fan/JsonFanSpec.h"
+#include "plugins/Sysfs.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QRegularExpression>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <systemd/sd-login.h>
+#include <unistd.h>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+void log(const QString &what) { std::fprintf(stderr, "solwind-helper: %s\n", qPrintable(what)); }
+
+QJsonObject ok(QJsonObject o = {}) { o.insert(u"ok"_s, true); return o; }
+QJsonObject fail(const QString &code, const QString &error)
+{
+    return { { u"ok"_s, false }, { u"code"_s, code }, { u"error"_s, error } };
+}
+
+// <Brand>/<name>: the plugin's place in the folder, nothing that could leave it
+bool validId(const QString &id)
+{
+    static const QRegularExpression re(u"^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,64}$"_s);
+    return re.match(id).hasMatch() && !id.contains(u".."_s);
+}
+}
+
+// ---------- the files it relies on ----------
+
+QString helper::unsafeFile(const QString &path, uid_t owner, const QString &top)
+{
+    struct stat st{};
+    const QByteArray p = QFile::encodeName(path);
+    if (::lstat(p.constData(), &st) != 0) return u"%1 can't be read"_s.arg(path);
+    if (S_ISLNK(st.st_mode)) return u"%1 is a link"_s.arg(path);
+    if (st.st_uid != owner) return u"%1 doesn't belong to uid %2"_s.arg(path).arg(owner);
+    if (st.st_mode & (S_IWGRP | S_IWOTH)) return u"others can change %1"_s.arg(path);
+    // every folder above it, up to and with `top`
+    const QString t = QDir::cleanPath(top);
+    for (QString dir = QFileInfo(path).absolutePath(); dir == t || dir.startsWith(t + u'/'); dir = QFileInfo(dir).path()) {
+        struct stat ds{};
+        if (::lstat(QFile::encodeName(dir).constData(), &ds) != 0 || S_ISLNK(ds.st_mode)) return u"%1 can't be checked"_s.arg(dir);
+        if (ds.st_uid != owner) return u"%1 doesn't belong to uid %2"_s.arg(dir).arg(owner);
+        if (ds.st_mode & (S_IWGRP | S_IWOTH)) return u"others can change %1"_s.arg(dir);
+        if (dir == t) break;
+    }
+    return QString();
+}
+
+QByteArray helper::bootId()
+{
+    QFile f(u"/proc/sys/kernel/random/boot_id"_s);
+    return f.open(QIODevice::ReadOnly) ? f.read(64).trimmed() : QByteArray();
+}
+
+qint64 helper::boottimeNs()
+{
+    timespec ts{};
+    ::clock_gettime(CLOCK_BOOTTIME, &ts);
+    return qint64(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+}
+
+HelperOptions HelperOptions::fromEnvironment()
+{
+    HelperOptions o;
+    o.paths.sysRoot = qEnvironmentVariable("SOLWIND_SYS");
+    o.paths.nbfcRoot = qEnvironmentVariable("SOLWIND_NBFC_ROOT");
+    const auto env = [](const char *name, const QString &fallback) {
+        const QString v = qEnvironmentVariable(name);
+        return v.isEmpty() ? fallback : v;
+    };
+    o.pluginDir = env("SOLWIND_HELPER_PLUGINS", u"/etc/solwind/plugins"_s);
+    o.configFile = env("SOLWIND_HELPER_CONFIG", u"/etc/solwind/helper.conf"_s);
+    o.testingDir = env("SOLWIND_HELPER_TESTING", u"/run/solwind/testing"_s);
+    o.owner = ::geteuid();
+    return o;
+}
+
+std::optional<HelperConfig> HelperConfig::load(const QString &path, uid_t owner, QString *error, QString *note)
+{
+    if (const QString why = helper::unsafeFile(path, owner, QFileInfo(path).absolutePath()); !why.isEmpty()) {
+        *error = why;
+        return std::nullopt;
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) { *error = u"%1: %2"_s.arg(path, f.errorString()); return std::nullopt; }
+    const QByteArray text = f.read(64 * 1024 + 1);
+    if (text.size() > 64 * 1024) { *error = u"%1 is too big"_s.arg(path); return std::nullopt; }
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(text, &pe);
+    if (!doc.isObject()) { *error = u"%1 isn't a JSON object"_s.arg(path); return std::nullopt; }
+    const QJsonObject o = doc.object();
+    for (auto it = o.begin(); it != o.end(); ++it)
+        if (it.key() != u"allow"_s && it.key() != u"limit"_s) { *error = u"%1: unknown field \"%2\""_s.arg(path, it.key()); return std::nullopt; }
+    HelperConfig c;
+    const QJsonValue allow = o.value(u"allow"_s);
+    if (!allow.isUndefined()) {
+        if (!allow.isArray()) { *error = u"%1: \"allow\" must be a list of user ids"_s.arg(path); return std::nullopt; }
+        for (const QJsonValue &v : allow.toArray()) {
+            const double d = v.toDouble(-1);
+            if (!v.isDouble() || d != std::floor(d) || d < 1 || d > 4294967294.0) {
+                *error = u"%1: \"allow\" must be a list of user ids (not root)"_s.arg(path);
+                return std::nullopt;
+            }
+            c.allow << uint(d);
+        }
+    }
+    const QJsonValue limit = o.value(u"limit"_s);
+    if (!limit.isUndefined()) {
+        const double d = limit.toDouble(std::numeric_limits<double>::quiet_NaN());
+        if (!limit.isDouble() || !std::isfinite(d) || d < 40) {
+            *error = u"%1: \"limit\" must be a temperature from 40 °C"_s.arg(path);
+            return std::nullopt;
+        }
+        c.limit = d;
+        if (d > helper::maxLimit) {
+            c.limit = helper::maxLimit;
+            *note = u"%1: \"limit\" %2 is above %3 °C: %3 is used"_s.arg(path).arg(d).arg(helper::maxLimit);
+        }
+    }
+    return c;
+}
+
+// ---------- state ----------
+
+struct HelperServer::Client {
+    QLocalSocket *socket = nullptr;
+    QByteArray buffer;
+    bool greeted = false;
+    uid_t uid = uid_t(-1);
+    pid_t pid = 0;
+    qint64 lastSeen = 0;
+};
+
+struct HelperServer::Lease {
+    Client *client = nullptr;
+    QString plugin;
+    QByteArray sha256;
+    std::unique_ptr<FanDriver> drv;
+    QList<int> pct;                // per fan: -1 automatic
+    QList<int> mode;               // the mode files as last written / read
+    QList<int> written;            // the pwm value written last per fan (-1: none)
+    qint64 lastPing = 0;
+    qint64 lastApply = -1;         // when speeds were written last (-1: never)
+    bool dirty = false;            // speeds asked that wait for the next write
+    bool hot = false;
+    std::optional<qint64> noTempSince;
+};
+
+HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(parent), m_opt(std::move(options))
+{
+    now = [] {
+        static QElapsedTimer t;
+        if (!t.isValid()) t.start();
+        return t.elapsed();
+    };
+    boottime = &helper::boottimeNs;
+    sessionActive = [](uid_t uid) {
+        char *state = nullptr;
+        const bool active = ::sd_uid_get_state(uid, &state) >= 0 && state && qstrcmp(state, "active") == 0;
+        ::free(state);
+        return active;
+    };
+    m_timer.setInterval(100);
+    connect(&m_timer, &QTimer::timeout, this, &HelperServer::tick);
+    m_timer.start();
+}
+
+HelperServer::~HelperServer()
+{
+    if (m_lease) endLease(u"the helper stops"_s);
+    // (the sockets go with the server, their children; their signals must not reach this half-destroyed object)
+    for (Client *c : std::as_const(m_clients)) {
+        c->socket->disconnect(this);
+        delete c;
+    }
+    m_clients.clear();
+}
+
+bool HelperServer::listenFd(int fd)
+{
+    m_server = new QLocalServer(this);
+    m_server->setMaxPendingConnections(helper::maxClients);
+    connect(m_server, &QLocalServer::newConnection, this, &HelperServer::accept);
+    return m_server->listen(qintptr(fd));
+}
+
+bool HelperServer::listenPath(const QString &path)
+{
+    m_server = new QLocalServer(this);
+    m_server->setSocketOptions(QLocalServer::WorldAccessOption);
+    m_server->setMaxPendingConnections(helper::maxClients);
+    connect(m_server, &QLocalServer::newConnection, this, &HelperServer::accept);
+    QLocalServer::removeServer(path);
+    return m_server->listen(path);
+}
+
+void HelperServer::accept()
+{
+    while (QLocalSocket *s = m_server->nextPendingConnection()) {
+        if (m_clients.size() >= helper::maxClients) { s->abort(); s->deleteLater(); continue; }
+        auto *c = new Client;
+        c->socket = s;
+        c->lastSeen = now();
+        ucred cr{};
+        socklen_t len = sizeof cr;
+        if (::getsockopt(int(s->socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &cr, &len) == 0) {
+            c->uid = cr.uid;
+            c->pid = cr.pid;
+        }
+        m_clients << c;
+        connect(s, &QLocalSocket::readyRead, this, [this, c] { read(c); });
+        connect(s, &QLocalSocket::disconnected, this, [this, c] { drop(c); });
+    }
+}
+
+void HelperServer::drop(Client *c)
+{
+    if (!m_clients.removeOne(c)) return;
+    if (m_lease && m_lease->client == c) endLease(u"the client's connection closed"_s);
+    c->socket->deleteLater();
+    delete c;
+}
+
+void HelperServer::read(Client *c)
+{
+    c->buffer += c->socket->readAll();
+    c->lastSeen = now();
+    while (true) {
+        const qsizetype nl = c->buffer.indexOf('\n');
+        if (nl < 0) break;
+        const QByteArray line = c->buffer.left(nl);
+        c->buffer.remove(0, nl + 1);
+        if (line.size() > helper::maxLine) { c->socket->abort(); return; }
+        QJsonParseError pe;
+        const QJsonDocument doc = QJsonDocument::fromJson(line, &pe);
+        QJsonObject answer = doc.isObject() ? handle(c, doc.object()) : fail(u"bad-request"_s, u"not a JSON object"_s);
+        if (!m_clients.contains(c)) return;                   // (closed while handling)
+        c->socket->write(QJsonDocument(answer).toJson(QJsonDocument::Compact) + '\n');
+        if (!c->greeted) { c->socket->disconnectFromServer(); return; }
+    }
+    if (c->buffer.size() > helper::maxLine) c->socket->abort();   // a line longer than allowed: closed
+}
+
+QJsonObject HelperServer::handle(Client *c, const QJsonObject &req)
+{
+    const QString op = req.value(u"op"_s).toString();
+    if (!c->greeted) {
+        if (op != u"hello"_s) return fail(u"protocol"_s, u"the first request must be hello"_s);
+        if (req.value(u"protocol"_s).toInt(-1) != helper::protocol)
+            return fail(u"protocol"_s, u"this helper speaks protocol %1"_s.arg(helper::protocol));
+        c->greeted = true;
+        return ok({ { u"protocol"_s, helper::protocol } });
+    }
+    if (op == u"claim"_s) return claim(c, req);
+    if (op == u"set"_s) return set(c, req, false);
+    if (op == u"auto"_s) return set(c, req, true);
+    if (op == u"status"_s) return ok(status());
+    const bool holder = m_lease && m_lease->client == c;
+    if (op == u"ping"_s) {
+        if (holder) m_lease->lastPing = now();
+        return ok({ { u"hot"_s, holder && m_lease->hot } });
+    }
+    if (op == u"release"_s) {
+        if (!holder) return fail(u"no-lease"_s, u"this connection holds no lease"_s);
+        endLease(u"released"_s);
+        return ok();
+    }
+    return fail(u"bad-request"_s, u"unknown op"_s);
+}
+
+std::optional<HelperConfig> HelperServer::config(QString *error) const
+{
+    QString note;
+    auto c = HelperConfig::load(m_opt.configFile, m_opt.owner, error, &note);
+    if (!note.isEmpty()) log(note);
+    return c;
+}
+
+bool HelperServer::testingMark(const QString &id, qint64 *endsInMs) const
+{
+    const QString path = m_opt.testingDir + u'/' + id;
+    if (!QFileInfo::exists(path) || !helper::unsafeFile(path, m_opt.owner, m_opt.testingDir).isEmpty()) return false;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QList<QByteArray> lines = f.read(256).split('\n');
+    if (lines.size() < 2 || lines[0].trimmed() != helper::bootId()) return false;   // (another boot's: no mark)
+    bool okNum = false;
+    const qint64 made = lines[1].trimmed().toLongLong(&okNum);
+    const qint64 t = boottime();
+    if (!okNum || made > t || t - made >= helper::testingNs) return false;
+    if (endsInMs) *endsInMs = (helper::testingNs - (t - made)) / 1000000;
+    return true;
+}
+
+std::optional<JsonFanSpec> HelperServer::loadPlugin(const QString &id, QByteArray *sha256, QString *code, QString *error) const
+{
+    if (!validId(id)) { *code = u"not-found"_s; *error = u"no such plugin"_s; return std::nullopt; }
+    const QString path = m_opt.pluginDir + u'/' + id + u".plugin.json"_s;
+    if (!QFileInfo::exists(path)) { *code = u"not-found"_s; *error = u"%1 isn't installed for the helper"_s.arg(id); return std::nullopt; }
+    if (const QString why = helper::unsafeFile(path, m_opt.owner, m_opt.pluginDir); !why.isEmpty()) {
+        *code = u"bad-config"_s;
+        *error = why;
+        return std::nullopt;
+    }
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) { *code = u"bad-config"_s; *error = f.errorString(); return std::nullopt; }
+    const QByteArray text = f.read(256 * 1024 + 1);
+    if (text.size() > 256 * 1024) { *code = u"bad-config"_s; *error = u"bigger than 256 KiB"_s; return std::nullopt; }
+    if (sha256) *sha256 = QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex();
+    QString why;
+    const auto file = JsonPluginFile::parse(text, id, &why);
+    if (!file || file->kind != u"fan"_s) {
+        *code = u"bad-config"_s;
+        *error = file ? u"not a fan plugin"_s : why;
+        return std::nullopt;
+    }
+    auto spec = JsonFanSpec::parse(file->part, id, &why);
+    if (!spec) { *code = u"bad-config"_s; *error = why; return std::nullopt; }
+    spec->testing = testingMark(id);
+    return spec;
+}
+
+// ---------- the lease ----------
+
+QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
+{
+    QString error;
+    const auto conf = config(&error);
+    if (!conf) {
+        log(u"no writing: "_s + error);
+        return fail(u"bad-config"_s, error);
+    }
+    if (!conf->allow.contains(uint(c->uid))) return fail(u"not-allowed"_s, u"uid %1 may not write fan speeds"_s.arg(c->uid));
+    if (!sessionActive(c->uid)) return fail(u"no-session"_s, u"uid %1 has no active login session"_s.arg(c->uid));
+    if (m_lease && m_lease->client != c) return fail(u"busy"_s, u"another client holds the fans"_s);
+    const QString id = req.value(u"plugin"_s).toString();
+    QByteArray sha;
+    QString code;
+    auto spec = loadPlugin(id, &sha, &code, &error);
+    if (!spec) return fail(code, error);
+    if (req.value(u"sha256"_s).toString().toLatin1() != sha)
+        return fail(u"stale-plugin"_s, u"the helper's copy of %1 differs from the client's: restart the client"_s.arg(id));
+    if (!spec->mayWrite(m_opt.paths)) return fail(u"not-trusted"_s, u"%1 isn't tested on this laptop"_s.arg(id));
+    auto drv = std::make_unique<FanDriver>(*spec, m_opt.paths);
+    if (drv->dir().isEmpty()) return fail(u"not-found"_s, u"the driver of %1 isn't there"_s.arg(id));
+    if (spec->conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return fail(u"nbfc-runs"_s, u"the NBFC service runs"_s);
+    if (m_lease) {                                        // (the same client claims again: a fresh lease)
+        if (m_lease->plugin == id && m_lease->sha256 == sha) { m_lease->lastPing = now(); return ok(); }
+        endLease(u"claimed again"_s);
+    }
+    auto l = std::make_unique<Lease>();
+    l->client = c;
+    l->plugin = id;
+    l->sha256 = sha;
+    const int n = int(spec->fans.size());
+    l->pct = QList<int>(n, -1);
+    l->written = QList<int>(n, -1);
+    // (what the files say now: apply() writes a mode only when it differs)
+    const QStringList modes = drv->modeFiles();
+    for (const QString &m : modes) l->mode << int(sysfs::readInt(drv->dir() + u'/' + m).value_or(-1));
+    l->drv = std::move(drv);
+    l->lastPing = now();
+    m_lease = std::move(l);
+    log(u"uid %1 (pid %2) holds the fans of %3"_s.arg(c->uid).arg(c->pid).arg(id));
+    return ok();
+}
+
+bool HelperServer::mayWriteNow() const
+{
+    if (!m_lease) return false;
+    JsonFanSpec spec = m_lease->drv->spec();
+    spec.testing = testingMark(m_lease->plugin);
+    return spec.mayWrite(m_opt.paths);
+}
+
+QJsonObject HelperServer::set(Client *c, const QJsonObject &req, bool toAuto)
+{
+    if (!m_lease || m_lease->client != c) return fail(u"no-lease"_s, u"this connection holds no lease"_s);
+    Lease &l = *m_lease;
+    const JsonFanSpec &spec = l.drv->spec();
+    const QJsonValue fanV = req.value(u"fan"_s);
+    const int fan = fanV.toInt(-2);
+    if (!fanV.isDouble() || fan < (toAuto ? -1 : 0) || fan >= spec.fans.size())
+        return fail(u"bad-fan"_s, u"no such fan"_s);
+    if (fan >= 0 && req.value(u"pwm"_s).toString() != spec.fans[fan].pwm)
+        return fail(u"bad-fan"_s, u"fan %1 is %2"_s.arg(fan).arg(spec.fans[fan].pwm));
+    if (!mayWriteNow()) {
+        endLease(u"the plugin may not write any more (its test mode ended)"_s);
+        return fail(u"not-trusted"_s, u"the plugin isn't tested on this laptop any more"_s);
+    }
+    if (toAuto) {
+        if (fan < 0) l.pct.fill(-1);
+        else l.pct[fan] = -1;
+        // (automatic goes at once: never held back)
+        if (const QString e = apply(); !e.isEmpty()) return fail(u"write-failed"_s, e);
+        return ok();
+    }
+    const QJsonValue pv = req.value(u"percent"_s);
+    const double p = pv.toDouble(-1);
+    if (!pv.isDouble() || p != std::floor(p) || p < 0 || p > 100) return fail(u"bad-request"_s, u"percent must be 0-100"_s);
+    if (l.hot && p < 100) return fail(u"hot"_s, u"at the temperature limit only 100 % is written"_s);
+    if (spec.conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return fail(u"nbfc-runs"_s, u"the NBFC service runs"_s);
+    l.pct[fan] = int(p);
+    const int pwm = l.drv->pwmOf(int(p));
+    // At most one write a second: a newer speed waits and replaces this one (100 % goes at once)
+    if (p < 100 && l.lastApply >= 0 && now() - l.lastApply < helper::applyEveryMs) {
+        l.dirty = true;
+        return ok({ { u"pwm"_s, pwm }, { u"pending"_s, true } });
+    }
+    if (const QString e = apply(); !e.isEmpty()) return fail(u"write-failed"_s, e);
+    return ok({ { u"pwm"_s, pwm } });
+}
+
+QString HelperServer::apply()
+{
+    Lease &l = *m_lease;
+    l.dirty = false;
+    l.lastApply = now();
+    FanDriver &d = *l.drv;
+    d.relocate();
+    const bool writable = sysfs::allWritable(d.dir(), d.writeFiles());
+    const bool nbfc = d.spec().conflictsNbfc && sysfs::nbfcRuns(m_opt.paths);
+    QString error;
+    switch (d.apply(l.pct, l.mode, writable, nbfc, &error)) {
+    case FanDriver::Problem::None: break;
+    case FanDriver::Problem::NotThere: error = u"the driver isn't there"_s; break;
+    case FanDriver::Problem::Nbfc: error = u"the NBFC service runs"_s; break;
+    case FanDriver::Problem::NotWritable: error = u"the driver's files can't be written"_s; break;
+    case FanDriver::Problem::WriteFailed: break;
+    }
+    const int top = *std::max_element(l.pct.begin(), l.pct.end());
+    for (int i = 0; i < l.pct.size(); ++i) {
+        const int p = l.pct[i] >= 0 ? l.pct[i] : (d.spec().sharedMode() && top >= 0 ? top : -1);
+        l.written[i] = error.isEmpty() && p >= 0 ? d.pwmOf(p) : -1;
+    }
+    if (!error.isEmpty()) log(u"writing %1 failed: %2"_s.arg(l.plugin, error));
+    return error;
+}
+
+void HelperServer::handBackAll(Lease &l)
+{
+    FanDriver &d = *l.drv;
+    d.relocate();
+    if (!d.sameDriver()) return;
+    // Every mode file, whatever it was last: the fans may have been set by a write that was answered late
+    for (const QString &m : d.modeFiles()) {
+        QString e;
+        if (!d.put(m, d.spec().autoValue, &e)) log(u"handing %1 back failed: %2"_s.arg(m, e));
+    }
+}
+
+void HelperServer::endLease(const QString &why)
+{
+    if (!m_lease) return;
+    std::unique_ptr<Lease> l = std::move(m_lease);
+    handBackAll(*l);
+    log(u"the fans of %1 are back to automatic: %2"_s.arg(l->plugin, why));
+}
+
+QStringList HelperServer::handBackLeftManual()
+{
+    QStringList done;
+    if (!QFileInfo(m_opt.pluginDir).isDir()) return done;
+    QDirIterator it(m_opt.pluginDir, { u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
+    QStringList files;
+    while (it.hasNext()) files << it.next();
+    files.sort();
+    for (const QString &file : files) {
+        const QString id = QDir(m_opt.pluginDir).relativeFilePath(file).chopped(12);
+        QString code, error;
+        const auto spec = loadPlugin(id, nullptr, &code, &error);
+        if (!spec) { if (code != u"not-found"_s) log(u"%1: %2"_s.arg(id, error)); continue; }
+        // (a plugin that may not write never took the fans: a manual mode is another program's)
+        if (!spec->mayWrite(m_opt.paths)) continue;
+        const FanDriver d(*spec, m_opt.paths);
+        for (const QString &m : d.handBackLeftManual()) done << d.dir() + u'/' + m;
+    }
+    for (const QString &f : done) log(u"left on manual, back to automatic: "_s + f);
+    return done;
+}
+
+// ---------- the timers ----------
+
+void HelperServer::hotRule()
+{
+    Lease &l = *m_lease;
+    const FanDriver &d = *l.drv;
+    const bool any = std::any_of(l.pct.begin(), l.pct.end(), [](int p) { return p >= 0; });
+    if (!any) { l.hot = false; l.noTempSince.reset(); return; }
+    QString error;
+    const auto conf = config(&error);
+    if (!conf) { endLease(u"the config can't be used: "_s + error); return; }
+    const QString file = d.spec().temperature == u"cpu"_s ? sysfs::cpuTempFile(m_opt.paths)
+                                                           : (d.dir().isEmpty() ? QString() : d.dir() + u'/' + d.spec().temperature);
+    const double t = sysfs::readMilliCelsius(file);
+    const qint64 at = now();
+    if (std::isfinite(t)) {
+        l.noTempSince.reset();
+        if (t >= conf->limit) l.hot = true;
+        else if (t < conf->limit - helper::hyst) l.hot = false;
+    } else {
+        if (!l.noTempSince) l.noTempSince = at;
+        if (at - *l.noTempSince >= helper::noTempMs) l.hot = true;
+    }
+    if (!l.hot) return;
+    bool change = false;
+    for (int &p : l.pct) if (p >= 0 && p != 100) { p = 100; change = true; }
+    if (change) {
+        log(u"%1: at the temperature limit (%2 °C): 100 %"_s.arg(l.plugin).arg(std::isfinite(t) ? QString::number(t) : u"none"_s));
+        apply();
+    }
+}
+
+void HelperServer::tick()
+{
+    const qint64 at = now();
+    QList<QLocalSocket *> idle;                           // (closing one changes m_clients)
+    for (const Client *c : std::as_const(m_clients))
+        if ((!m_lease || m_lease->client != c) && at - c->lastSeen >= helper::idleMs) idle << c->socket;
+    for (QLocalSocket *s : idle) s->abort();
+    if (!m_lease) return;
+    if (at - m_lease->lastPing >= helper::leaseMs) { endLease(u"no ping for 15 s"_s); return; }
+    // The files (test mark, config, temperature) once a second
+    if (m_lastCheck < 0 || at - m_lastCheck >= 1000 || at < m_lastCheck) {
+        m_lastCheck = at;
+        if (!mayWriteNow()) { endLease(u"the plugin may not write any more (its test mode ended)"_s); return; }
+        hotRule();
+        if (!m_lease) return;
+    }
+    if (m_lease->dirty && at - m_lease->lastApply >= helper::applyEveryMs) apply();
+}
+
+QJsonObject HelperServer::status() const
+{
+    QJsonObject o;
+    if (!m_lease) { o.insert(u"lease"_s, QJsonValue::Null); return o; }
+    const Lease &l = *m_lease;
+    const QString exe = QFileInfo(u"/proc/%1/exe"_s.arg(l.client->pid)).symLinkTarget();
+    QJsonArray written;
+    for (int w : l.written) written << w;
+    QJsonObject lease{ { u"uid"_s, qint64(l.client->uid) }, { u"pid"_s, qint64(l.client->pid) }, { u"exe"_s, exe },
+                       { u"plugin"_s, l.plugin }, { u"hot"_s, l.hot }, { u"written"_s, written } };
+    qint64 ends = 0;
+    if (testingMark(l.plugin, &ends)) lease.insert(u"testingEndsInMs"_s, ends);
+    o.insert(u"lease"_s, lease);
+    return o;
+}

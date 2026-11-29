@@ -91,6 +91,18 @@ target_link_libraries(solwind_fan PUBLIC Qt6::Core)
 target_compile_definitions(solwind_fan PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 target_compile_options(solwind_fan PUBLIC -Wall -Wextra)
 
+# solwind-helper (docs/HELPER.md): root, the only process that writes fan files. Qt Core and Network (its socket), the
+# fan library and its own copy of the sysfs helpers: it loads no SDK and no plugin code.
+find_package(Qt6 6.5 REQUIRED COMPONENTS Network)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+add_library(solwind_helper_lib STATIC src/helper/HelperServer.cpp src/helper/HelperServer.h src/plugins/Sysfs.cpp
+    src/core/SystemdWatchdog.cpp src/core/UnixSignals.cpp)
+target_include_directories(solwind_helper_lib PUBLIC src)
+target_link_libraries(solwind_helper_lib PUBLIC solwind_fan Qt6::Core Qt6::Network PkgConfig::LIBSYSTEMD)
+add_executable(solwind-helper src/helper/main.cpp)
+target_link_libraries(solwind-helper PRIVATE solwind_helper_lib)
+
 # Everything but main(): the tests link the same code the daemon runs
 add_library(solwind_core STATIC
     src/core/Alerts.cpp

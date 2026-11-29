@@ -1,6 +1,6 @@
 # solwind-helper: the root helper that writes fan files (design, not built yet)
 
-Status: design, 2026-11-29, second version (after review). Nothing here is implemented. Things marked **[checked]**
+Status: 2026-11-29. The helper itself is built and tested against a fake `/sys` (`tests/tst_helper.cpp`); solwindd's side, the units, the CLI and the move from the udev rule are not done yet. Things marked **[checked]**
 were looked up (man page, header, source) on this machine; everything else is a decision, not a fact about hardware.
 
 ## Why
@@ -38,7 +38,7 @@ Not done, and not checked: **RPM verification.** Some boards ignore the speed co
 
 | | |
 |---|---|
-| `solwind-helper` | root, started by `solwind-helper.socket` (socket activation). Qt Core only, no D-Bus, no `dlopen`, no C++ plugins |
+| `solwind-helper` | root, started by `solwind-helper.socket` (socket activation). Qt Core and Network (`QLocalServer`), libsystemd (`sd_uid_get_state`); no D-Bus, no `dlopen`, no C++ plugins, not the SDK library |
 | `/run/solwind/helper.sock` | the socket. `SocketMode=0666`: anyone may connect, the helper decides who may write **[checked: systemd.socket(5), SocketMode defaults to 0666]** |
 | `/etc/solwind/plugins/<Brand>/<name>.plugin.json` | the only plugins the helper uses: root-owned, mode 0644, the same file checks as today (no link, nobody else can change it or its folders) |
 | `/run/solwind/testing/<Brand>/<name>` | "this untested plugin may write on this laptop", made by `sudo solwind plugin test`; gone at reboot (`/run`), and the helper ends it itself after 2 h |
@@ -84,8 +84,11 @@ One JSON object per line, at most 4 KiB a line (longer: the connection is closed
 - `set` writes `manual` to the mode file, then the speed; `auto` with one mode file for all fans writes `auto` only when
   no other fan has a speed (today's JSON rule). Before each write the folder is checked to still be that driver's (its
   `name`), as JsonFan does now.
-- **At most one write a second per fan.** A newer `set` for a fan within that second replaces the waiting one (it is
-  answered `ok` when written); a `hot` 100 % and `auto` go at once.
+- **At most one write a second.** Every write sets all the plugin's files (one mode file can be shared), so the limit
+  is per plugin, not per fan. A `set` within that second is answered at once `{"ok":true,"pwm":…,"pending":true}` and
+  written at the end of the second, the newest value winning (answers stay in order, a ping is never held back behind a
+  waiting speed). A failed delayed write is logged; the client sees it by reading the fans, as it checks every speed
+  anyway. 100 % and `auto` go at once.
 
 ## The ping follows the control loop
 

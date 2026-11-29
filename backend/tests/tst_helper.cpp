@@ -1,0 +1,555 @@
+// solwind-helper (src/helper, docs/HELPER.md) in this process, as this user, against a fake /sys, plugin folder,
+// config and test marks: the protocol, who may write, the four rules (only the plugin's files and values, the fans back
+// when the client goes, 100 % at the hard limit, one writer), the test mode's end, a broken config, the hand-back at
+// start. The clocks are the test's.
+#include "helper/HelperServer.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+// HP Victus-like: one mode file for both fans
+QByteArray hpPlugin(const QByteArray &trust = R"("writeTested", "testedBoards": ["8BBD"])")
+{
+    return R"({ "solwind": 1, "id": "HP/hp-wmi-fan", "kind": "fan", "version": "1.0.0",
+      "fan": { "trust": )" + trust + R"(, "hwmon": { "name": "hp" },
+        "mode": { "file": "pwm1_enable", "manual": 1, "auto": 2 },
+        "fans": [ { "name": "CPU Fan", "pwm": "pwm1" }, { "name": "GPU Fan", "pwm": "pwm2" } ],
+        "pwmMax": 255, "minPercent": 42, "conflicts": ["nbfc"] } })";
+}
+
+struct Client {
+    QLocalSocket s;
+    QByteArray buf;
+    bool open(const QString &path)
+    {
+        s.connectToServer(path);
+        return s.waitForConnected(2000);
+    }
+    QJsonObject call(const QJsonObject &req)
+    {
+        s.write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
+        s.flush();
+        for (int i = 0; i < 200; ++i) {
+            const qsizetype nl = buf.indexOf('\n');
+            if (nl >= 0) {
+                const QByteArray line = buf.left(nl);
+                buf.remove(0, nl + 1);
+                return QJsonDocument::fromJson(line).object();
+            }
+            QTest::qWait(5);
+            buf += s.readAll();
+        }
+        return { { u"timeout"_s, true } };
+    }
+    QJsonObject hello() { return call({ { u"op"_s, u"hello"_s }, { u"protocol"_s, 1 } }); }
+};
+}
+
+class TstHelper : public QObject
+{
+    Q_OBJECT
+
+    std::unique_ptr<QTemporaryDir> d;
+    std::unique_ptr<HelperServer> h;
+    QString hw, sock;
+    qint64 t = 1'000'000;            // the helper's monotonic clock (ms)
+    qint64 boot = 50'000'000'000'000;  // CLOCK_BOOTTIME (ns)
+    bool session = true;
+
+    QString root() const { return d->path(); }
+    static void put(const QString &path, const QByteArray &v)
+    {
+        QDir().mkpath(QFileInfo(path).path());
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(v + "\n");
+    }
+    static QByteArray read(const QString &path)
+    {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll().trimmed() : QByteArray();
+    }
+    int file(const QString &n) const { return read(hw + u'/' + n).toInt(); }
+    QString plugins() const { return root() + u"/etc/plugins"_s; }
+    QString conf() const { return root() + u"/etc/helper.conf"_s; }
+    QString testing() const { return root() + u"/run/testing"_s; }
+    void plugin(const QByteArray &json) { put(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s, json); }
+    void config(const QByteArray &json) { put(conf(), json); }
+    QByteArray sha() const
+    {
+        QFile f(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s);
+        return f.open(QIODevice::ReadOnly) ? QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex() : QByteArray();
+    }
+    void mark(qint64 madeNs, const QByteArray &bootId = helper::bootId())
+    {
+        put(testing() + u"/HP/hp-wmi-fan"_s, bootId + "\n" + QByteArray::number(madeNs));
+    }
+    void temp(double c) { put(root() + u"/sys/class/hwmon/hwmon4/temp1_input"_s, QByteArray::number(qint64(c * 1000))); }
+
+    void world(const QByteArray &board = "8BBD")
+    {
+        h.reset();
+        d = std::make_unique<QTemporaryDir>();
+        hw = root() + u"/sys/class/hwmon/hwmon5"_s;
+        put(hw + u"/name"_s, "hp");
+        put(hw + u"/pwm1_enable"_s, "2");
+        put(hw + u"/pwm1"_s, "0");
+        put(hw + u"/pwm2"_s, "0");
+        put(root() + u"/sys/class/hwmon/hwmon4/name"_s, "coretemp");
+        temp(50);
+        put(root() + u"/sys/class/dmi/id/board_name"_s, board);
+        plugin(hpPlugin());
+        config("{\"allow\": [" + QByteArray::number(::getuid()) + "]}");
+        QDir().mkpath(testing());
+        HelperOptions o;
+        o.paths.sysRoot = root();
+        o.paths.nbfcRoot = root();
+        o.pluginDir = plugins();
+        o.configFile = conf();
+        o.testingDir = testing();
+        o.owner = ::getuid();
+        h = std::make_unique<HelperServer>(o);
+        h->now = [this] { return t; };
+        h->boottime = [this] { return boot; };
+        h->sessionActive = [this](uid_t) { return session; };
+        sock = root() + u"/helper.sock"_s;
+        QVERIFY(h->listenPath(sock));
+    }
+    // Connected, greeted, holding the lease
+    std::unique_ptr<Client> holder()
+    {
+        auto c = std::make_unique<Client>();
+        if (!c->open(sock)) return nullptr;
+        if (!c->hello().value(u"ok"_s).toBool()) return nullptr;
+        const QJsonObject a = claimBy(*c);
+        if (!a.value(u"ok"_s).toBool()) { qWarning() << a; return nullptr; }
+        return c;
+    }
+    QJsonObject claimBy(Client &c) { return c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/hp-wmi-fan"_s }, { u"sha256"_s, QString::fromLatin1(sha()) } }); }
+    static QJsonObject setFan(Client &c, int fan, int pct, const QString &pwm = {})
+    {
+        return c.call({ { u"op"_s, u"set"_s }, { u"fan"_s, fan }, { u"pwm"_s, pwm.isEmpty() ? u"pwm%1"_s.arg(fan + 1) : pwm }, { u"percent"_s, pct } });
+    }
+    static QString code(const QJsonObject &a) { return a.value(u"ok"_s).toBool() ? u"ok"_s : a.value(u"code"_s).toString(); }
+    void advance(qint64 ms)
+    {
+        for (qint64 done = 0; done < ms; done += 100) { t += 100; h->tick(); }
+    }
+    void waitClosed(Client &c)
+    {
+        for (int i = 0; i < 200 && c.s.state() != QLocalSocket::UnconnectedState; ++i) QTest::qWait(5);
+    }
+
+private slots:
+    // ---------- the protocol ----------
+    void helloFirst()
+    {
+        world();
+        Client c;
+        QVERIFY(c.open(sock));
+        QCOMPARE(code(c.call({ { u"op"_s, u"status"_s } })), u"protocol"_s);
+        waitClosed(c);
+        QCOMPARE(c.s.state(), QLocalSocket::UnconnectedState);
+        Client old;
+        QVERIFY(old.open(sock));
+        QCOMPARE(code(old.call({ { u"op"_s, u"hello"_s }, { u"protocol"_s, 2 } })), u"protocol"_s);
+        waitClosed(old);
+        QCOMPARE(old.s.state(), QLocalSocket::UnconnectedState);
+        Client good;
+        QVERIFY(good.open(sock));
+        QCOMPARE(good.hello().value(u"protocol"_s).toInt(), 1);
+        QCOMPARE(code(good.call({ { u"op"_s, u"nonsense"_s } })), u"bad-request"_s);
+    }
+    void overlongLineCloses()
+    {
+        world();
+        Client c;
+        QVERIFY(c.open(sock));
+        QVERIFY(c.hello().value(u"ok"_s).toBool());
+        c.s.write(QByteArray(5000, 'x'));
+        c.s.flush();
+        waitClosed(c);
+        QCOMPARE(c.s.state(), QLocalSocket::UnconnectedState);
+    }
+
+    // ---------- who may write ----------
+    void claimRefusals()
+    {
+        world();
+        Client c;
+        QVERIFY(c.open(sock));
+        QVERIFY(c.hello().value(u"ok"_s).toBool());
+        config("{\"allow\": [" + QByteArray::number(::getuid() + 1) + "]}");
+        QCOMPARE(code(claimBy(c)), u"not-allowed"_s);
+        config("{\"allow\": [" + QByteArray::number(::getuid()) + "]}");
+        session = false;
+        QCOMPARE(code(claimBy(c)), u"no-session"_s);
+        session = true;
+        QCOMPARE(code(c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/hp-wmi-fan"_s }, { u"sha256"_s, u"00"_s } })), u"stale-plugin"_s);
+        QCOMPARE(code(c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/../x"_s }, { u"sha256"_s, u""_s } })), u"not-found"_s);
+        QCOMPARE(code(c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/other"_s }, { u"sha256"_s, u""_s } })), u"not-found"_s);
+        put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+        QCOMPARE(code(claimBy(c)), u"nbfc-runs"_s);
+        QFile::remove(root() + u"/run/nbfc_service.pid"_s);
+        QCOMPARE(code(claimBy(c)), u"ok"_s);
+        // one writer
+        Client other;
+        QVERIFY(other.open(sock));
+        QVERIFY(other.hello().value(u"ok"_s).toBool());
+        QCOMPARE(code(claimBy(other)), u"busy"_s);
+        QCOMPARE(code(setFan(other, 0, 60)), u"no-lease"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // writeTested only on the boards it was tested on; untested only with a valid test mark
+    void trust()
+    {
+        world("9999");
+        Client c;
+        QVERIFY(c.open(sock));
+        QVERIFY(c.hello().value(u"ok"_s).toBool());
+        QCOMPARE(code(claimBy(c)), u"not-trusted"_s);
+        world();
+        plugin(hpPlugin(R"("untested")"));
+        Client u;
+        QVERIFY(u.open(sock));
+        QVERIFY(u.hello().value(u"ok"_s).toBool());
+        QCOMPARE(code(claimBy(u)), u"not-trusted"_s);
+        mark(boot - helper::testingNs - 1);                     // older than 2 h
+        QCOMPARE(code(claimBy(u)), u"not-trusted"_s);
+        mark(boot - 1000, "00000000-0000-0000-0000-000000000000");   // another boot's
+        QCOMPARE(code(claimBy(u)), u"not-trusted"_s);
+        mark(boot + 1000);                                      // from the future
+        QCOMPARE(code(claimBy(u)), u"not-trusted"_s);
+        mark(boot - 1000);
+        QFile::setPermissions(testing() + u"/HP/hp-wmi-fan"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::WriteOther);
+        QCOMPARE(code(claimBy(u)), u"not-trusted"_s);           // others could have made it
+        mark(boot - 1000);
+        QFile::setPermissions(testing() + u"/HP/hp-wmi-fan"_s, QFile::ReadOwner | QFile::WriteOwner);
+        QCOMPARE(code(claimBy(u)), u"ok"_s);
+        QCOMPARE(code(setFan(u, 0, 60)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        // The 2 h end while the lease is held (boot time counts a suspend too): back to automatic, no more writes
+        boot += helper::testingNs;
+        advance(1000);
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(code(setFan(u, 0, 60)), u"no-lease"_s);
+    }
+    // ---------- a broken config: nobody writes ----------
+    void brokenConfig_data()
+    {
+        QTest::addColumn<QByteArray>("text");
+        QTest::addColumn<bool>("othersWrite");
+        QTest::newRow("not JSON") << QByteArray("allow = 1000") << false;
+        QTest::newRow("unknown field") << QByteArray("{\"allow\": [], \"limt\": 90}") << false;
+        QTest::newRow("root allowed") << QByteArray("{\"allow\": [0]}") << false;
+        QTest::newRow("limit text") << QByteArray("{\"allow\": [], \"limit\": \"90\"}") << false;
+        QTest::newRow("others can change it") << QByteArray("{\"allow\": [1]}") << true;
+    }
+    void brokenConfig()
+    {
+        QFETCH(QByteArray, text);
+        QFETCH(bool, othersWrite);
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        config(text.replace("[1]", "[" + QByteArray::number(::getuid()) + "]"));
+        if (othersWrite) QFile::setPermissions(conf(), QFile::ReadOwner | QFile::WriteOwner | QFile::WriteOther);
+        advance(1000);                                          // the next check: the lease ends, automatic
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(code(claimBy(*c)), u"bad-config"_s);
+        QFile::remove(conf());
+        QCOMPARE(code(claimBy(*c)), u"bad-config"_s);
+    }
+    void unsafePluginFile()
+    {
+        world();
+        QFile::setPermissions(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::WriteGroup);
+        Client c;
+        QVERIFY(c.open(sock));
+        QVERIFY(c.hello().value(u"ok"_s).toBool());
+        QCOMPARE(code(claimBy(c)), u"bad-config"_s);
+        QFile::setPermissions(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s, QFile::ReadOwner | QFile::WriteOwner);
+        QFile::setPermissions(plugins() + u"/HP"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::WriteOther | QFile::ExeOther);
+        QCOMPARE(code(claimBy(c)), u"bad-config"_s);            // a folder others can change
+        QFile::setPermissions(plugins() + u"/HP"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+        QFile::link(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s, plugins() + u"/HP/link.plugin.json"_s);
+        QCOMPARE(code(c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/link"_s }, { u"sha256"_s, QString::fromLatin1(sha()) } })), u"bad-config"_s);
+        plugin(hpPlugin(R"("writeTested")"));                   // no testedBoards: not valid
+        QCOMPARE(code(claimBy(c)), u"bad-config"_s);
+    }
+
+    // Files of another owner (as root: not root's) are never used; a link isn't either; an id can't leave the folder
+    void filesMustBeTheHelpers()
+    {
+        world();
+        HelperOptions o;
+        o.paths.sysRoot = root();
+        o.pluginDir = plugins();
+        o.configFile = conf();
+        o.testingDir = testing();
+        o.owner = ::getuid() + 1;                               // (everything here is this user's, not that one's)
+        HelperServer other(o);
+        other.sessionActive = [](uid_t) { return true; };
+        const QString otherSock = root() + u"/other.sock"_s;
+        QVERIFY(other.listenPath(otherSock));
+        Client c;
+        QVERIFY(c.open(otherSock));
+        QVERIFY(c.hello().value(u"ok"_s).toBool());
+        QCOMPARE(code(claimBy(c)), u"bad-config"_s);
+        put(hw + u"/pwm1_enable"_s, "1");
+        QVERIFY(other.handBackLeftManual().isEmpty());
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        put(hw + u"/pwm1_enable"_s, "2");
+
+        // A link to a valid file of the right id, from outside the folder
+        QByteArray linked = hpPlugin();
+        linked.replace("\"HP/hp-wmi-fan\"", "\"HP/linked\"");
+        put(root() + u"/elsewhere/linked.plugin.json"_s, linked);
+        QVERIFY(QFile::link(root() + u"/elsewhere/linked.plugin.json"_s, plugins() + u"/HP/linked.plugin.json"_s));
+        Client l;
+        QVERIFY(l.open(sock));
+        QVERIFY(l.hello().value(u"ok"_s).toBool());
+        const QString linkedSha = QString::fromLatin1(QCryptographicHash::hash(read(root() + u"/elsewhere/linked.plugin.json"_s) + "\n", QCryptographicHash::Sha256).toHex());
+        QCOMPARE(code(l.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/linked"_s }, { u"sha256"_s, linkedSha } })), u"bad-config"_s);
+
+        // An id that leaves the plugin folder, to a valid file
+        QByteArray outside = hpPlugin();
+        outside.replace("\"HP/hp-wmi-fan\"", "\"../outside/a\"");
+        put(root() + u"/etc/outside/a.plugin.json"_s, outside);
+        const QString outSha = QString::fromLatin1(QCryptographicHash::hash(read(root() + u"/etc/outside/a.plugin.json"_s) + "\n", QCryptographicHash::Sha256).toHex());
+        QCOMPARE(code(l.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"../outside/a"_s }, { u"sha256"_s, outSha } })), u"not-found"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+
+    // ---------- writing ----------
+    void writesByThePluginsRules()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QJsonObject a = setFan(*c, 0, 60);
+        QCOMPARE(code(a), u"ok"_s);
+        QCOMPARE(a.value(u"pwm"_s).toInt(), 153);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(file(u"pwm1"_s), 153);
+        QCOMPARE(file(u"pwm2"_s), 153);                         // one mode file: the automatic fan runs with it
+        QCOMPARE(code(setFan(*c, 1, 60, u"pwm1"_s)), u"bad-fan"_s);   // index and file must agree
+        QCOMPARE(code(setFan(*c, 2, 60, u"pwm3"_s)), u"bad-fan"_s);
+        QCOMPARE(code(setFan(*c, 0, 101)), u"bad-request"_s);
+        advance(1000);
+        QCOMPARE(setFan(*c, 1, 10).value(u"pwm"_s).toInt(), 108);   // never below minPercent (42 %)
+        QCOMPARE(file(u"pwm2"_s), 108);
+        QCOMPARE(code(c->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } })), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // At most one write a second; newer speeds replace waiting ones; 100 % and auto go at once
+    void oneWriteASecond()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        int immediate = 0;
+        for (int i = 0; i < 100; ++i) {
+            const QJsonObject a = setFan(*c, 0, 50 + i % 40);
+            QCOMPARE(code(a), u"ok"_s);
+            if (!a.value(u"pending"_s).toBool()) ++immediate;
+        }
+        QCOMPARE(immediate, 1);
+        QCOMPARE(file(u"pwm1"_s), 128);                         // the first (50 %)
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), int(std::lround((50 + 99 % 40) * 2.55)));   // the last one, once
+        QVERIFY(!setFan(*c, 0, 100).value(u"pending"_s).toBool());
+        QCOMPARE(file(u"pwm1"_s), 255);
+    }
+
+    // ---------- the hard limit ----------
+    void hardLimit()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        temp(94.9);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 128);
+        temp(95.0);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);                         // 100 %
+        QCOMPARE(c->call({ { u"op"_s, u"ping"_s } }).value(u"hot"_s).toBool(), true);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"hot"_s);
+        QCOMPARE(code(setFan(*c, 0, 100)), u"ok"_s);
+        temp(92.1);
+        advance(1000);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"hot"_s);            // still within 3 °C
+        temp(91.9);
+        advance(1000);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 153);
+        // No temperature for 15 s while a fan is set: 100 %
+        QFile::remove(root() + u"/sys/class/hwmon/hwmon4/temp1_input"_s);
+        const auto ping = [&] { QVERIFY(c->call({ { u"op"_s, u"ping"_s } }).value(u"ok"_s).toBool()); };
+        ping();
+        advance(7000);
+        ping();
+        advance(7000);
+        ping();
+        QCOMPARE(file(u"pwm1"_s), 153);
+        advance(1100);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QVERIFY(h->hasLease());
+        // Automatic fans aren't the helper's to speed up
+        QCOMPARE(code(c->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } })), u"ok"_s);
+        temp(99);
+        advance(2000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    void limitAbove95Is95()
+    {
+        world();
+        config("{\"allow\": [" + QByteArray::number(::getuid()) + "], \"limit\": 120}");
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        temp(96);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        // and lowered: 80
+        world();
+        config("{\"allow\": [" + QByteArray::number(::getuid()) + "], \"limit\": 80}");
+        auto l = holder();
+        QVERIFY(l);
+        QCOMPARE(code(setFan(*l, 0, 50)), u"ok"_s);
+        temp(81);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+    }
+
+    // ---------- the fans go back when the client goes ----------
+    void leaseEnds_data()
+    {
+        QTest::addColumn<int>("how");
+        QTest::newRow("connection closed") << 0;
+        QTest::newRow("no ping for 15 s") << 1;
+        QTest::newRow("release") << 2;
+    }
+    void leaseEnds()
+    {
+        QFETCH(int, how);
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);             // fan 0 at a speed, fan 1 automatic (one mode file)
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        if (how == 0) {
+            c->s.abort();
+            for (int i = 0; i < 200 && h->hasLease(); ++i) QTest::qWait(5);
+        } else if (how == 1) {
+            advance(10000);
+            QVERIFY(c->call({ { u"op"_s, u"ping"_s } }).value(u"ok"_s).toBool());
+            advance(14900);
+            QVERIFY(h->hasLease());                             // (pinged 14.9 s ago)
+            advance(200);
+        } else {
+            QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        }
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // Another client may hold them now
+        auto next = holder();
+        QVERIFY(next);
+    }
+    void quittingHandsBack()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 1, 70)), u"ok"_s);
+        h.reset();                                              // (SIGTERM ends the lease the same way)
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+
+    // ---------- the driver loaded again ----------
+    void driverMoved()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        // hwmon5 is another driver now, hp came back as hwmon7
+        const QString moved = root() + u"/sys/class/hwmon/hwmon7"_s;
+        QVERIFY(QDir().rename(hw, moved));
+        put(hw + u"/name"_s, "nct6775");
+        put(hw + u"/pwm1_enable"_s, "5");
+        put(hw + u"/pwm1"_s, "7");
+        advance(1000);
+        QCOMPARE(code(setFan(*c, 0, 80)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 5);                    // the other driver's: untouched
+        QCOMPARE(file(u"pwm1"_s), 7);
+        QCOMPARE(read(moved + u"/pwm1"_s).toInt(), 204);
+        QCOMPARE(read(moved + u"/pwm1_enable"_s).toInt(), 1);
+    }
+
+    // ---------- at start ----------
+    void handBackAtStart()
+    {
+        world();
+        put(hw + u"/pwm1_enable"_s, "1");                       // left by a helper that died
+        QCOMPARE(h->handBackLeftManual(), QStringList{ hw + u"/pwm1_enable"_s });
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // A plugin that may not write never took the fans: a manual mode is another program's
+        plugin(hpPlugin(R"("untested")"));
+        put(hw + u"/pwm1_enable"_s, "1");
+        QVERIFY(h->handBackLeftManual().isEmpty());
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        // Without a lease the helper leaves a foreign manual mode alone, hot or not
+        plugin(hpPlugin());
+        temp(99);
+        advance(3000);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
+
+    // ---------- status, idle connections ----------
+    void statusAndIdle()
+    {
+        world();
+        Client watcher;
+        QVERIFY(watcher.open(sock));
+        QVERIFY(watcher.hello().value(u"ok"_s).toBool());
+        QVERIFY(watcher.call({ { u"op"_s, u"status"_s } }).value(u"lease"_s).isNull());
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        const QJsonObject lease = watcher.call({ { u"op"_s, u"status"_s } }).value(u"lease"_s).toObject();
+        QCOMPARE(lease.value(u"uid"_s).toInteger(), qint64(::getuid()));
+        QCOMPARE(lease.value(u"pid"_s).toInteger(), qint64(::getpid()));
+        QCOMPARE(lease.value(u"plugin"_s).toString(), u"HP/hp-wmi-fan"_s);
+        QCOMPARE(lease.value(u"written"_s).toArray(), (QJsonArray{ 153, 153 }));
+        // A connection without the lease that says nothing for a minute is closed; the holder isn't
+        for (int i = 0; i < 5; ++i) { advance(14000); QVERIFY(c->call({ { u"op"_s, u"ping"_s } }).value(u"ok"_s).toBool()); }
+        waitClosed(watcher);
+        QCOMPARE(watcher.s.state(), QLocalSocket::UnconnectedState);
+        QVERIFY(h->hasLease());
+    }
+};
+
+QTEST_GUILESS_MAIN(TstHelper)
+#include "tst_helper.moc"
