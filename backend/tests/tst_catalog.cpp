@@ -44,7 +44,7 @@ private slots:
     }
     void repositories()
     {
-        for (const char *ok : { "https://github.com/kerimozgurtukenmez/Solwind-plugins.git", "file:///tmp/x/repo.git" })
+        for (const char *ok : { "https://github.com/Solwind-app/Solwind-plugins.git", "file:///tmp/x/repo.git" })
             QVERIFY2(validRepository(QString::fromLatin1(ok)), ok);
         for (const char *bad : { "ext::sh -c touch% /tmp/x", "ssh://git@github.com/a/b", "git://github.com/a/b", "http://github.com/a/b",
                                  "https://user:pw@github.com/a/b", "https://github.com/a/b?x=1", "https://github.com/", "https:///a",
@@ -99,7 +99,7 @@ private slots:
         Catalog c;
         QString why;
         QVERIFY2(parseCatalog(f.readAll(), &c, &why), qPrintable(why));
-        QVERIFY(c.repository.startsWith(u"https://github.com/kerimozgurtukenmez/"_s));
+        QVERIFY(c.repository.startsWith(u"https://github.com/Solwind-app/"_s));
         QVERIFY(!c.plugins.isEmpty());
         for (const Entry &e : c.plugins) QVERIFY2(!e.fits.empty(), qPrintable(e.id));
     }

@@ -56,7 +56,7 @@ Solwind is a background service, **solwindd**, that drives your laptop's fans an
 
 What Solwind drives comes from plugins, one for each kind of hardware. "Tested" has three levels:
 
-- **Tested:** someone ran it on that laptop and sent the RPM values ([hardware report](https://github.com/kerimozgurtukenmez/Solwind/issues/new?template=hardware-report.yml)).
+- **Tested:** someone ran it on that laptop and sent the RPM values ([hardware report](https://github.com/Solwind-app/Solwind/issues/new?template=hardware-report.yml)).
 - **Driver only:** the kernel driver or NBFC config supports that laptop, but nobody tested Solwind on it yet. An untested fan plugin only reads until you try it with `solwind helper test`.
 - **No:** never run on real hardware.
 
@@ -71,7 +71,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. "Tested" 
 | MSI RGB (SteelSeries) | `MSI/msi-fan` (readings only for now) | `OpenRGB/openrgb`: one color, brightness | No |
 | Other RGB keyboards [OpenRGB](https://openrgb.org) supports | | `OpenRGB/openrgb` | No |
 
-**You tried it?** Send a [hardware report](https://github.com/kerimozgurtukenmez/Solwind/issues/new?template=hardware-report.yml) with the RPM values: your laptop moves up to "Tested".
+**You tried it?** Send a [hardware report](https://github.com/Solwind-app/Solwind/issues/new?template=hardware-report.yml) with the RPM values: your laptop moves up to "Tested".
 
 **Yours isn't listed?** Run `solwind plugin probe --out ~/drafts`. It only reads your laptop (it changes nothing) and drafts the plugins it can. [docs/PLUGINS.md](docs/PLUGINS.md) explains the rest. Laptops whose fans live only in the embedded controller need NBFC instead.
 
@@ -85,7 +85,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. "Tested" 
 | Optional | tray icon, NVIDIA readings, GPU names | `python-gobject`, `nvidia-utils`, `pciutils` |
 
 ```sh
-git clone https://github.com/kerimozgurtukenmez/Solwind.git
+git clone https://github.com/Solwind-app/Solwind.git
 cd Solwind
 make
 sudo make install
@@ -232,10 +232,10 @@ solwind start
 
 ## Security
 
-- **Plugins** come from [Solwind-plugins](https://github.com/kerimozgurtukenmez/Solwind-plugins), pinned to an exact commit in `plugin-catalog.json`.
+- **Plugins** come from [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins), pinned to an exact commit in `plugin-catalog.json`.
   - C++ plugins are built on your computer, as you, and run inside solwindd as your user.
   - A plugin file someone else could change isn't loaded.
-  - There is no signature: the catalog is as trustworthy as my GitHub account.
+  - There is no signature: the catalog is as trustworthy as the Solwind-app GitHub organization (and the accounts that can push to it).
 - **Fans** of JSON plugins are written only by `solwind-helper` ([docs/HELPER.md](docs/HELPER.md)); NBFC writes through its own service.
   - It writes only through root-owned JSON plugins, for a user you allowed, one program at a time.
   - It never writes below a plugin's lowest speed, and runs the fans at 100% at 95 °C.
@@ -245,7 +245,7 @@ solwind start
 
 ## Reporting a problem
 
-Run `solwind report` (or **Create report** in Settings) and attach the file to a [GitHub issue](https://github.com/kerimozgurtukenmez/Solwind/issues).
+Run `solwind report` (or **Create report** in Settings) and attach the file to a [GitHub issue](https://github.com/Solwind-app/Solwind/issues).
 
 - It has versions, your laptop model (no serial numbers), what Solwind detected and recent logs.
 - Your user and computer names are replaced, and nothing is sent anywhere.

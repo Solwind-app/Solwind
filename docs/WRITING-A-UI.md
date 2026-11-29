@@ -22,7 +22,7 @@ solwind command ──┘                                     │          (or N
 ## Install the backend
 
 ```sh
-git clone https://github.com/kerimozgurtukenmez/Solwind && cd Solwind
+git clone https://github.com/Solwind-app/Solwind && cd Solwind
 make && sudo make install        # Qt 6 base and CMake; Quickshell isn't needed for the backend
 solwind plugins                  # which plugins fit this laptop
 solwind plugin install <name>

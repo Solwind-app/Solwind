@@ -33,16 +33,16 @@ PageBase {
         ButtonRow {
             icon: "code"
             label: "Solwind"
-            sub: "github.com/kerimozgurtukenmez/Solwind"
+            sub: "github.com/Solwind-app/Solwind"
             trailing: "open_in_new"
-            onClicked: page.open("https://github.com/kerimozgurtukenmez/Solwind")
+            onClicked: page.open("https://github.com/Solwind-app/Solwind")
         }
         ButtonRow {
             icon: "extension"
             label: "Solwind-plugins"
-            sub: "github.com/kerimozgurtukenmez/Solwind-plugins"
+            sub: "github.com/Solwind-app/Solwind-plugins"
             trailing: "open_in_new"
-            onClicked: page.open("https://github.com/kerimozgurtukenmez/Solwind-plugins")
+            onClicked: page.open("https://github.com/Solwind-app/Solwind-plugins")
         }
         ButtonRow {
             icon: "palette"

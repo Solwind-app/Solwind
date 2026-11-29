@@ -194,9 +194,9 @@ temperature, so after 15 s the safety rule would run the fan at full speed.
 
 ## 4. Send it
 
-1. Fork [Solwind-plugins](https://github.com/kerimozgurtukenmez/Solwind-plugins) and add `<Brand>/<name>/<name>.plugin.json`.
+1. Fork [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins) and add `<Brand>/<name>/<name>.plugin.json`.
 2. Open a pull request: the laptops (model and `cat /sys/class/dmi/id/board_name`), the driver and kernel version,
-   what you tested (the four checks above, as in the [hardware report](https://github.com/kerimozgurtukenmez/Solwind/issues/new?template=hardware-report.yml) form), and a `solwind report`. An untested plugin is welcome too: it only reads
+   what you tested (the four checks above, as in the [hardware report](https://github.com/Solwind-app/Solwind/issues/new?template=hardware-report.yml) form), and a `solwind report`. An untested plugin is welcome too: it only reads
    until someone tests it.
 3. Once merged, it gets an entry in Solwind's `plugin-catalog.json`, pinned to that commit:
 

@@ -12,7 +12,7 @@ Group {
 
     property string file: ""                  // last report created
     property bool busy: false
-    readonly property string issues: "https://github.com/kerimozgurtukenmez/Solwind/issues"
+    readonly property string issues: "https://github.com/Solwind-app/Solwind/issues"
 
     ButtonRow {
         icon: "bug_report"

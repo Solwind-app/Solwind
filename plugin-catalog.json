@@ -1,6 +1,6 @@
 {
     "version": 1,
-    "repository": "https://github.com/kerimozgurtukenmez/Solwind-plugins.git",
+    "repository": "https://github.com/Solwind-app/Solwind-plugins.git",
     "plugins": [
         {
             "id": "NBFC/nbfc",
