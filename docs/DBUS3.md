@@ -96,7 +96,7 @@ polkit ties a user unit to the session, other polkit versions.
 | Action | Methods | Default (active session) |
 |---|---|---|
 | (none) | every property, `History`, `Readings` | anyone may read |
-Action ids start with the bus name's prefix (`<prefix>.` below = `io.github.kerimozgurtukenmez.solwind.`, see Names).
+Action ids start with the bus name's prefix (`<prefix>.` below = `io.github.solwind_app.solwind.`, see Names).
 An action has one default, so lowering and raising the safety limit are two actions: solwind-hwd compares the value
 asked with the current one and asks for the matching action.
 
@@ -113,11 +113,12 @@ asked with the current one and asks for the matching action.
 
 ## Names
 
-*open, the user decides (the name is for good):* the bus name. Proposal: `io.github.kerimozgurtukenmez.Solwind1`
-(reverse DNS of the GitHub home, the pattern Flatpak uses for apps hosted there; the `1` is the interface's major
-version), objects under `/io/github/kerimozgurtukenmez/Solwind1`, interfaces `io.github.kerimozgurtukenmez.Solwind1.Manager`,
-`.Fan`, `.Light`, `.Nbfc`; polkit actions `io.github.kerimozgurtukenmez.solwind.*`. Not `org.solwind`: nobody here owns
-that domain. Short forms below: `S1.Manager`, ... *(to check: GNOME's D-Bus API design guidelines on the major version
+*decided (2026-11-29):* the bus name is `io.github.solwind_app.Solwind1`: reverse DNS of the project's GitHub
+organization, github.com/Solwind-app (a `-` isn't allowed in D-Bus interface names, so it becomes `_`; lower case as
+domain names are written), the pattern Flatpak uses for apps hosted on GitHub; the `1` is the interface's major
+version. Objects under `/io/github/solwind_app/Solwind1`, interfaces `io.github.solwind_app.Solwind1.Manager`, `.Fan`,
+`.Light`, `.Nbfc`; polkit actions `io.github.solwind_app.solwind.*`. The organization's name must not change after
+this: the name is for good. Short forms below: `S1.Manager`, ... *(to check: GNOME's D-Bus API design guidelines on the major version
 in the bus name, interface and path.)*
 
 A breaking change later gets `Solwind2` next to `Solwind1`; within `Solwind1`, `ApiVersion` counts additions.
@@ -230,7 +231,7 @@ user and sends them); solwind-hwd knows nothing of desktop themes.
 `ConfigCurves`; methods `Start`, `Stop`, `Restart`, `SetReadOnly(b)`, `SetBoot(b)`, `ApplyConfig(s)`,
 `Recommend() → as`.
 
-### Errors (`io.github.kerimozgurtukenmez.Solwind1.Error.*`)
+### Errors (`io.github.solwind_app.Solwind1.Error.*`)
 
 | Name | When |
 |---|---|
