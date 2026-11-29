@@ -84,6 +84,8 @@ private:
     struct Client;
     struct Lease;
     void accept();
+    void acceptActivated();                    // connections on systemd's socket
+    void adopt(QLocalSocket *s);               // a new connection: its user, limits, signals
     void read(Client *c);
     void drop(Client *c);
     QJsonObject handle(Client *c, const QJsonObject &req);
@@ -103,6 +105,10 @@ private:
 
     HelperOptions m_opt;
     QLocalServer *m_server = nullptr;
+    // Socket activation: systemd's socket, accepted here (not by a QLocalServer: closing one removes the socket file,
+    // which is systemd's, and nobody could connect after a restart)
+    int m_listenFd = -1;
+    class QSocketNotifier *m_notifier = nullptr;
     QList<Client *> m_clients;
     std::unique_ptr<Lease> m_lease;
     QTimer m_timer;

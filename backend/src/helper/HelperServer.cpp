@@ -19,12 +19,14 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QRegularExpression>
+#include <QSocketNotifier>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
 
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <systemd/sd-login.h>
@@ -177,14 +179,34 @@ HelperServer::~HelperServer()
         delete c;
     }
     m_clients.clear();
+    // (our copy of systemd's socket: closing it removes nothing, systemd keeps listening)
+    if (m_listenFd >= 0) ::close(m_listenFd);
 }
 
 bool HelperServer::listenFd(int fd)
 {
-    m_server = new QLocalServer(this);
-    m_server->setMaxPendingConnections(helper::maxClients);
-    connect(m_server, &QLocalServer::newConnection, this, &HelperServer::accept);
-    return m_server->listen(qintptr(fd));
+    if (fd < 0) return false;
+    const int flags = ::fcntl(fd, F_GETFL);
+    if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return false;
+    m_listenFd = fd;
+    m_notifier = new QSocketNotifier(qintptr(fd), QSocketNotifier::Read, this);
+    connect(m_notifier, &QSocketNotifier::activated, this, &HelperServer::acceptActivated);
+    return true;
+}
+
+void HelperServer::acceptActivated()
+{
+    while (true) {
+        const int c = ::accept4(m_listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
+        if (c < 0) return;                                // (EAGAIN: nothing more waiting)
+        auto *s = new QLocalSocket(this);
+        if (!s->setSocketDescriptor(qintptr(c), QLocalSocket::ConnectedState, QIODevice::ReadWrite)) {
+            ::close(c);
+            delete s;
+            continue;
+        }
+        adopt(s);
+    }
 }
 
 bool HelperServer::listenPath(const QString &path)
@@ -199,13 +221,18 @@ bool HelperServer::listenPath(const QString &path)
 
 void HelperServer::accept()
 {
-    while (QLocalSocket *s = m_server->nextPendingConnection()) {
+    while (QLocalSocket *s = m_server->nextPendingConnection()) adopt(s);
+}
+
+void HelperServer::adopt(QLocalSocket *s)
+{
+    {
         ucred cr{};
         socklen_t len = sizeof cr;
         const bool known = ::getsockopt(int(s->socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &cr, &len) == 0;
         // A few connections per user: one user can't fill the helper and keep another's solwindd out
         const auto ofUid = std::count_if(m_clients.cbegin(), m_clients.cend(), [&](const Client *x) { return x->uid == cr.uid; });
-        if (!known || m_clients.size() >= helper::maxClients || ofUid >= helper::maxPerUid) { s->abort(); s->deleteLater(); continue; }
+        if (!known || m_clients.size() >= helper::maxClients || ofUid >= helper::maxPerUid) { s->abort(); s->deleteLater(); return; }
         auto *c = new Client;
         c->socket = s;
         c->lastSeen = now();

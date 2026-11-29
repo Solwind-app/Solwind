@@ -18,7 +18,10 @@
 #include <QTest>
 
 #include <memory>
+#include <cstring>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -721,6 +724,39 @@ private slots:
             greedy.s.waitForBytesWritten(5);
         }
         QCOMPARE(greedy.s.state(), QLocalSocket::UnconnectedState);
+    }
+
+    // Socket activation: the socket file is systemd's. The helper stopping (a restart) must not remove it, or nobody
+    // could connect until the socket unit is restarted (seen on the real machine)
+    void socketActivationKeepsTheFile()
+    {
+        world();
+        const QString path = root() + u"/activated.sock"_s;
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        QVERIFY(fd >= 0);
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        const QByteArray p = QFile::encodeName(path);
+        std::memcpy(addr.sun_path, p.constData(), p.size());
+        QCOMPARE(::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr), 0);
+        QCOMPARE(::listen(fd, 8), 0);
+        {
+            HelperOptions o;
+            o.paths.sysRoot = root();
+            o.pluginDir = plugins();
+            o.configFile = conf();
+            o.testingDir = testing();
+            o.owner = ::getuid();
+            HelperServer activated(o);
+            QVERIFY(activated.listenFd(::dup(fd)));
+            Client c;
+            QVERIFY(c.open(path));
+            QVERIFY(c.hello().value(u"ok"_s).toBool());
+        }                                                           // (the helper stops)
+        QVERIFY2(QFileInfo::exists(path), "the socket file was removed");
+        Client again;                                               // (systemd still listens on it)
+        QVERIFY(again.open(path));
+        ::close(fd);
     }
 
     // ---------- the administrator's commands (solwind helper ...) ----------
