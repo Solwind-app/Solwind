@@ -1,16 +1,15 @@
 # solwindd's D-Bus interface
 
-solwindd (Solwind's background service) is on the **session bus** as `solwind.Daemon`. Everything Solwind's window and the `solwind` command do goes through this interface, so your own tools can do the same: a bar module, a widget, a script, a whole other app. This page is the reference; [BACKEND.md](BACKEND.md) is the guide (how to start, examples in several languages, what to watch out for).
+The reference. How to write a client is [BACKEND.md](BACKEND.md).
 
-- **State** is in properties. Every change is sent as `org.freedesktop.DBus.Properties.PropertiesChanged`, so you don't need to poll.
-- **Changes** are methods. solwindd checks every argument. The safety limit, handing the fans back and the rest stay its own, whatever a client sends.
-- **Texts** (status texts, messages, profile labels) are in the user's Solwind language (`Language`).
-- Numbers that aren't known are `NaN` (a temperature while a sensor sleeps, a fan speed the driver doesn't report).
-- solwindd isn't D-Bus activated. If nobody runs it, the name has no owner; `solwind start` (or `systemctl --user start solwind.service`) starts it. Watch `NameOwnerChanged` for `solwind.Daemon` to notice it starting and stopping.
-- **Who may call:** any program of the same user on the session bus; there is no other check. The fan limits are solwindd's own: the safety limit (70–95 °C) runs every fan with a Fixed or Curve setting at 100% above it, and some fan plugins keep a lowest speed whatever is sent (HP: about 2000 RPM).
-- **Several clients:** there is one state for everybody. The last change wins, and every client sees it through `PropertiesChanged`.
-- **Out of range:** fan settings (`SetFan`, `SetGlobal`, ...) and `SetSafety` refuse a value out of range with `solwind.Error.Usage`. The keyboard's levels (`SetBrightness`, `SetSpeed`, `SetRange`, `SetThemeCount`, the `...F` and `...Raw` forms) are clamped into range; a value that isn't a number is refused.
-- **Machine-readable:** [`docs/dbus/`](dbus/) has the introspection XML of every interface (for `gdbus-codegen`, `qdbusxml2cpp` and the like). A test checks it against solwindd, so it is always the current interface.
+- **Bus and name:** session bus, `solwind.Daemon`. Not D-Bus activated: `solwind start` starts it; watch
+  `NameOwnerChanged`.
+- **State** is in properties, every change sent with `PropertiesChanged`. **Changes** are methods; solwindd checks
+  every argument.
+- **Texts** are in the user's language (`Language`). Unknown numbers are `NaN`.
+- **Out of range:** fan settings and `SetSafety` are refused (`solwind.Error.Usage`); the keyboard's levels are clamped.
+- **Who may call:** any program of the same user. One state for every client; the last change wins.
+- **Machine-readable:** [`dbus/`](dbus/) has the introspection XML of every interface, kept equal to solwindd by a test.
 
 Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64, `d` double, `as` string array, `a{sv}` a map, `aa{sv}` a list of maps.
 
@@ -171,19 +170,6 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `GrantPermission`, `RevokePermission` | | The udev rule for the user; asks for the admin password |
 | `Refresh` | | Look for the light again |
 | `StatusText`, `InfoText`, `DetectionText` | → s | `solwind kbd`, `solwind kbd info`, the detection's raw lines |
-
-## Examples
-
-```sh
-# Follow the fans
-busctl --user monitor --match "type=signal,sender=solwind.Daemon,path=/solwind/Fans,member=PropertiesChanged"
-# Read one value
-busctl --user get-property solwind.Daemon /solwind/Fans solwind.Fans Temp
-# Change something
-busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetBoost x 15
-busctl --user call solwind.Daemon /solwind/Keyboard solwind.Keyboard SetColor s "#ff0000"
-busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2 mode i 1 fixed d 0.4
-```
 
 ## Versions
 
