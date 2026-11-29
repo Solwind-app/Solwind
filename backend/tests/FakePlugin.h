@@ -97,21 +97,28 @@ public:
         commands.append({ what, std::move(done) });
         if (autoFinish) finishAll(true);
     }
-    static QString keyOf(const QString &what)
+    // As FanPlugin allows: a newer speed or auto for the same fan replaces one of either kind that hasn't run yet (the
+    // replaced one gets no answer, as in CommandQueue). Off: as NBFC's queue, a speed replaces a speed, an auto an auto.
+    bool autoReplacesSpeed = false;
+    // A driver that answers "auto" with ok but leaves the fan as it is
+    bool ignoreAuto = false;
+    QString keyOf(const QString &what) const
     {
         const QStringList w = what.split(u' ');
+        if ((w[0] == u"spd" || w[0] == u"auto") && autoReplacesSpeed && w[1] != u"all") return QStringLiteral("fan:") + w[1];
         if (w[0] == u"spd") return QStringLiteral("spd:") + w[1];
         if (w[0] == u"auto") return QStringLiteral("auto:") + w[1];
         return QString();
     }
     void setPercent(int fan, int pct, Done done) override
     {
-        add(QStringLiteral("spd %1 %2").arg(fan).arg(pct), std::move(done), QStringLiteral("spd:%1").arg(fan));
+        const QString what = QStringLiteral("spd %1 %2").arg(fan).arg(pct);
+        add(what, std::move(done), keyOf(what));
     }
     void setAuto(int fan, Done done) override
     {
-        const QString f = fan < 0 ? QStringLiteral("all") : QString::number(fan);
-        add(QStringLiteral("auto ") + f, std::move(done), QStringLiteral("auto:") + f);
+        const QString what = QStringLiteral("auto ") + (fan < 0 ? QStringLiteral("all") : QString::number(fan));
+        add(what, std::move(done), keyOf(what));
     }
     void releaseAll(Done done) override { add(QStringLiteral("release"), std::move(done), QString()); }
     void willRestoreFixedSpeeds(std::function<void(bool)> done) override { done(fixedSaved); }
@@ -134,7 +141,7 @@ public:
     {
         const QStringList w = what.split(u' ');
         if (w[0] == u"spd") { Fan &f = fanList[w[1].toInt()]; f.autoControl = false; f.target = w[2].toDouble(); }
-        else if (w[0] == u"auto" || w[0] == u"release") {
+        else if ((w[0] == u"auto" && !ignoreAuto) || w[0] == u"release") {
             for (int i = 0; i < fanList.size(); ++i)
                 if (w[0] == u"release" || w[1] == u"all" || w[1].toInt() == i) { fanList[i].autoControl = true; fanList[i].target = 30; }
         }

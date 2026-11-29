@@ -390,16 +390,15 @@ private slots:
         r.round();
         QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
         QVERIFY(r.p.fanList[0].autoControl && r.p.fanList[1].autoControl);
-        // Asked again while it doesn't take (a driver that says it is still manual and doesn't finish commands)
+        // Manual again at 99 C (a driver that doesn't finish commands): 100 % to it (the command goes by position: safe
+        // for whichever fan is there), no hand-back asked while it is hot, and no other speed
         r.p.autoFinish = false;
         r.p.fanList[0].autoControl = false;
         r.p.log.clear();
         for (int n = 0; n < 4; ++n) { r.t += 5000; r.round(); }
-        QVERIFY2(r.p.log.contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
-        // Still manual at 99 C: 100 % to it (the command goes by position: safe for whichever fan is there), once,
-        // and no other speed
-        QCOMPARE(r.p.log.count(u"spd 0 100"_s), 1);
-        QVERIFY(!r.p.log.contains(u"spd 0 30"_s) && !r.p.log.contains(u"spd 1 100"_s));
+        QVERIFY2(r.p.log.contains(u"spd 0 100"_s), qPrintable(r.p.log.join(u", "_s)));
+        QVERIFY2(!r.p.log.contains(u"auto 0"_s) && !r.p.log.contains(u"spd 0 30"_s) && !r.p.log.contains(u"spd 1 100"_s),
+                 qPrintable(r.p.log.join(u", "_s)));
         // Usable again: the setting kept by id applies again
         r.p.finishAll(true);
         r.p.autoFinish = true;
@@ -408,6 +407,98 @@ private slots:
         r.p.log.clear();
         r.round();
         QCOMPARE(r.p.log, QStringList{ u"spd 0 30"_s });
+    }
+
+    // The ids break while a fan runs at 30 % and it is 99 C; the driver ignores the hand-back, and a newer auto for a
+    // fan would replace its waiting speed (FanPlugin allows that). The fan must end up at 100 %: the hand-back isn't
+    // asked again while it is hot. Once it cooled, it is asked back to automatic again.
+    void hotFanHeldWhenTheHandBackDoesntTake()
+    {
+        Rig r(2);
+        r.p.listOnRead = true;
+        r.p.autoReplacesSpeed = true;
+        r.p.fanList[0].id = u"json:a"_s;
+        r.p.fanList[1].id = u"json:b"_s;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.3));
+        r.p.finishAll();
+        r.round();
+        QVERIFY(!r.p.fanList[0].autoControl && r.p.fanList[0].target == 30);
+        r.p.ignoreAuto = true;
+        r.p.fanList[1].id = u"json:a"_s;
+        r.p.fanList[0].temp = 99;
+        r.p.log.clear();
+        for (int n = 0; n < 8; ++n) { r.t += 2000; r.round(); r.p.finishAll(); }   // (the driver runs each round's commands)
+        r.p.read();
+        QVERIFY2(!r.p.fanList[0].autoControl && r.p.fanList[0].target == 100, qPrintable(r.p.log.join(u", "_s)));
+        const qsizetype first = r.p.log.indexOf(u"spd 0 100"_s);
+        QVERIFY(first >= 0);
+        QVERIFY2(!r.p.log.mid(first).contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
+        QVERIFY(!r.p.log.contains(u"spd 0 30"_s) && !r.p.log.contains(u"spd 1 100"_s));
+        // Cooled down (3 C below the limit): back to automatic, and it takes
+        r.p.ignoreAuto = false;
+        r.temp(85);
+        r.p.log.clear();
+        for (int n = 0; n < 4; ++n) { r.t += 2000; r.round(); r.p.finishAll(); }
+        r.p.read();
+        QVERIFY2(r.p.log.contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
+        QVERIFY(r.p.fanList[0].autoControl);
+    }
+    // The hand-back was given up on (asked 5 times) while it was cool; it got hot, was held at 100 %, cooled again: it
+    // is asked back to automatic again (nothing else would ask any more)
+    void heldFanHandedBackAfterTheHandBackWasGivenUp()
+    {
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.p.fanList[0].id = u"json:a"_s;
+        r.p.fanList[1].id = u"json:b"_s;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.3));
+        r.round();
+        QSignalSpy failed(&r.c, &FanController::releaseFailed);
+        r.p.ignoreAuto = true;
+        r.p.fanList[1].id = u"json:a"_s;
+        for (int n = 0; n < 10 && failed.isEmpty(); ++n) { r.t += 5000; r.round(); }
+        QCOMPARE(failed.size(), 1);
+        r.p.fanList[0].temp = 99;
+        r.t += 5000;
+        r.round();
+        r.round();
+        QVERIFY(!r.p.fanList[0].autoControl && r.p.fanList[0].target == 100);
+        r.p.ignoreAuto = false;
+        r.temp(85);
+        r.p.log.clear();
+        r.t += 5000;
+        r.round();
+        r.round();
+        QVERIFY2(r.p.log.contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
+        QVERIFY(r.p.fanList[0].autoControl);
+    }
+    // The same while the driver answers no command at all (they are dropped): the 100 % is sent again every few reads,
+    // and no hand-back takes its place
+    void hotFanFullSentAgainWithoutAnswers()
+    {
+        Rig r(2);
+        r.p.listOnRead = true;
+        r.p.fanList[0].id = u"json:a"_s;
+        r.p.fanList[1].id = u"json:b"_s;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.3));
+        r.p.finishAll();
+        r.round();
+        r.p.fanList[1].id = u"json:a"_s;
+        r.p.fanList[0].temp = 99;
+        r.p.log.clear();
+        for (int n = 0; n < 8; ++n) {
+            r.t += 2000;
+            r.round();
+            r.p.commands.clear();
+            r.p.fanList[0].autoControl = false;
+            r.p.fanList[0].target = 30;
+        }
+        QVERIFY2(r.p.log.count(u"spd 0 100"_s) >= 2, qPrintable(r.p.log.join(u", "_s)));
+        const qsizetype first = r.p.log.indexOf(u"spd 0 100"_s);
+        QVERIFY2(!r.p.log.mid(first).contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
     }
 
     // As a real plugin: the list shows a command only after the next read. The round the ids break sends "auto all"

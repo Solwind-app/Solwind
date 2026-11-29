@@ -98,27 +98,67 @@ void FanController::handBackAll()
     emit changed();
 }
 
-void FanController::fullIfHot(int i, qint64 t)
+// While the ids can't be used nothing is written by setting, but a fan the hand-back didn't take is still watched:
+//  - manual while hot (or long without a temperature), as seen by a read started after the hand-back was asked: it is
+//    held at 100 %, and the hand-back is not asked again meanwhile (an auto for the same fan could replace the waiting
+//    100 % in the plugin's queue, and the fan would stay at its old speed). The 100 % is checked like any speed: a read
+//    started after it that shows another speed (or a command that got no answer for a few reads) sends it again.
+//  - cooled down (3 °C below the limit, as the safety limit lets go): asked back to automatic again, and checked.
+// (The command goes by position: safe for whichever fan is there.)
+void FanController::unkeyedFan(int i, qint64 t)
 {
     const FanPlugin::Fan &f = m_plugin.fans()[i];
     FanRuntime &r = m_fans[keyOf(i)];
-    if (f.autoControl || f.critical) { r.noTempSince.reset(); return; }
+    const bool manual = !f.autoControl && !f.critical;    // (critical: the driver runs it at 100 % by itself)
     const double H = hottest(i);
     bool noTempLong = false;
-    if (std::isfinite(H)) r.noTempSince.reset();
+    if (!manual || std::isfinite(H)) r.noTempSince.reset();
     else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
     else noTempLong = t - *r.noTempSince >= noTempMs;
-    if (!(std::isfinite(H) && H >= m_safety) && !noTempLong) return;
-    // Only once the hand-back is seen not to take: a read that started after it was asked still shows the fan manual
-    // (or the tries are over)
-    if (r.releasing && m_plugin.statusSeq() <= r.releasing->seq) return;
-    if (r.lastSent == 100) return;
-    r.lastSent = 100;
+    const quint64 seen = m_plugin.statusSeq();
+    if (r.heldFull) {
+        if (f.autoControl || (std::isfinite(H) && H < m_safety - safetyHyst)) {
+            r.heldFull = false;                           // (the driver has it, or it cooled: handed back below)
+        } else {
+            if (f.critical) return;
+            if (r.lastSent == 100 && seen > r.sentAt && std::fabs(f.target - 100) >= 1
+                && (!r.inFlight || m_plugin.pollSeq() - r.sentAt >= resendReads))
+                r.lastSent.reset();
+            if (r.lastSent != 100) sendFull(i);
+            return;
+        }
+    }
+    if (manual && ((std::isfinite(H) && H >= m_safety) || noTempLong) && (!r.releasing || seen > r.releasing->seq)) {
+        r.heldFull = true;
+        sendFull(i);
+        return;
+    }
+    // Left manual by a 100 % of ours (cooled down, or it landed after the driver had the fan back): back to automatic,
+    // checked as any hand-back
+    if (manual && r.lastSent && !r.releasing) {
+        r.lastSent.reset();
+        r.inFlight = false;
+        r.releasing = Release{ t, m_plugin.pollSeq(), 0 };
+        sendAuto(i);
+        return;
+    }
+    if (!manual && r.lastSent && !r.inFlight && seen > r.sentAt) r.lastSent.reset();   // (it can't land any more)
+    checkRelease(i, t);
+}
+
+void FanController::sendFull(int i)
+{
     const QString key = keyOf(i);
+    FanRuntime &r = m_fans[key];
+    r.lastSent = 100;
+    r.inFlight = true;
+    r.sentAt = m_plugin.pollSeq();
+    // (r is not used after the call: a plugin answering at once could make a slot change m_fans)
     m_plugin.setPercent(i, 100, [this, key](bool ok, const QString &) {   // (trusted: checked by the caller)
-        if (ok) return;
         const auto it = m_fans.find(key);
-        if (it != m_fans.end() && it->lastSent == 100) it->lastSent.reset();   // tried again on the next round
+        if (it == m_fans.end() || it->lastSent != 100) return;
+        it->inFlight = false;
+        if (!ok) it->lastSent.reset();                    // sent again on the next round
     });
 }
 
@@ -260,12 +300,10 @@ void FanController::control()
     refreshIds();
     if (!m_plugin.running() || m_plugin.readOnly() || m_quitting || m_plugin.holding() || !trusted()) return;
     const qint64 t = now();
-    // Ids that can't be used: no speed, but the fans being given back are still checked (and asked again), and one
-    // that stays manual while hot gets 100 %
+    // Ids that can't be used: no speed by setting, but every fan is still watched (unkeyedFan)
     if (!m_idProblem.isEmpty()) {
         for (int i = 0; i < m_plugin.fans().size(); ++i) {
-            fullIfHot(i, t);                              // (first: against the hand-back asked before this read)
-            checkRelease(i, t);
+            unkeyedFan(i, t);
         }
         return;
     }

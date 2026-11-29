@@ -96,7 +96,8 @@ private:
     void handBackAll();
     // Ids that can't be used: a fan the hand-back didn't take, hot or without a temperature for long, gets 100 % (the
     // command goes to a position, and 100 % is safe for whichever fan is there); no other speed
-    void fullIfHot(int fan, qint64 now);
+    void unkeyedFan(int fan, qint64 now);                 // one round for a fan while the ids can't be used
+    void sendFull(int fan);                               // 100 % to it, by position (unkeyedFan only)
     double tempOf(int fan) const;
     void markReleasing(int fan);
     void checkRelease(int fan, qint64 now);
@@ -119,7 +120,11 @@ private:
         std::optional<qint64> noTempSince;    // since when it has no temperature (Curve: its source; Fixed: any)
         std::optional<Release> releasing;     // handed back to automatic, not confirmed yet
         int missingReads = 0;                 // reads in a row it wasn't in the plugin's list (a fan with an id)
+        // While the ids can't be used: held at 100 % because it stayed manual while hot (no hand-back asked then)
+        bool heldFull = false;
+        quint64 sentAt = 0;                   // the read count when 100 % was sent last (sendFull)
     };
+    static constexpr int resendReads = 3;     // a 100 % not seen taken this many reads after it was sent goes again
     static constexpr int missingReadsMax = 3;  // then every fan is handed back: the gone one may still be manual
     // By fan key: the fan's id, or "#<position>" for a fan the plugin gives no id (FanId::positional)
     QMap<QString, FanRuntime> m_fans;
