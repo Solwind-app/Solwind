@@ -15,7 +15,8 @@ Start with JSON; you can always move to C++ later, the id and the users' saved s
 
 ## Where plugins live
 
-solwindd loads plugins at start from `~/.local/share/solwind/plugins` and `<prefix>/lib/solwind/plugins`, by brand:
+solwindd loads plugins at start from `/etc/solwind/plugins` (the fan helper's, see below), `~/.local/share/solwind/plugins`
+and `<prefix>/lib/solwind/plugins`, by brand:
 `HP/hp-wmi-fan.so`, `ASUS/asus-fan.plugin.json`. The id is that path without its ending (`ASUS/asus-fan`). A plugin
 file is **not loaded** (and `PluginFailures` on D-Bus says why) when:
 
@@ -35,13 +36,15 @@ Every fan plugin says how far it was tried:
 | `trust` | solwindd |
 |---|---|
 | `readOnly` | only reads (temperatures, speeds); every change is refused, saying so |
-| `untested` | only reads, like `readOnly`: the plugin is finished, but nobody ran it on real hardware yet. A change is refused with how to test it. On your own laptop, `solwind plugin test <id>` lets it write while you test it |
-| `writeTested` | writes. Only for a plugin someone ran on that hardware and watched: the speeds took, automatic came back, the RPM followed |
+| `untested` | only reads, like `readOnly`: the plugin is finished, but nobody ran it on real hardware yet. A change is refused with how to test it. On your own laptop, `solwind helper test <id>` lets it write for 2 hours while you test it (`solwind plugin test <id>` for one outside the helper) |
+| `writeTested` | writes, on the boards in `testedBoards` (untested on any other). Only for a plugin someone ran on that hardware and watched: the speeds took, automatic came back, the RPM followed |
 
-Don't mark a plugin `writeTested` for a laptop you haven't tested it on; testing it is what `solwind plugin test` is
-for: it leaves the file as it is, asks you first, and solwindd says at every start (log and notification) that an
-untested plugin drives your fans, until `solwind plugin test <id> off` (or a new version of it is installed: that one
-is untested again). A C++ plugin is tested this way only if it has a hand-back for a crash. Clients see it as `Trust` = `testing` on
+Don't mark a plugin `writeTested` for a board you haven't tested it on; testing it is what `solwind helper test` is
+for: it leaves the file as it is, asks for your password, and the helper lets it write for 2 hours, never past a
+reboot (its mark is in `/run/solwind/testing`); `solwind helper test <id> off` ends it sooner. solwindd says at every
+start (log and notification) that an untested plugin drives your fans. For a plugin outside the helper
+`solwind plugin test <id>` marks it next to the file until `solwind plugin test <id> off` (or a new version of it is
+installed: that one is untested again). A C++ plugin is tested this way only if it has a hand-back for a crash. Clients see it as `Trust` = `testing` on
 `/solwind/Fans`. A plugin goes into the catalog as `untested` until someone with the hardware reports back.
 
 ## JSON plugins
@@ -88,6 +91,7 @@ Every field:
 | `description`, `module` | | one line; the driver it is for |
 | `priority` | | lower is asked first (default 100) |
 | `fan.trust` | required | see "Trust levels" |
+| `fan.testedBoards` | with `writeTested` | the boards (`/sys/class/dmi/id/board_name`) it was tested on: `writeTested` there, `untested` on every other board. Not allowed with another trust |
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only on laptops whose `/sys/class/dmi/id/<field>` is one of the values (`sys_vendor`, `product_name`, `board_name`, ...). Every field listed must match |
 | `fan.hwmon.name` | required | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
 | `fan.hwmon.files` | | more files the driver must have; the mode and pwm files are required anyway |
@@ -155,12 +159,20 @@ More in [`examples/plugins/`](examples/plugins/). A test reads every file there,
    Or from a folder laid out like the plugin repository (`<folder>/ASUS/asus-fan/asus-fan.plugin.json`):
    `solwind plugin install --source <folder> ASUS/asus-fan` checks it the way solwindd will and copies it.
 
-2. **Write permission.** Driver files in `/sys` belong to root. Until you get the permission, solwindd only reads and
-   a change says which files need it. `solwind fan-permission` gives it (it asks for your password): one udev rule
-   for your user, with the mode and speed files of every installed JSON fan plugin, also an untested one (and the HP
-   and MSI ones). It lists them before asking for the password; only hwmon fan files are ever given. Run it again
-   after installing another plugin. `solwind fan-permission off` (with solwindd quit) puts the fans back to
-   automatic and the files back to root.
+2. **Writing: through the fan helper.** Driver files in `/sys` belong to root, and Solwind doesn't give them to your
+   user. A fan plugin writes only when it is installed for `solwind-helper` ([HELPER.md](HELPER.md)), the small root
+   service that is the only writer: it checks the same file, keeps every speed at or above `minPercent`, takes the
+   fans back to automatic as soon as solwindd goes or stops answering, and runs them at 100% at its temperature limit.
+   A plugin in `~/.local/share/solwind/plugins` only reads (unless an older udev rule left the files to you).
+
+   ```sh
+   sudo systemctl enable --now solwind-helper.socket   # once
+   solwind helper allow                                # once: your user may write through it
+   solwind helper install ./asus-fan.plugin.json       # checked and copied to /etc/solwind/plugins, nothing built
+   solwind restart
+   ```
+
+   `solwind helper remove ASUS/asus-fan` takes it away. Each of these asks for your password.
 
 3. **Without touching real fans**, against a fake `/sys`, on a D-Bus session of its own (so it doesn't meet your
    running solwindd), with its own settings and runtime folders. In a Solwind checkout:
@@ -182,10 +194,11 @@ More in [`examples/plugins/`](examples/plugins/). A test reads every file there,
    no CPU temperature, so after 15 seconds the safety rule would run the fan at full speed: the try is shorter.)
 
 4. **On the real laptop**, plugged in, with something to watch the temperature and RPM (`sensors`, `watch -n1 cat
-   /sys/class/hwmon/hwmon*/fan*_input`): `solwind plugin test <id>` and `solwind restart`, then a fixed low speed, a
-   fixed high one, Auto, `solwind quit` (back to automatic?), and a crash: `kill -KILL $(pidof solwindd)` (the
-   service's hand-back puts them back to automatic within seconds). `solwind plugin test <id> off` when you are done.
-   If everything did what it should, send it with what you saw: then it can be `writeTested`, for what you tried it on.
+   /sys/class/hwmon/hwmon*/fan*_input`): the plugin installed for the helper, `solwind helper test <id>` and
+   `solwind restart`, then a fixed low speed, a fixed high one, Auto, `solwind quit` (back to automatic?), and a crash:
+   `kill -KILL $(pidof solwindd)` (the helper sees the connection close and puts them back to automatic at once).
+   `solwind helper test <id> off` when you are done. If everything did what it should, send it with what you saw and
+   your board (`cat /sys/class/dmi/id/board_name`): then it can be `writeTested` with that board in `testedBoards`.
 
 ## C++ plugins
 

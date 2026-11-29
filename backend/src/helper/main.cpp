@@ -3,11 +3,15 @@
 //                               or /run/solwind/helper.sock)
 //   solwind-helper --hand-back  every mode file of a plugin that may write, left on manual, back to automatic
 //                               (the service's ExecStopPost, after a crash or a kill)
+//   solwind-helper --allow ...  the administrator's commands (AdminTool.h), run by `solwind helper ...`
+#include "AdminTool.h"
 #include "HelperServer.h"
 #include "core/SystemdWatchdog.h"
 #include "core/UnixSignals.h"
 
 #include <QCoreApplication>
+#include <QFile>
+#include <QTextStream>
 
 #include <csignal>
 #include <cstdio>
@@ -19,17 +23,20 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     const QStringList args = app.arguments().mid(1);
+    if (!args.isEmpty() && args != QStringList{ u"--hand-back"_s }) {
+        // The administrator's commands (solwind helper ...): as root, on the helper's files only
+        QByteArray text;
+        if (args.value(0) == u"--install"_s) {
+            QFile in;
+            if (in.open(stdin, QIODevice::ReadOnly)) text = in.read(256 * 1024 + 1);
+        }
+        QTextStream out(stdout), err(stderr);
+        return adminCommand(HelperOptions::fromEnvironment(), args, text, out, err);
+    }
     HelperServer server(HelperOptions::fromEnvironment());
-    if (args == QStringList{ u"--hand-back"_s }) {
-        server.handBackLeftManual();
-        return 0;
-    }
-    if (!args.isEmpty()) {
-        std::fprintf(stderr, "usage: solwind-helper [--hand-back]\n");
-        return 2;
-    }
     // (left by a helper that died: nothing watches those fans)
     server.handBackLeftManual();
+    if (!args.isEmpty()) return 0;                        // --hand-back
     bool listening = false;
     const QByteArray pid = qgetenv("LISTEN_PID"), fds = qgetenv("LISTEN_FDS");
     for (const char *v : { "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES" }) qunsetenv(v);

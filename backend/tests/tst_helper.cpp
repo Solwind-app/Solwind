@@ -3,6 +3,7 @@
 // when the client goes, 100 % at the hard limit, one writer), the test mode's end, a broken config, the hand-back at
 // start. The clocks are the test's.
 #include "fan/RootFiles.h"
+#include "helper/AdminTool.h"
 #include "helper/HelperServer.h"
 
 #include <QCryptographicHash>
@@ -11,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLocalSocket>
+#include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -155,6 +157,24 @@ class TstHelper : public QObject
         for (int i = 0; i < 200 && c.s.state() != QLocalSocket::UnconnectedState; ++i) QTest::qWait(5);
     }
 
+    HelperOptions adminOptions() const
+    {
+        HelperOptions o;
+        o.paths.sysRoot = root();
+        o.pluginDir = plugins();
+        o.configFile = conf();
+        o.testingDir = testing();
+        o.owner = ::getuid();
+        return o;
+    }
+    int admin(const QStringList &args, const QByteArray &in = {}, QString *said = nullptr)
+    {
+        QString o, e;
+        QTextStream out(&o), err(&e);
+        const int rc = adminCommand(adminOptions(), args, in, out, err);
+        if (said) *said = o + e;
+        return rc;
+    }
 private slots:
     // ---------- the protocol ----------
     void helloFirst()
@@ -549,6 +569,95 @@ private slots:
         waitClosed(watcher);
         QCOMPARE(watcher.s.state(), QLocalSocket::UnconnectedState);
         QVERIFY(h->hasLease());
+    }
+
+    // ---------- the administrator's commands (solwind helper ...) ----------
+    void adminAllow()
+    {
+        world();
+        config("{\"allow\": [], \"limit\": 85}");
+        QCOMPARE(admin({ u"--allow"_s, u"1234"_s }), 0);
+        QCOMPARE(QJsonDocument::fromJson(read(conf())).object(), (QJsonObject{ { u"allow"_s, QJsonArray{ 1234 } }, { u"limit"_s, 85 } }));
+        QCOMPARE(admin({ u"--allow"_s, u"1234"_s }), 0);                     // (once)
+        QCOMPARE(QJsonDocument::fromJson(read(conf())).object().value(u"allow"_s).toArray(), QJsonArray{ 1234 });
+        QCOMPARE(admin({ u"--deny"_s, u"1234"_s }), 0);
+        QCOMPARE(QJsonDocument::fromJson(read(conf())).object().value(u"allow"_s).toArray(), QJsonArray{});
+        QCOMPARE(admin({ u"--allow"_s, u"0"_s }), 2);                        // never root
+        QCOMPARE(admin({ u"--allow"_s, u"-5"_s }), 2);
+        QCOMPARE(QFileInfo(conf()).permissions() & (QFile::WriteGroup | QFile::WriteOther), QFile::Permissions());
+        // A broken config isn't overwritten: the administrator fixes it
+        config("{\"allow\": [], \"limt\": 85}");
+        QCOMPARE(admin({ u"--allow"_s, u"1234"_s }), 1);
+        QCOMPARE(read(conf()), QByteArray("{\"allow\": [], \"limt\": 85}"));
+        // None yet: made
+        QFile::remove(conf());
+        QCOMPARE(admin({ u"--allow"_s, u"1234"_s }), 0);
+        QCOMPARE(QJsonDocument::fromJson(read(conf())).object(), (QJsonObject{ { u"allow"_s, QJsonArray{ 1234 } } }));
+    }
+    void adminInstallRemoveTest()
+    {
+        world();
+        QDir(plugins()).removeRecursively();
+        QString said;
+        QCOMPARE(admin({ u"--install"_s }, hpPlugin(), &said), 0);
+        const QString path = plugins() + u"/HP/hp-wmi-fan.plugin.json"_s;
+        QCOMPARE(read(path), hpPlugin().trimmed());
+        QCOMPARE(QFileInfo(path).permissions() & (QFile::WriteGroup | QFile::WriteOther), QFile::Permissions());
+        QVERIFY(rootfiles::unsafeFile(path, ::getuid(), plugins()).isEmpty());
+        // refused: not valid, not a fan plugin, an id that leaves the folder, over a link
+        QCOMPARE(admin({ u"--install"_s }, "{\"id\": \"HP/x\"}", &said), 1);
+        QCOMPARE(admin({ u"--install"_s }, R"({ "solwind": 1, "id": "HP/kbd", "kind": "keyboard", "version": "1",
+            "keyboard": { "backend": "led-rgb", "lights": "single", "rgb": true } })", &said), 1);
+        QVERIFY2(said.contains(u"fan plugins only"_s), qPrintable(said));
+        QByteArray escape = hpPlugin();
+        escape.replace("\"HP/hp-wmi-fan\"", "\"../etc\"");
+        QCOMPARE(admin({ u"--install"_s }, escape, &said), 1);
+        QByteArray linked = hpPlugin();
+        linked.replace("\"HP/hp-wmi-fan\"", "\"HP/linked\"");
+        QVERIFY(QFile::link(root() + u"/elsewhere"_s, plugins() + u"/HP/linked.plugin.json"_s));
+        QCOMPARE(admin({ u"--install"_s }, linked, &said), 1);
+        QVERIFY(!QFileInfo::exists(root() + u"/elsewhere"_s));
+        // the test mark: only for an installed plugin; valid for the helper; off removes it
+        QCOMPARE(admin({ u"--test"_s, u"HP/none"_s }), 1);
+        QCOMPARE(admin({ u"--test"_s, u"HP/hp-wmi-fan"_s }), 0);
+        QVERIFY(rootfiles::markValid(testing() + u"/HP/hp-wmi-fan"_s, ::getuid(), testing(), rootfiles::boottimeNs()));
+        QCOMPARE(admin({ u"--test"_s, u"HP/hp-wmi-fan"_s, u"off"_s }), 0);
+        QVERIFY(!QFileInfo::exists(testing() + u"/HP/hp-wmi-fan"_s));
+        QCOMPARE(admin({ u"--test"_s, u"HP/hp-wmi-fan"_s }), 0);
+        QCOMPARE(admin({ u"--remove"_s, u"HP/hp-wmi-fan"_s }), 0);
+        QVERIFY(!QFileInfo::exists(path));
+        QVERIFY(!QFileInfo::exists(testing() + u"/HP/hp-wmi-fan"_s));   // (its mark goes too)
+        QCOMPARE(admin({ u"--remove"_s, u"../x"_s }), 2);
+        QCOMPARE(admin({ u"--nonsense"_s }), 2);
+    }
+    // The program itself, as the service and the launcher run it (environment instead of the real folders)
+    void theProgram()
+    {
+        world();
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"SOLWIND_SYS"_s, root());
+        env.insert(u"SOLWIND_HELPER_PLUGINS"_s, plugins());
+        env.insert(u"SOLWIND_HELPER_CONFIG"_s, conf());
+        env.insert(u"SOLWIND_HELPER_TESTING"_s, testing());
+        QProcess p;
+        p.setProcessEnvironment(env);
+        put(hw + u"/pwm1_enable"_s, "1");
+        p.start(QStringLiteral(HELPER_BIN), { u"--hand-back"_s });
+        QVERIFY(p.waitForFinished(5000));
+        QCOMPARE(p.exitCode(), 0);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QByteArray other = hpPlugin();
+        other.replace("\"HP/hp-wmi-fan\"", "\"HP/other\"");
+        p.start(QStringLiteral(HELPER_BIN), { u"--install"_s });
+        QVERIFY(p.waitForStarted());
+        p.write(other);
+        p.closeWriteChannel();
+        QVERIFY(p.waitForFinished(5000));
+        QCOMPARE(p.exitCode(), 0);
+        QCOMPARE(read(plugins() + u"/HP/other.plugin.json"_s), other.trimmed());
+        p.start(QStringLiteral(HELPER_BIN), { u"--what"_s });
+        QVERIFY(p.waitForFinished(5000));
+        QCOMPARE(p.exitCode(), 2);
     }
 };
 

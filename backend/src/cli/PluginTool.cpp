@@ -209,7 +209,6 @@ public:
     int remove(const QString &id);
     int setEnabled(const QString &id, bool on);
     int setTesting(const QString &id, bool on, bool yes);
-    int fanFiles();
 
 private:
     const Options &o;
@@ -655,26 +654,6 @@ int Runner::setTesting(const QString &id, bool on, bool yes)
     return 0;
 }
 
-// The files the installed JSON fan plugins write, for `solwind fan-permission` (one line each:
-// <hwmon name>|<auto value>|<mode files, comma-separated>|<speed files>). Only from files that solwindd would load.
-int Runner::fanFiles()
-{
-    for (const Installed &i : installed(o.pluginDir)) {
-        if (!i.enabled) continue;
-        QFile f(o.pluginDir + u'/' + i.id + u".plugin.json"_s);
-        if (!f.open(QIODevice::ReadOnly)) continue;
-        QString why;
-        const auto j = JsonPlugin::parse(f.read(256 * 1024), i.id, &why);
-        if (!j || j->meta().kind != u"fan"_s || j->fanSpec().trust == JsonFanSpec::Trust::ReadOnly) continue;
-        const JsonFanSpec &s = j->fanSpec();
-        QStringList modes, speeds;
-        for (int k = 0; k < s.fans.size(); ++k) { modes << s.modeOf(k); speeds << s.fans[k].pwm; }
-        modes.removeDuplicates();
-        speeds.removeDuplicates();
-        out << s.hwmonName << u'|' << s.autoValue << u'|' << modes.join(u',') << u'|' << speeds.join(u',') << Qt::endl;
-    }
-    return 0;
-}
 } // namespace
 
 int run(const QStringList &args, const Options &options, const I18n &i18n, QTextStream &out, QTextStream &err)
@@ -698,7 +677,6 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
     if (cmd == u"test"_s && rest.size() == 1) return r.setTesting(rest[0], true, false);
     if (cmd == u"test"_s && rest.size() == 2 && rest[1] == u"--yes"_s) return r.setTesting(rest[0], true, true);
     if (cmd == u"test"_s && rest.size() == 2 && rest[1] == u"off"_s) return r.setTesting(rest[0], false, false);
-    if (cmd == u"fan-files"_s && rest.isEmpty()) return r.fanFiles();
     return usage();
 }
 }

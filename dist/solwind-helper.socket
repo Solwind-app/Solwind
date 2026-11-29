@@ -1,0 +1,15 @@
+# solwind-helper's socket (docs/HELPER.md): systemd listens, the helper starts at the first connection.
+# make install puts it into <prefix>/lib/systemd/system; it isn't enabled by itself:
+#   sudo systemctl enable --now solwind-helper.socket   |   off: sudo systemctl disable --now solwind-helper.socket
+# Anyone may connect (0666); the helper decides who may write (helper.conf's "allow", an active session).
+[Unit]
+Description=Solwind fan helper socket
+
+[Socket]
+ListenStream=/run/solwind/helper.sock
+SocketMode=0666
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

@@ -86,7 +86,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     const QJsonObject mode = r.object(f, u"mode"_s, w, true);
     r.only(mode, { u"file"_s, u"manual"_s, u"auto"_s }, u"fan.mode"_s);
     s.modeFile = r.file(r.str(mode, u"file"_s, u"fan.mode"_s, true), u"fan.mode.file"_s, true);
-    // Only the hwmon fan files (Documentation/hwmon/sysfs-interface): what solwind fan-permission gives, nothing else
+    // Only the hwmon fan files (Documentation/hwmon/sysfs-interface), nothing else
     static const QRegularExpression modeRe(u"^pwm([1-9][0-9]?|\\{n\\})_enable$"_s), speedRe(u"^(pwm[1-9][0-9]?|fan[1-9][0-9]?_target)$"_s);
     if (r.ok && !modeRe.match(s.modeFile).hasMatch()) r.fail(u"fan.mode: \"file\" must be pwm<N>_enable or pwm{n}_enable"_s);
     s.manual = r.integer(mode, u"manual"_s, u"fan.mode"_s, 0, 9, std::nullopt);

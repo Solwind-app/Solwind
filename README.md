@@ -122,22 +122,24 @@ Reboot, then `ls /sys/class/leds | grep hp::` should list the light. Then use **
 
 ### HP fans without NBFC
 
-`HP/hp-wmi-fan` uses `pwm1` and `pwm2` of the same module, on the boards the module has them. I tested one board (8BBD, with the module patched for it, as it isn't on the module's list). If your firmware ignores the command, the fans just stay on automatic.
+`HP/hp-wmi-fan` uses `pwm1` and `pwm2` of the same module, on the boards the module has them. It is a JSON plugin, and Solwind's fan helper (`solwind-helper`, a small root service) is what writes it. If your firmware ignores the command, the fans just stay on automatic.
 
 ```sh
 solwind plugin disable NBFC/nbfc       # if you had it: it comes first
 solwind quit
 sudo nbfc stop                         # both can't drive the same fans
 sudo systemctl disable nbfc_service
-solwind plugin install HP/hp-wmi-fan
-solwind fan-permission                 # lets your user write the fan speed
+sudo systemctl enable --now solwind-helper.socket
+solwind helper allow                   # lets your user write the fan speed through the helper
+solwind helper install HP/hp-wmi-fan
+solwind helper test HP/hp-wmi-fan      # not marked tested yet: 2 hours of writing while you watch the fans
 solwind
 ```
 
 - The driver has one mode for both fans: a fan on Auto next to a Fixed or Curve one runs at that fan's speed.
 - The lowest speed is about 2000 RPM. Only automatic control stops the fans.
 - Fan settings are kept apart from NBFC's.
-- Back to NBFC: `solwind quit`, `solwind fan-permission off`, `solwind plugin remove HP/hp-wmi-fan`, `solwind plugin enable NBFC/nbfc`, `sudo systemctl enable --now nbfc_service`, `solwind`.
+- Back to NBFC: `solwind quit`, `solwind helper remove HP/hp-wmi-fan`, `solwind plugin enable NBFC/nbfc`, `sudo systemctl enable --now nbfc_service`, `solwind`.
 
 ### MSI
 
@@ -152,9 +154,10 @@ Not tested on hardware. Solwind never writes the embedded controller itself, so 
 ```sh
 solwind plugin install MSI/msi-fan
 solwind plugin install MSI/msi-ec-keyboard
-solwind fan-permission
 solwind quit; solwind
 ```
+
+The fan plugin only reads for now: Solwind writes fans only through its fan helper, and the helper can't describe these drivers yet.
 
 Stop NBFC and turn its plugin off first if you had it, as for HP. One person reported hard resets on one MSI with custom curves outside the high performance profile. The cause isn't confirmed, so go carefully.
 
@@ -220,7 +223,7 @@ It removes the permissions too, then asks whether to delete your settings, plugi
 - **Commands:** `solwind plugin update`, `solwind plugin remove <name>`, `solwind plugin disable <name>`, `enable <name>`. Or use the Plugins page. Changes take effect when Solwind starts again.
 - **What's loaded:** solwindd only loads a plugin built for this Solwind, and only if no one but you or root can change it. It runs inside solwindd, as your user. A catalog is only as trustworthy as my GitHub account, there's no signature.
 - **Keyboard permission:** **Grant permission** on the Keyboard page or `sudo make udev`. Only your user gets it. **Remove permission** undoes it.
-- **Fan permission (HP, MSI):** `solwind fan-permission` adds `/etc/udev/rules.d/91-solwind-fans.rules`, so any program of yours can set the fan speed. To remove it: `solwind quit`, then `solwind fan-permission off`.
+- **Fan helper:** fan files are written only by `solwind-helper`, a small root service ([docs/HELPER.md](docs/HELPER.md)). It writes only through JSON plugins in `/etc/solwind/plugins`, only for a user in `/etc/solwind/helper.conf`, one program at a time, never below a plugin's lower limit. It puts the fans back on automatic as soon as Solwind goes away or stops answering, and runs them at 100% at 95 °C whatever Solwind asks. `solwind helper allow` / `deny` give and take your permission; `solwind helper install`, `remove` and `test` manage its plugins. Each asks for your password. The old udev fan permission (`91-solwind-fans.rules`) is removed by `solwind helper allow`.
 - **NBFC actions** (start, stop, config) ask for your password every time. Setting fan speeds doesn't. Solwind never sees your password.
 - Solwind never edits NBFC config files or Caelestia's files. To change the NBFC config back: `sudo nbfc config --set "<config name>"` and `sudo nbfc restart`.
 

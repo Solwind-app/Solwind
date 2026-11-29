@@ -1,6 +1,8 @@
 # solwind-helper: the root helper that writes fan files (design, not built yet)
 
-Status: 2026-11-29. The helper itself is built and tested against a fake `/sys` (`tests/tst_helper.cpp`); solwindd's side, the units, the CLI and the move from the udev rule are not done yet. Things marked **[checked]**
+Status: 2026-11-29. Built and tested against a fake `/sys`, as the user: the helper (`tests/tst_helper.cpp`), solwindd
+writing through it (`tests/tst_jsonhelper.cpp`), the administrator's commands. **Not yet run as root, not as the systemd
+units, not on real fans**; the hardening flags and the watchdog are not checked on a real system. Things marked **[checked]**
 were looked up (man page, header, source) on this machine; everything else is a decision, not a fact about hardware.
 
 ## Why
@@ -148,7 +150,21 @@ security` score goes here once measured.
   docs/examples). One difference: the C++ floor is pwm 106, `minPercent: 42` gives pwm 108 (a bit faster; safe side).
 - **MSI:** `MSI/msi-fan` (C++, untested on hardware) can't write any more until JSON can describe hwmon curves and
   `cooler_boost`; it reads.
-- Removed: `solwind fan-permission`, `91-solwind-fans.rules`.
+- Removed: `solwind fan-permission` and its rule. `solwind helper allow` also removes an existing
+  `91-solwind-fans.rules` and gives the fan files the user owns back to root (with solwindd quit first).
+
+## Commands (the launcher, `bin/solwind`)
+
+Each asks for the password (pkexec) and runs one of `solwind-helper`'s administrator commands (`src/helper/AdminTool.h`):
+
+| `solwind helper ...` | runs as root |
+|---|---|
+| `allow` / `deny` | `solwind-helper --allow/--deny <your uid>`: helper.conf's list (a broken file is not overwritten) |
+| `install <file or Brand/name>` | `solwind-helper --install` with the file's text on stdin (root never opens a path the user chose); `Brand/name`: a JSON plugin that comes with Solwind (`docs/examples/plugins`) |
+| `remove <Brand/name>` | `solwind-helper --remove`: the file and its test mark |
+| `test <Brand/name> [off]` | `solwind-helper --test`: the mark in `/run/solwind/testing` |
+
+Not checked: whether pkexec passes stdin to `--install` on this system (sudo does).
 
 ## Tests (no root, no real fans)
 

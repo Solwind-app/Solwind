@@ -137,7 +137,7 @@ private slots:
         QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner);
         plugin();
         QVERIFY(p->readOnly());
-        QVERIFY(p->blockedReason().contains(u"fan-permission"_s));
+        QVERIFY(p->blockedReason().contains(u"solwind helper install HP/hp-wmi-fan"_s));
         percent(0, 70, p->blockedReason());
         QCOMPARE(file(u"pwm1"_s), 0);
     }

@@ -12,8 +12,9 @@ This guide is the "how"; [DBUS.md](DBUS.md) is the reference of every property, 
 
 ```
 your program ──┐
-Solwind window ─┼── D-Bus (session bus, solwind.Daemon) ──> solwindd ──> fan plugin ──> driver files in /sys, or NBFC
-solwind command ┘                                            │            keyboard plugins ──> /sys/class/leds, OpenRGB
+Solwind window ─┼── D-Bus (session bus, solwind.Daemon) ──> solwindd ──> fan plugin ──> solwind-helper (root) ──> /sys
+solwind command ┘                                            │            │             (or NBFC's own service)
+                                                             │            keyboard plugins ──> /sys/class/leds, OpenRGB
                                                              └ the safety limit, handing the fans back, settings
 ```
 
@@ -24,6 +25,10 @@ solwind command ┘                                            │            ke
 - **The rules stay in solwindd**, whatever a client sends: the safety limit (every fan with a Fixed or Curve setting
   runs at 100% above it, and also when no temperature can be read for 15 seconds), a lowest speed per plugin, checking
   that a speed took, and handing the fans back to the firmware when it quits or crashes.
+- **solwind-helper** ([HELPER.md](HELPER.md)) is the only process that writes fan files: a small root service on a
+  unix socket. It takes speeds from one allowed program at a time, through root-owned JSON plugins, and keeps its
+  own rules (the plugin's lower limit, the fans back to automatic when that program goes or stops pinging, 100% at
+  95 °C). Your program never talks to it: solwindd does.
 - **Settings** (`~/.config/solwind/settings.json`) belong to solwindd. Read and change them through D-Bus; don't edit
   the file while it runs (it would write its own copy over yours).
 
@@ -35,6 +40,10 @@ make                      # needs CMake and Qt 6 (base); without sudo
 sudo make install         # /usr/local; the window's files come along but need nothing unless you open the window
 solwind plugins           # which plugins fit this laptop
 solwind plugin install <name>
+# fans written through the fan helper (once): see HELPER.md
+sudo systemctl enable --now solwind-helper.socket
+solwind helper allow
+solwind helper install <Brand/name or file.plugin.json>
 ```
 
 Quickshell and Caelestia are only needed for the window; `make install` says so if they are missing and goes on.
@@ -117,7 +126,7 @@ A client can't turn it off.
 
 **What a fan plugin can do**: `Plugin` is its id (`""` = none installed: every change is refused, with that reason).
 `Trust` says whether it writes at all: `writeTested` and `testing` (an untested plugin the user tries on this laptop,
-`solwind plugin test`) write; `untested` and `readOnly` only read, and a change is refused, saying so.
+`solwind helper test`) write; `untested` and `readOnly` only read, and a change is refused, saying so.
 `CanSetSpeeds` false means only Auto and max fan (no Fixed, Curve or profiles). `ReadOnly` / `Running` say whether it
 takes speeds now; when a change is refused, the error message says why in the user's language (for example the
 missing write permission and the command that gives it).

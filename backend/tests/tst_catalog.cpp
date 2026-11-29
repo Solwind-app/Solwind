@@ -188,8 +188,7 @@ private slots:
         QCOMPARE(run({ u"remove"_s, u"Test/kbd"_s }, o, i18n, out, err), 0);
         QVERIFY(installed(plugins).isEmpty());
     }
-    // solwind plugin test: only an untested fan plugin, asked first (--yes outside a terminal); fan-files lists what
-    // solwind fan-permission gives
+    // solwind plugin test: only an untested fan plugin, asked first (--yes outside a terminal)
     void testingAPlugin()
     {
         QTemporaryDir d;
@@ -207,9 +206,6 @@ private slots:
         I18n i18n;
         QString outText, errText;
         QTextStream out(&outText), err(&errText);
-        QCOMPARE(run({ u"fan-files"_s }, o, i18n, out, err), 0);
-        out.flush();
-        QCOMPARE(outText, u"acer|2|pwm1_enable,pwm2_enable|pwm1,pwm2\n"_s);
         QCOMPARE(run({ u"test"_s, u"Test/kbd"_s, u"--yes"_s }, o, i18n, out, err), 1);
         QCOMPARE(run({ u"test"_s, u"Test/fan"_s, u"--yes"_s }, o, i18n, out, err), 0);
         QVERIFY(QFileInfo::exists(plugins + u"/Test/fan.testing"_s));

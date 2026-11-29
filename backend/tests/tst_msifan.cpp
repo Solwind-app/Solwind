@@ -257,7 +257,7 @@ private slots:
         QFile::setPermissions(ec + u"/cooler_boost"_s, QFile::ReadOwner);
         plugin();
         QVERIFY(p->readOnly());
-        QVERIFY(p->blockedReason().contains(u"fan-permission"_s));
+        QVERIFY(p->blockedReason().contains(u"fan helper"_s));
     }
     void handBack()
     {

@@ -39,6 +39,9 @@ BINDIR  = $(DESTDIR)$(PREFIX)/bin
 APPSDIR = $(DESTDIR)$(PREFIX)/share/applications
 ICONDIR = $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps
 UNITDIR = $(DESTDIR)$(PREFIX)/lib/systemd/user
+# solwind-helper's socket and service (root, docs/HELPER.md) and its folder in /etc (one place, whatever the prefix)
+SYSUNITDIR = $(DESTDIR)$(PREFIX)/lib/systemd/system
+HELPERETC  = $(DESTDIR)/etc/solwind
 LICDIR  = $(DESTDIR)$(PREFIX)/share/licenses/solwind
 # The keyboard rule has one place, whatever the prefix: the app's grant/remove buttons use the same file
 UDEVDIR = $(DESTDIR)/etc/udev/rules.d
@@ -64,7 +67,8 @@ APPS_NEW := $(if $(wildcard $(APPSDIR)),,1)
 APP_FILES = shell.qml VERSION plugin-catalog.json
 APP_DIRS  = components modules services utils scripts assets
 
-# The HP and MSI fan permission (solwind fan-permission), if it was given: the fans on automatic, the files back to root
+# The HP and MSI fan permission of older versions (solwind fan-permission, now solwind-helper), if it was given: the fans
+# on automatic, the files back to root
 RESET_FAN_PERMS = for h in /sys/class/hwmon/hwmon*; do \
 		if [ "$$(cat "$$h/name" 2>/dev/null)" = hp ] && [ -e "$$h/pwm1_enable" ]; then \
 			echo 2 > "$$h/pwm1_enable"; chown 0 "$$h/pwm1" "$$h/pwm2" "$$h/pwm1_enable" || true; fi; \
@@ -110,7 +114,7 @@ help:
 	@echo "  sudo make uninstall-udev   remove that permission"
 
 install:
-	@[ -x $(BUILD)/solwindd ] && [ -f $(BUILD)/libsolwind-sdk.so ] && [ -x $(BUILD)/solwind-plugin ] && [ -f $(BUILD)/sdk-install/SolwindSdkConfig.cmake ] \
+	@[ -x $(BUILD)/solwindd ] && [ -f $(BUILD)/libsolwind-sdk.so ] && [ -x $(BUILD)/solwind-plugin ] && [ -x $(BUILD)/solwind-helper ] && [ -f $(BUILD)/sdk-install/SolwindSdkConfig.cmake ] \
 		&& [ -f $(BUILD)/qml/Solwind/qmldir ] && [ -f $(BUILD)/qml/Solwind/libsolwindqml.so ] \
 		|| { echo "Not built yet: run make first (without sudo), then sudo make install" >&2; exit 1; }
 	@# a build older than this tree (git pull without make) would put an old solwindd next to the new window app
@@ -126,6 +130,9 @@ install:
 	install -d $(APPDIR).new/dist
 	cp -r --no-preserve=ownership,mode $(APP_FILES) $(APP_DIRS) $(APPDIR).new/
 	install -m 644 dist/90-solwind.rules $(APPDIR).new/dist/
+	@# the JSON plugins that come with Solwind (solwind helper install <Brand>/<name>)
+	install -d $(APPDIR).new/docs/examples
+	cp -r --no-preserve=ownership,mode docs/examples/plugins $(APPDIR).new/docs/examples/
 	find $(APPDIR).new -type d -exec chmod 755 {} +
 	find $(APPDIR).new -type f -exec chmod 644 {} +
 	chmod 755 $(APPDIR).new/scripts/*.sh $(APPDIR).new/scripts/*.py
@@ -138,6 +145,7 @@ install:
 	install -m 755 $(BUILD)/solwindd $(LIBDIR).new/solwindd
 	install -m 644 $(BUILD)/libsolwind-sdk.so $(LIBDIR).new/libsolwind-sdk.so
 	install -m 755 $(BUILD)/solwind-plugin $(LIBDIR).new/solwind-plugin
+	install -m 755 $(BUILD)/solwind-helper $(LIBDIR).new/solwind-helper
 	install -m 755 $(BUILD)/qml/Solwind/libsolwindqml.so $(LIBDIR).new/qml/Solwind/
 	install -m 644 $(BUILD)/qml/Solwind/qmldir $(BUILD)/qml/Solwind/solwindqml.qmltypes $(LIBDIR).new/qml/Solwind/
 	if [ -e $(LIBDIR) ]; then mv $(LIBDIR) $(LIBDIR).old; fi
@@ -157,6 +165,18 @@ install:
 		dist/solwind.service > $(UNITDIR)/solwind.service
 	sed 's|@BINDIR@|$(PREFIX)/bin|g' dist/solwind-tray.service > $(UNITDIR)/solwind-tray.service
 	chmod 644 $(UNITDIR)/solwind.service $(UNITDIR)/solwind-tray.service
+	@# the fan helper: its units (not enabled: sudo systemctl enable --now solwind-helper.socket), its plugin folder and
+	@# an empty helper.conf (nobody may write until solwind helper allow); an existing helper.conf stays. System-wide
+	@# only: as root or into a package (DESTDIR); an install as your user (PREFIX=~/.local) has no fan helper
+	@if [ -n "$(DESTDIR)" ] || [ "$$(id -u)" = 0 ]; then \
+		install -d $(SYSUNITDIR) && \
+		sed 's|@LIBDIR@|$(PREFIX)/lib/solwind|g' dist/solwind-helper.service > $(SYSUNITDIR)/solwind-helper.service && \
+		install -m 644 dist/solwind-helper.socket $(SYSUNITDIR)/solwind-helper.socket && \
+		chmod 644 $(SYSUNITDIR)/solwind-helper.service && \
+		install -d -m 755 $(HELPERETC) $(HELPERETC)/plugins && \
+		{ [ -e $(HELPERETC)/helper.conf ] || { printf '{\n    "allow": []\n}\n' > $(HELPERETC)/helper.conf && chmod 644 $(HELPERETC)/helper.conf; }; } \
+		|| exit 1; \
+	else echo "(not root: the fan helper's units and /etc/solwind are not installed; fans are only read then)"; fi
 	@# the tray icon starts with the service (whoever starts it: login, solwind); it ends by itself when it's off
 	install -d $(UNITDIR)/solwind.service.wants
 	ln -sfn ../solwind-tray.service $(UNITDIR)/solwind.service.wants/solwind-tray.service
@@ -170,7 +190,11 @@ uninstall:
 	@# the command only if it is Solwind's launcher (a 'solwind' of another program stays)
 	if [ -f $(BINDIR)/solwind ] && head -n 2 $(BINDIR)/solwind | grep -q '^# Solwind launcher'; then rm -f $(BINDIR)/solwind; fi
 	rm -f $(APPSDIR)/solwind.desktop $(ICONDIR)/solwind.svg $(UNITDIR)/solwind.service $(UNITDIR)/solwind-tray.service
-	rm -f $(UNITDIR)/solwind.service.wants/solwind-tray.service
+	rm -f $(UNITDIR)/solwind.service.wants/solwind-tray.service $(SYSUNITDIR)/solwind-helper.service $(SYSUNITDIR)/solwind-helper.socket
+	@# the fan helper's helper.conf and plugin folder: a package's go (only what install put there, by name; the folder
+	@# only if empty), a system's stay (the administrator's)
+	@if [ -n "$(DESTDIR)" ]; then rm -f $(HELPERETC)/helper.conf; rmdir $(HELPERETC)/plugins $(HELPERETC) 2>/dev/null || true; \
+	elif [ -d $(HELPERETC) ]; then echo "(/etc/solwind - the fan helper's plugins and helper.conf - stays: sudo rm -r /etc/solwind removes it)"; fi
 	rmdir $(UNITDIR)/solwind.service.wants 2>/dev/null || true
 	@# the keyboard permission (one rule in /etc for every install): only as root, and not while another Solwind
 	@# install is left that uses it

@@ -1,0 +1,27 @@
+# solwind-helper (docs/HELPER.md): root, the only process that writes fan files. Started by solwind-helper.socket.
+# It hands the fans back itself when its client goes (closed connection, 15 s without a ping) and when it stops; after
+# a crash, a kill or a watchdog timeout ExecStopPost does it.
+[Unit]
+Description=Solwind fan helper (writes fan speeds for Solwind)
+Requires=solwind-helper.socket
+After=solwind-helper.socket
+
+[Service]
+Type=simple
+ExecStart=@LIBDIR@/solwind-helper
+ExecStopPost=-@LIBDIR@/solwind-helper --hand-back
+# (the hand-back writes to sysfs too)
+TimeoutStopSec=10
+# Its event loop pings: a write to a driver that never returns stops it, systemd ends it, ExecStopPost hands back
+WatchdogSec=10
+NotifyAccess=main
+Restart=on-failure
+RestartSec=2
+# Hardening. Not ProtectKernelTunables=yes: it makes /sys read-only (systemd.exec(5)). Not checked on a real system yet;
+# CapabilityBoundingSet is to be measured, not guessed (docs/HELPER.md)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
