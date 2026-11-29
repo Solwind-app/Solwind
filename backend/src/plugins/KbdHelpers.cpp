@@ -70,10 +70,17 @@ KbdFormat multiFormat(const KbdLight &first)
 {
     KbdFormat f;
     f.maxIntensity.clear();
+    // Each colour's top value: multi_max_intensity (the kernel's file since 7.2). Without it (older kernels, drivers
+    // that don't give it) the kernel scales multi_intensity by max_brightness (Documentation/leds/
+    // leds-class-multicolor: brightness * multi_intensity / max_brightness), so that is the top; 255 only if
+    // neither can be read
     const QString max = first.v.value(u"multi_max_intensity"_s);
-    for (const QString &x : words(max.isEmpty() ? u"255 255 255"_s : max)) {
+    const double mb = js::parseInt(first.v.value(u"max_brightness"_s));
+    const double fallback = mb > 0 ? mb : 255;
+    const QString each = QString::number(fallback);
+    for (const QString &x : words(max.isEmpty() ? each + u' ' + each + u' ' + each : max)) {
         const double n = js::parseInt(x);
-        f.maxIntensity << (n == 0 || std::isnan(n) ? 255 : n);   // parseInt(x) || 255
+        f.maxIntensity << (n == 0 || std::isnan(n) ? fallback : n);
     }
     f.channels.clear();
     static const QHash<QString, int> part{ { u"red"_s, 0 }, { u"green"_s, 1 }, { u"blue"_s, 2 } };

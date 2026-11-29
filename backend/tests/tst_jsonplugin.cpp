@@ -163,6 +163,23 @@ private slots:
     }
 
     // ---------- keyboard ----------
+    // A colour's top value per channel: multi_max_intensity, else max_brightness (the kernel's scale without that
+    // file), 255 only with neither
+    void keyboardTopValues()
+    {
+        KbdLight l{ u"x::kbd_backlight"_s, u"d"_s, u"/x"_s, {}, {}, {} };
+        l.v.insert(u"multi_index"_s, u"red green blue"_s);
+        l.v.insert(u"max_brightness"_s, u"100"_s);
+        KbdFormat f = kbd::multiFormat(l);
+        QCOMPARE(f.maxIntensity, (QList<double>{ 100, 100, 100 }));
+        QCOMPARE(kbd::intensity(QColor(255, 0, 0), 1.0, f), u"100 0 0"_s);
+        l.v.insert(u"multi_max_intensity"_s, u"255 128 255"_s);
+        f = kbd::multiFormat(l);
+        QCOMPARE(f.maxIntensity, (QList<double>{ 255, 128, 255 }));
+        l.v.remove(u"multi_max_intensity"_s);
+        l.v.remove(u"max_brightness"_s);
+        QCOMPARE(kbd::multiFormat(l).maxIntensity, (QList<double>{ 255, 255, 255 }));
+    }
     void keyboardMatches()
     {
         QString why;
