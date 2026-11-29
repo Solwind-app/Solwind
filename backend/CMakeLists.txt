@@ -81,6 +81,16 @@ foreach(h IN LISTS SOLWIND_SDK_HEADERS)
     file(APPEND "${CMAKE_BINARY_DIR}/sdk-install/headers.txt" "${h}\n")
 endforeach()
 
+# What solwindd's JSON fan plugins and solwind-helper share (Qt Core only): the JSON fan plugin's description and the
+# code that writes its driver files. It uses the SDK's sysfs helpers; whoever links it brings them (solwindd: the SDK,
+# solwind-helper: its own copy, it loads no SDK)
+add_library(solwind_fan STATIC src/fan/FanDriver.cpp src/fan/FanDriver.h src/fan/JsonFanSpec.cpp src/fan/JsonFanSpec.h
+    src/fan/JsonRead.h)
+target_include_directories(solwind_fan PUBLIC src)
+target_link_libraries(solwind_fan PUBLIC Qt6::Core)
+target_compile_definitions(solwind_fan PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
+target_compile_options(solwind_fan PUBLIC -Wall -Wextra)
+
 # Everything but main(): the tests link the same code the daemon runs
 add_library(solwind_core STATIC
     src/core/Alerts.cpp
@@ -117,7 +127,7 @@ add_library(solwind_core STATIC
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../services/translations.js" PROPERTIES QT_RESOURCE_ALIAS translations.js)
 qt_add_resources(solwind_core translations PREFIX "/" FILES "${CMAKE_CURRENT_SOURCE_DIR}/../services/translations.js")
 target_include_directories(solwind_core PUBLIC src)
-target_link_libraries(solwind_core PUBLIC solwind_sdk Qt6::Core Qt6::DBus Qt6::Gui)
+target_link_libraries(solwind_core PUBLIC solwind_fan solwind_sdk Qt6::Core Qt6::DBus Qt6::Gui)
 target_compile_definitions(solwind_core PUBLIC SOLWIND_VERSION="${SOLWIND_VERSION}"
                                                SOLWIND_SOURCE_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/.."
                                                QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)

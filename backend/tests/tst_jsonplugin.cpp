@@ -21,7 +21,7 @@ namespace {
 const QByteArray sharedFan = R"({
   "solwind": 1, "id": "Test/shared", "kind": "fan", "version": "1.0.0", "description": "test",
   "fan": {
-    "trust": "writeTested",
+    "trust": "writeTested", "testedBoards": ["8BBD", "8A44"],
     "match": { "dmi": { "board_name": ["8BBD", "8A44"] } },
     "hwmon": { "name": "hp" },
     "mode": { "file": "pwm1_enable", "manual": 1, "auto": 2 },
@@ -125,11 +125,18 @@ private slots:
         noFloor.replace("\"minPercent\": 42, ", "");
         QCOMPARE(refused(noFloor, u"Test/shared"_s), u"fan: \"minPercent\" is missing"_s);
         QByteArray noTrust = sharedFan;
-        noTrust.replace("\"trust\": \"writeTested\",", "");
+        noTrust.replace("\"trust\": \"writeTested\", \"testedBoards\": [\"8BBD\", \"8A44\"],", "");
         QCOMPARE(refused(noTrust, u"Test/shared"_s), u"fan: \"trust\" is missing"_s);
         QByteArray modeAsSpeed = sharedFan;
         modeAsSpeed.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm1_enable\"");
         QCOMPARE(refused(modeAsSpeed, u"Test/shared"_s), u"fan.fans: \"pwm1_enable\" is not a speed file (pwm<N> or fan<N>_target)"_s);
+        // writeTested says on which boards; only writeTested does
+        QByteArray noBoards = sharedFan;
+        noBoards.replace(" \"testedBoards\": [\"8BBD\", \"8A44\"],", "");
+        QCOMPARE(refused(noBoards, u"Test/shared"_s), u"fan: \"writeTested\" needs \"testedBoards\", the boards (board_name) it was tested on"_s);
+        QByteArray boardsUntested = sharedFan;
+        boardsUntested.replace("\"writeTested\"", "\"untested\"");
+        QCOMPARE(refused(boardsUntested, u"Test/shared"_s), u"fan: \"testedBoards\" only goes with \"writeTested\""_s);
         QByteArray same = sharedFan;
         same.replace("\"auto\": 2", "\"auto\": 1");
         QCOMPARE(refused(same, u"Test/shared"_s), u"fan.mode: \"manual\" and \"auto\" must differ"_s);
@@ -284,9 +291,15 @@ private slots:
         QCOMPARE(file(u"pwm2_enable"_s), 2);
         QVERIFY(p->handBackCommand().isEmpty());              // untested: it never takes the fans over
         QByteArray tested = perFan;
-        tested.replace("\"untested\"", "\"writeTested\"");
+        tested.replace("\"untested\"", "\"writeTested\", \"testedBoards\": [\"8BBD\"]");
         load(tested, u"Test/perfan"_s);
+        QCOMPARE(p->trust(), FanPlugin::Trust::WriteTested);
         QCOMPARE(p->handBackCommand().mid(4), (QStringList{ hw + u"/pwm1_enable"_s, hw + u"/pwm2_enable"_s }));
+        // Tested on other boards only: untested here, it doesn't take the fans over
+        tested.replace("[\"8BBD\"]", "[\"8A44\"]");
+        load(tested, u"Test/perfan"_s);
+        QCOMPARE(p->trust(), FanPlugin::Trust::Untested);
+        QVERIFY(p->handBackCommand().isEmpty());
     }
     // Tested on this laptop (solwind plugin test): like a writeTested one, a manual mode left behind goes back, and the
     // hand-back is recorded

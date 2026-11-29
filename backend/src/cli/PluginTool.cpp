@@ -627,8 +627,9 @@ int Runner::setTesting(const QString &id, bool on, bool yes)
         if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
         kind = j->meta().kind;
         if (kind == u"fan"_s) {
-            const auto tr = j->fanSpec().trust;
-            trust = tr == FanPlugin::Trust::WriteTested ? u"writeTested"_s : tr == FanPlugin::Trust::Untested ? u"untested"_s : u"readOnly"_s;
+            // (on this laptop: writeTested only on the boards it was tested on)
+            const auto tr = j->fanSpec().trustHere(Paths::fromEnvironment());
+            trust = tr == JsonFanSpec::Trust::WriteTested ? u"writeTested"_s : tr == JsonFanSpec::Trust::Untested ? u"untested"_s : u"readOnly"_s;
         }
     } else {
         kind = QPluginLoader(file).metaData().value(u"MetaData"_s).toObject().value(u"kind"_s).toString();
@@ -664,7 +665,7 @@ int Runner::fanFiles()
         if (!f.open(QIODevice::ReadOnly)) continue;
         QString why;
         const auto j = JsonPlugin::parse(f.read(256 * 1024), i.id, &why);
-        if (!j || j->meta().kind != u"fan"_s || j->fanSpec().trust == FanPlugin::Trust::ReadOnly) continue;
+        if (!j || j->meta().kind != u"fan"_s || j->fanSpec().trust == JsonFanSpec::Trust::ReadOnly) continue;
         const JsonFanSpec &s = j->fanSpec();
         QStringList modes, speeds;
         for (int k = 0; k < s.fans.size(); ++k) { modes << s.modeOf(k); speeds << s.fans[k].pwm; }
