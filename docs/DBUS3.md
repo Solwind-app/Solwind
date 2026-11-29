@@ -114,11 +114,13 @@ asked with the current one and asks for the matching action.
 ## Names
 
 *decided (2026-11-29):* the bus name is `io.github.solwind_app.Solwind1`: reverse DNS of the project's GitHub
-organization, github.com/Solwind-app (a `-` isn't allowed in D-Bus interface names, so it becomes `_`; lower case as
-domain names are written), the pattern Flatpak uses for apps hosted on GitHub; the `1` is the interface's major
+organization, github.com/Solwind-app (`-` becomes `_`; lower case as domain names are written). *checked:* GLib's
+`g_dbus_is_interface_name` refuses `io.github.solwind-app.Solwind1` and accepts `io.github.solwind_app.Solwind1` (a bus name
+and an interface name); the D-Bus specification's revision 0.32 "deprecate[s] hyphen/minus in bus names, with underscore as
+the recommended replacement"; polkit 128 accepts action ids with `_`, the pattern Flatpak uses for apps hosted on GitHub; the `1` is the interface's major
 version. Objects under `/io/github/solwind_app/Solwind1`, interfaces `io.github.solwind_app.Solwind1.Manager`, `.Fan`,
-`.Light`, `.Nbfc`; polkit actions `io.github.solwind_app.solwind.*`. The organization's name must not change after
-this: the name is for good. Short forms below: `S1.Manager`, ... *(to check: GNOME's D-Bus API design guidelines on the major version
+`.Light`, `.Nbfc`; polkit actions `io.github.solwind_app.solwind.*`. The name belongs to the organization: if it is
+renamed or deleted, the name has no owner any more. It must not change after this. Short forms below: `S1.Manager`, ... *(to check: GNOME's D-Bus API design guidelines on the major version
 in the bus name, interface and path.)*
 
 A breaking change later gets `Solwind2` next to `Solwind1`; within `Solwind1`, `ApiVersion` counts additions.
