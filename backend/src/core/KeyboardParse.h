@@ -33,4 +33,6 @@ namespace KeyboardParse {
 // `prevVendor`: the vendor known before this read (the notes use the property, which keeps it without a dmi line).
 // `plugins`: the loaded keyboard plugins, asked in this order; the first that takes a light is used.
 KbdFound parse(const QString &text, const QString &prevVendor, const QList<const KeyboardPlugin *> &plugins);
+// The keyboard lights in it, sorted out as every plugin sees them (also solwind plugin probe's)
+KbdCandidates candidates(const QString &text);
 }

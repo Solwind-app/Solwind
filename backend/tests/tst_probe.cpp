@@ -54,6 +54,23 @@ class TstProbe : public QObject
         return rc;
     }
 
+    // A keyboard light as the kernel's LED class shows it (tst_keyboard's helper)
+    QString light(const QString &name, const QString &driver, bool rgb)
+    {
+        const QString dir = root() + u"/sys/class/leds/"_s + name;
+        put(dir + u"/brightness"_s, "100");
+        put(dir + u"/max_brightness"_s, "255");
+        if (rgb) {
+            put(dir + u"/multi_index"_s, "red green blue");
+            put(dir + u"/multi_intensity"_s, "10 20 30");
+        }
+        const QString drv = root() + u"/sys/bus/platform/drivers/"_s + driver;
+        QDir().mkpath(drv);
+        QDir().mkpath(dir + u"/device"_s);
+        QFile::link(drv, dir + u"/device/driver"_s);
+        return dir;
+    }
+
 private slots:
     // One mode file for both fans, as HP's: the draft is the plugin a person would write, minPercent 100
     void sharedModeFile()
@@ -209,12 +226,70 @@ private slots:
         FakeWorld::writeAt(file, R"({ "solwind": 1, "id": "../x", "kind": "fan" })");
         o.clear();
         QCOMPARE(check(file, &o), 1);
-        // a keyboard plugin: valid, nothing more to check here
+        // a keyboard plugin for a light that isn't here: valid, not for this laptop
         FakeWorld::writeAt(file, R"({ "solwind": 1, "id": "MSI/kbd", "kind": "keyboard", "version": "1",
             "keyboard": { "backend": "led-mono", "lights": "named", "name": "msiacpi::kbd_backlight" } })");
         o.clear();
+        QCOMPARE(check(file, &o), 3);
+        QVERIFY2(o.contains(u"Valid: MSI/kbd (keyboard plugin)"_s) && o.contains(u"takes no keyboard light"_s), qPrintable(o));
+    }
+
+    // ---------- keyboards ----------
+    void keyboardSingleRgb()
+    {
+        world();
+        light(u"asus::kbd_backlight"_s, u"asus-nb-wmi"_s, true);
+        QStringList notes;
+        const auto ds = probe::keyboardDrafts(paths, &notes);
+        QCOMPARE(ds.size(), 1);
+        QCOMPARE(ds[0].id, u"ASUSTeK/asus-nb-wmi-keyboard"_s);
+        QString why;
+        QVERIFY2(JsonPlugin::parse(ds[0].json, ds[0].id, &why), qPrintable(why));
+        const QJsonObject k = QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject();
+        QCOMPARE(k.value(u"lights"_s).toString(), u"single"_s);
+        QCOMPARE(k.value(u"backend"_s).toString(), u"led-rgb"_s);
+        QCOMPARE(k.value(u"rgb"_s).toBool(), true);
+        QCOMPARE(k.value(u"driver"_s).toString(), u"asus-nb-wmi"_s);
+        QCOMPARE(k.value(u"tested"_s).toArray(), QJsonArray());
+        QVERIFY(ds[0].verify.join(u"\n"_s).contains(u"Grant permission"_s));
+        // check: it takes the light here; with another driver it takes none
+        const QString file = root() + u"/kbd.plugin.json"_s;
+        FakeWorld::writeAt(file, ds[0].json);
+        QString o;
         QCOMPARE(check(file, &o), 0);
-        QVERIFY2(o.contains(u"Valid: MSI/kbd (keyboard plugin)"_s), qPrintable(o));
+        QVERIFY2(o.contains(u"takes asus::kbd_backlight (driver asus-nb-wmi)"_s), qPrintable(o));
+        QByteArray other = ds[0].json;
+        other.replace("\"driver\": \"asus-nb-wmi\"", "\"driver\": \"other\"");
+        FakeWorld::writeAt(file, other);
+        o.clear();
+        QCOMPARE(check(file, &o), 3);
+    }
+    void keyboardMonoAndZoned()
+    {
+        world();
+        light(u"tpacpi::kbd_backlight"_s, u"thinkpad_acpi"_s, false);
+        QStringList notes;
+        auto ds = probe::keyboardDrafts(paths, &notes);
+        QCOMPARE(ds.size(), 1);
+        QJsonObject k = QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject();
+        QCOMPARE(k.value(u"backend"_s).toString(), u"led-mono"_s);
+        QCOMPARE(k.value(u"rgb"_s).toBool(), false);
+        world();
+        for (int z = 1; z <= 4; ++z) light(u"asus::kbd_zoned_backlight-%1"_s.arg(z), u"asus-wmi"_s, true);
+        ds = probe::keyboardDrafts(paths, &notes);
+        QCOMPARE(ds.size(), 1);
+        k = QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject();
+        QCOMPARE(k.value(u"lights"_s).toString(), u"zoned"_s);
+        QVERIFY(ds[0].read.join(u"\n"_s).contains(u"4 zone lights of one keyboard"_s));
+        QString why;
+        QVERIFY2(JsonPlugin::parse(ds[0].json, ds[0].id, &why), qPrintable(why));
+    }
+    void noKeyboardLight()
+    {
+        world();
+        QStringList notes;
+        QVERIFY(probe::keyboardDrafts(paths, &notes).isEmpty());
+        QVERIFY2(notes.join(u"\n"_s).contains(u"OpenRGB"_s), qPrintable(notes.join(u"\n"_s)));
     }
 };
 

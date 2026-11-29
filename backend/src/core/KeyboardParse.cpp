@@ -13,21 +13,14 @@ namespace {
 struct Usb { QString vid, pid, name; };
 }
 
-KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, const QList<const KeyboardPlugin *> &plugins)
+KbdCandidates KeyboardParse::candidates(const QString &text)
 {
-    KbdFound r;
     QList<KbdLight> leds, rgbZones;
     QHash<QString, std::pair<bool, qsizetype>> byName;     // name -> (rgb_zones?, index): the latest with that name
-    QList<Usb> usb;
-    QString rule, ruleLib;
-    bool libLegacy = false;
     for (const QString &line : text.split(u'\n')) {
         const QStringList p = line.split(u'|');
         const QString k = p[0];
-        auto at = [&](qsizetype i) { return i < p.size() ? p[i] : QString(); };
-        if (k == u"dmi"_s && p.size() >= 6) r.dmi = QStringList{ p[1], p[2], p[4], p[5] };
-        else if (k == u"kernel"_s) r.kernel = at(1);
-        else if ((k == u"led"_s || k == u"zone"_s) && p.size() >= 4) {
+        if ((k == u"led"_s || k == u"zone"_s) && p.size() >= 4) {
             KbdLight l{ p[1], p[2], p.mid(3).join(u'|'), {}, {}, {} };
             QList<KbdLight> &list = k == u"led"_s ? leds : rgbZones;
             list << l;
@@ -39,18 +32,8 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
             const QString file = p.size() >= 3 ? p[2] : u"undefined"_s;
             if (k == u"v"_s) l.v.insert(file, p.mid(3).join(u'|'));
             else (k == u"w"_s ? l.w : l.x).insert(file);
-        } else if (k == u"usb"_s) {
-            usb.append({ at(1), at(2), at(3) });
-        } else if (k == u"rule"_s && at(1) == u"etc"_s) {
-            if (rule.isEmpty()) rule = at(2) == u"legacy"_s ? u"etc-legacy"_s : u"etc"_s;
-        } else if (k == u"rule"_s && at(1) == u"lib"_s) {
-            ruleLib = u"lib"_s;
-            if (at(2) == u"legacy"_s) libLegacy = true;
         }
     }
-    r.ruleAt = rule.startsWith(u"etc"_s) ? u"etc"_s : ruleLib;
-    r.ruleLegacy = rule == u"etc-legacy"_s || libLegacy;
-
     // Numbered zone lights of one driver are one keyboard too, never a single light (that would write one zone only)
     KbdCandidates c;
     c.leds = leds;
@@ -70,6 +53,33 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
     for (const KbdLight &l : leds) if (l.name.endsWith(u"::kbd_backlight"_s)) { c.single = l; break; }
     if (!c.single)
         for (const KbdLight &l : leds) if (l.name.contains(u"::kbd_backlight"_s) && !inZoned(l)) { c.single = l; break; }
+    return c;
+}
+
+KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, const QList<const KeyboardPlugin *> &plugins)
+{
+    KbdFound r;
+    QList<Usb> usb;
+    QString rule, ruleLib;
+    bool libLegacy = false;
+    for (const QString &line : text.split(u'\n')) {
+        const QStringList p = line.split(u'|');
+        const QString k = p[0];
+        auto at = [&](qsizetype i) { return i < p.size() ? p[i] : QString(); };
+        if (k == u"dmi"_s && p.size() >= 6) r.dmi = QStringList{ p[1], p[2], p[4], p[5] };
+        else if (k == u"kernel"_s) r.kernel = at(1);
+        else if (k == u"usb"_s) {
+            usb.append({ at(1), at(2), at(3) });
+        } else if (k == u"rule"_s && at(1) == u"etc"_s) {
+            if (rule.isEmpty()) rule = at(2) == u"legacy"_s ? u"etc-legacy"_s : u"etc"_s;
+        } else if (k == u"rule"_s && at(1) == u"lib"_s) {
+            ruleLib = u"lib"_s;
+            if (at(2) == u"legacy"_s) libLegacy = true;
+        }
+    }
+    r.ruleAt = rule.startsWith(u"etc"_s) ? u"etc"_s : ruleLib;
+    r.ruleLegacy = rule == u"etc-legacy"_s || libLegacy;
+    const KbdCandidates c = candidates(text);
 
     QList<KbdLight> use;
     for (const KeyboardPlugin *pl : plugins) {

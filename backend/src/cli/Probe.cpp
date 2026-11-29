@@ -4,6 +4,8 @@
 
 #include "core/I18n.h"
 #include "core/JsonPlugin.h"
+#include "core/KeyboardParse.h"
+#include "core/KeyboardScan.h"
 #include "fan/FanDriver.h"
 #include "fan/JsonFanSpec.h"
 #include "plugins/Sysfs.h"
@@ -172,14 +174,74 @@ QList<probe::Draft> probe::drafts(const Paths &paths, QStringList *notes, const 
     return out;
 }
 
+QList<probe::Draft> probe::keyboardDrafts(const Paths &paths, QStringList *notes, const std::function<QString(const QString &)> &tr)
+{
+    const auto t = [&](const QString &s) { return tr ? tr(s) : s; };
+    QList<Draft> out;
+    const KbdCandidates c = KeyboardParse::candidates(KeyboardScan::scan(paths));
+    QString vendor = clean(sysfs::dmi(paths, u"sys_vendor"_s).section(u' ', 0, 0), 32);
+    if (vendor.isEmpty()) vendor = u"Laptop"_s;
+    // The light Solwind would pick: zone lights of one keyboard first, then the single one (KeyboardParse's order)
+    QList<KbdLight> lights;
+    QString kind;
+    if (!c.zoned.isEmpty()) { lights = c.zoned; kind = u"zoned"_s; }
+    else if (c.single) { lights = { *c.single }; kind = u"single"_s; }
+    if (lights.isEmpty()) {
+        if (!c.rgbZones.isEmpty())
+            notes->append(t(u"Keyboard: hp-wmi's rgb_zones files are there; a JSON plugin can't describe them (the C++ HP/hp-wmi-rgb-zones does)"_s));
+        else if (c.leds.isEmpty())
+            notes->append(t(u"Keyboard: no keyboard light in /sys/class/leds (*::kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB or a C++ plugin"_s));
+        return out;
+    }
+    const KbdLight &first = lights.first();
+    const bool rgb = std::all_of(lights.begin(), lights.end(), [](const KbdLight &l) { return KbdCandidates::isRgb(l); });
+    const bool brightness = std::all_of(lights.begin(), lights.end(), [](const KbdLight &l) { return l.x.contains(u"brightness"_s); });
+    if (!rgb && !brightness) {
+        notes->append(t(u"Keyboard: %1 has neither multi_intensity nor brightness: nothing a plugin can set"_s).arg(first.name));
+        return out;
+    }
+    Draft d;
+    d.dir = first.path;
+    d.id = vendor + u'/' + clean(first.driver.isEmpty() ? u"led"_s : first.driver, 48) + u"-keyboard"_s;
+    d.read << (kind == u"zoned"_s ? t(u"%1 zone lights of one keyboard (%2 ...), driver %3"_s).arg(lights.size()).arg(first.name, first.driver)
+                                  : t(u"the light %1, driver %2"_s).arg(first.name, first.driver));
+    d.read << (rgb ? t(u"colour: multi_intensity with multi_index %1"_s).arg(first.v.value(u"multi_index"_s))
+                   : t(u"no colour (no multi_intensity with red, green, blue): brightness only"_s));
+    if (brightness) d.read << t(u"brightness: max_brightness %1"_s).arg(first.v.value(u"max_brightness"_s, u"?"_s));
+    for (const KbdLight &l : c.leds)
+        if (l.name.contains(u"kbd_backlight"_s) && std::none_of(lights.begin(), lights.end(), [&](const KbdLight &x) { return x.name == l.name; }))
+            notes->append(t(u"Keyboard: %1 isn't the light Solwind picks; a plugin for it says \"lights\": \"named\", \"name\": \"%1\""_s).arg(l.name));
+    d.verify << t(u"\"tested\" and \"effectsTested\" are empty: the colour and brightness are written, but the window says it isn't tested, and software effects (breathing, colour cycle: many writes a second) don't run. Add the driver to them after watching it work"_s);
+    d.verify << t(u"Writing needs the keyboard permission: \"Grant permission\" on the Keyboard page, or sudo make udev"_s);
+    d.verify << t(u"\"driver\": only lights of %1. Another laptop's keyboard of the same driver may need other values"_s).arg(first.driver);
+    QString json = u"{\n    \"solwind\": 1,\n    \"id\": "_s + q(d.id) + u",\n    \"kind\": \"keyboard\",\n"_s
+        + u"    \"version\": \"0.1.0\",\n    \"module\": "_s + q(first.driver) + u",\n"_s
+        + u"    \"description\": "_s + q(u"Keyboard light "_s + first.name + u" (made by solwind plugin probe)"_s) + u",\n"_s
+        + u"    \"keyboard\": {\n        \"backend\": "_s + q(rgb ? u"led-rgb"_s : u"led-mono"_s) + u",\n"_s
+        + u"        \"lights\": "_s + q(kind) + u",\n"_s;
+    if (!first.driver.isEmpty()) json += u"        \"driver\": "_s + q(first.driver) + u",\n"_s;
+    json += u"        \"rgb\": "_s + (rgb ? u"true"_s : u"false"_s) + u",\n"_s
+        + u"        \"brightness\": "_s + (brightness ? u"true"_s : u"false"_s) + u",\n"_s
+        + u"        \"tested\": [],\n        \"effectsTested\": [],\n        \"atStart\": \"never\"\n    }\n}\n"_s;
+    d.json = json.toUtf8();
+    QString why;
+    if (!JsonPlugin::parse(d.json, d.id, &why)) {
+        notes->append(t(u"Keyboard: the draft isn't valid (%1): please report this"_s).arg(why));
+        return out;
+    }
+    out << d;
+    return out;
+}
+
 int probe::runProbe(const Paths &paths, const QString &outDir, const QString &lang, const I18n &i18n, QTextStream &out, QTextStream &err)
 {
     const auto t = [&](const QString &s) { return i18n.tIn(lang, s); };
     QStringList notes;
-    const QList<Draft> ds = drafts(paths, &notes, t);
+    QList<Draft> ds = drafts(paths, &notes, t);
+    ds += keyboardDrafts(paths, &notes, t);
     for (const QString &n : notes) err << n << Qt::endl;
     if (ds.isEmpty()) {
-        err << t(u"No fan driver with speed files (pwm<N> and pwm<N>_enable in /sys/class/hwmon) on this laptop. Its fans may be in the embedded controller only: then NBFC is the way (docs/PLUGINS.md)."_s) << Qt::endl;
+        err << t(u"No fan driver with speed files (pwm<N> and pwm<N>_enable in /sys/class/hwmon) and no keyboard light a JSON plugin can describe on this laptop. Fans in the embedded controller only: NBFC is the way (docs/PLUGINS.md)."_s) << Qt::endl;
         return 1;
     }
     for (const Draft &d : ds) {
@@ -205,7 +267,7 @@ int probe::runProbe(const Paths &paths, const QString &outDir, const QString &la
         }
         err << t(u"Written: %1"_s).arg(path) << Qt::endl;
     }
-    err << Qt::endl << t(u"Next: set minPercent, then solwind plugin check <file>, solwind helper install <file> and solwind helper test <Brand>/<name> (docs/PLUGINS.md)."_s) << Qt::endl;
+    err << Qt::endl << t(u"Next: go through the items to check, then solwind plugin check <file>. A fan plugin: set minPercent, then solwind helper install <file> and solwind helper test <Brand>/<name>. A keyboard plugin: put it in ~/.local/share/solwind/plugins/<Brand>/ and solwind restart (docs/PLUGINS.md)."_s) << Qt::endl;
     return 0;
 }
 
@@ -227,7 +289,18 @@ int probe::runCheck(const Paths &paths, const QString &file, const QString &help
     const auto j = JsonPlugin::parse(text, id, &why);
     if (!j) { err << t(u"Not valid: %1"_s).arg(why) << Qt::endl; return 1; }
     out << t(u"Valid: %1 (%2 plugin)"_s).arg(id, j->meta().kind) << Qt::endl;
-    if (j->meta().kind != u"fan"_s) return 0;
+    if (j->meta().kind != u"fan"_s) {
+        // The lights it takes here, as Solwind's detection sorts them out
+        const KbdCandidates c = KeyboardParse::candidates(KeyboardScan::scan(paths));
+        QList<KbdLight> takes;
+        for (const KeyboardPlugin *k : j->keyboardPlugins()) takes += k->match(c);
+        if (takes.isEmpty()) {
+            out << t(u"It takes no keyboard light on this laptop: Solwind wouldn't use it here."_s) << Qt::endl;
+            return 3;
+        }
+        for (const KbdLight &l : takes) out << t(u"  takes %1 (driver %2)"_s).arg(l.name, l.driver) << Qt::endl;
+        return 0;
+    }
     const JsonFanSpec &s = j->fanSpec();
     // Why it would or wouldn't find its driver here
     bool fits = true;

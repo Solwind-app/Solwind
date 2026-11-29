@@ -70,11 +70,20 @@ automatic), and lists apart what it couldn't know:
 - `auto` is what the mode file says when you run it. Run it with nothing driving the fans (Solwind quit, no other fan
   program): otherwise it can't tell, writes 2, and says so.
 - `match` names only your board; `trust` is `untested`.
+- `rpm` is the `fan<N>_input` next to `pwm<N>`: the usual pairing, not a rule. Set one fan faster than the others and
+  watch which RPM follows.
+
+It also drafts the keyboard light Solwind's detection picks (`*::kbd_backlight`, or the zone lights of one keyboard):
+colour if it has `multi_intensity` with red, green and blue, brightness if it has `brightness`, only for its driver.
+`tested` and `effectsTested` stay empty until you watched it work (software effects write many times a second). A
+keyboard plugin goes into `~/.local/share/solwind/plugins/<Brand>/`, not to the fan helper; writing it needs the
+keyboard permission (the Keyboard page's **Grant permission**). hp-wmi's `rgb_zones` and keyboards with a USB protocol
+of their own can't be JSON (OpenRGB or a C++ plugin).
 
 `check` reads a file the way solwindd does and says what it finds here: whether the match fits, the driver folder (or
 which files it lacks), the mode files and speeds now, the lowest speed it would write, the trust on this board, and
-whether the fan helper has the same file installed. Exit codes: 0 valid and its driver is here, 1 not valid, 3 valid
-but not for this laptop.
+whether the fan helper has the same file installed; for a keyboard plugin, the lights it takes here. Exit codes: 0
+valid and it finds its hardware here, 1 not valid, 3 valid but not for this laptop.
 
 ### A fan plugin
 

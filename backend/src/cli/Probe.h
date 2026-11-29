@@ -30,6 +30,8 @@ struct Draft {
 };
 // Every hwmon driver with at least one fan it could describe; "notes": the ones it couldn't, and why
 QList<Draft> drafts(const Paths &paths, QStringList *notes, const std::function<QString(const QString &)> &t = {});
+// The keyboard light Solwind's detection finds, as a JSON keyboard plugin draft (at most one: the light it would use)
+QList<Draft> keyboardDrafts(const Paths &paths, QStringList *notes, const std::function<QString(const QString &)> &t = {});
 // solwind plugin probe [--out <folder>]: the drafts on stdout (or written into <folder>/<Brand>/<name>.plugin.json,
 // never over an existing file), what was read and what to check on stderr. 0 drafts made, 1 none.
 int runProbe(const Paths &paths, const QString &outDir, const QString &lang, const I18n &i18n, QTextStream &out, QTextStream &err);
