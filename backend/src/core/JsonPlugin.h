@@ -45,6 +45,10 @@ public:
     const Meta &meta() const { return m_meta; }
     const JsonFanSpec &fanSpec() const { return m_fan; }
     void setTesting() { m_fan.testing = true; }
+    // Installed for solwind-helper (/etc/solwind/plugins): it writes through the helper, which checks the same file
+    // (sha256: of the file read)
+    void setViaHelper(const QByteArray &sha256) { m_viaHelper = true; m_sha256 = sha256; }
+    bool viaHelper() const { return m_viaHelper; }
     FanPlugin *createFan(const PluginHost &host, QObject *parent) override;
     QList<const KeyboardPlugin *> keyboardPlugins() const override;
 
@@ -52,7 +56,11 @@ private:
     Meta m_meta;
     JsonFanSpec m_fan;
     std::unique_ptr<KeyboardPlugin> m_keyboard;
+    bool m_viaHelper = false;
+    QByteArray m_sha256;
 };
+
+class HelperClient;
 
 class JsonKeyboard : public KeyboardPlugin
 {
@@ -73,13 +81,16 @@ private:
     JsonKeyboardSpec m_spec;
 };
 
-// The fans a JsonFanSpec describes (fan/JsonFanSpec.h): short sysfs reads and writes in place (fan/FanDriver.h), so
-// commands run in the order they come
+// The fans a JsonFanSpec describes (fan/JsonFanSpec.h): read in place. Written in place (fan/FanDriver.h), or - a plugin
+// installed for solwind-helper - through the helper's socket (HelperClient): one lease, a ping after every read and the
+// control round that follows it (so a hung loop stops the pings and the helper hands the fans back), answers in order.
+// Either way commands run in the order they come.
 class JsonFan : public FanPlugin
 {
     Q_OBJECT
 public:
-    JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *parent = nullptr);
+    // viaHelperSha256 non-empty: the plugin is the helper's, written through it
+    JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *parent = nullptr, QByteArray viaHelperSha256 = {});
     static QString find(const JsonFanSpec &spec, const Paths &paths) { return FanDriver::find(spec, paths); }
     int pwmOf(int percent) const { return m_drv.pwmOf(percent); }
 
@@ -108,6 +119,10 @@ private:
     void poll();
     QString apply();                       // writes m_pct; "" or what went wrong
     void change(const std::function<void()> &what, const Done &done);
+    // Through the helper: pct -1 = automatic, fan -1 = all
+    void helperChange(int fan, int pct, const Done &done);
+    void claim();                          // the lease, if it isn't held or asked for
+    QString helperReason() const;          // why the helper doesn't take speeds now
     void finish(const Done &done, const QString &error);
 
     const QString m_id;
@@ -121,5 +136,8 @@ private:
     QList<int> m_mode;                     // the mode files as last read (one, or one per fan)
     double m_temp = std::numeric_limits<double>::quiet_NaN();
     bool m_writable = false, m_nbfc = false, m_up = false;
+    const QByteArray m_helperSha;          // "" = written in place
+    HelperClient *m_helper = nullptr;
+    QString m_helperCode, m_helperError, m_holder;   // the last claim's refusal (m_holder: who holds the fans)
     quint64 m_seq = 0;
 };

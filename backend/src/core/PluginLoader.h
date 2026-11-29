@@ -40,6 +40,10 @@ public:
     struct Failure { QString file, why; };
 
     static QStringList defaultFolders();
+    // solwind-helper's plugins (docs/HELPER.md): $SOLWIND_HELPER_PLUGINS, else /etc/solwind/plugins. JSON fan plugins
+    // only; they write through the helper, and their test mode is the helper's mark in helperTestingFolder()
+    static QString helperFolder();
+    static QString helperTestingFolder();  // $SOLWIND_HELPER_TESTING, else /run/solwind/testing
     PluginLoader();
     ~PluginLoader();
     void load(const QStringList &folders);
@@ -54,7 +58,7 @@ public:
     FanPlugin *createFan(const PluginHost &host, QObject *parent, QString *id);
 
 private:
-    void loadJson(const QString &file, const QString &id, QStringList &seen, bool testing);
+    void loadJson(const QString &file, const QString &id, QStringList &seen, bool testing, bool viaHelper);
     QList<Plugin> m_plugins;
     QList<Failure> m_failures;
     QStringList m_turnedOff;

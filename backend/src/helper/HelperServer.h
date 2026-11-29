@@ -49,15 +49,9 @@ constexpr int protocol = 1;
 constexpr qint64 leaseMs = 15000;          // without a ping for this long: every fan back to automatic
 constexpr qint64 noTempMs = 15000;         // a fan Solwind set, no temperature for this long: 100 %
 constexpr qint64 applyEveryMs = 1000;      // speeds written at most this often (newer ones wait and replace)
-constexpr qint64 testingNs = 2LL * 3600 * 1000000000;   // a test mode mark lasts 2 h of CLOCK_BOOTTIME
 constexpr double maxLimit = 95, hyst = 3;
 constexpr int maxLine = 4096, maxClients = 16;
 constexpr qint64 idleMs = 60000;           // a connection without the lease that says nothing for this long is closed
-// A file the helper relies on: not a link, the owner's, nobody else may change it or a folder above it up to `top`
-QString unsafeFile(const QString &path, uid_t owner, const QString &top);
-// The current boot's id (/proc/sys/kernel/random/boot_id) and CLOCK_BOOTTIME in ns
-QByteArray bootId();
-qint64 boottimeNs();
 }
 
 class HelperServer : public QObject

@@ -1,10 +1,12 @@
 #include "PluginLoader.h"
 
 #include "JsonPlugin.h"
+#include "fan/RootFiles.h"
 
 #include "plugins/SolwindPlugin.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -58,10 +60,26 @@ bool isLink(const QString &path)
 
 QStringList PluginLoader::defaultFolders()
 {
+    // (the helper's first: installed by the administrator for this laptop, it wins over a copy in the user's folder.
+    // A test that sets its own folders gets the helper's only if it sets that too.)
     const QString env = qEnvironmentVariable("SOLWIND_PLUGIN_PATH");
-    if (!env.isEmpty()) return env.split(u':', Qt::SkipEmptyParts);
-    return { QCoreApplication::applicationDirPath() + u"/plugins"_s,
+    if (!env.isEmpty()) {
+        QStringList out = env.split(u':', Qt::SkipEmptyParts);
+        if (qEnvironmentVariableIsSet("SOLWIND_HELPER_PLUGINS")) out.prepend(helperFolder());
+        return out;
+    }
+    return { helperFolder(), QCoreApplication::applicationDirPath() + u"/plugins"_s,
              QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/solwind/plugins"_s };
+}
+
+QString PluginLoader::helperFolder()
+{
+    return qEnvironmentVariable("SOLWIND_HELPER_PLUGINS", u"/etc/solwind/plugins"_s);
+}
+
+QString PluginLoader::helperTestingFolder()
+{
+    return qEnvironmentVariable("SOLWIND_HELPER_TESTING", u"/run/solwind/testing"_s);
 }
 
 PluginLoader::PluginLoader() = default;
@@ -73,6 +91,9 @@ void PluginLoader::load(const QStringList &folders)
     for (const QString &folder : folders) {
         if (!QFileInfo(folder).isDir()) continue;
         const QString root = QDir(folder).absolutePath();
+        const bool viaHelper = root == QDir(helperFolder()).absolutePath();
+        struct stat rootSt{};
+        ::stat(QFile::encodeName(root).constData(), &rootSt);
         QStringList files;
         QDirIterator it(root, { u"*.so"_s, u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) files << it.next();
@@ -92,8 +113,13 @@ void PluginLoader::load(const QStringList &folders)
                 if (dir == root) break;
             }
             if (!why.isEmpty()) { m_failures.append({ file, why }); continue; }
-            const bool testing = QFileInfo::exists(base + u".testing"_s);
-            if (json) { loadJson(file, QDir(root).relativeFilePath(base), seen, testing); continue; }
+            const QString id = QDir(root).relativeFilePath(base);
+            if (viaHelper && !json) { m_failures.append({ file, u"the fan helper uses JSON plugins only"_s }); continue; }
+            // The helper's: its own mark (in /run, 2 h, this boot), made by the folder's owner (root); else the user's
+            const bool testing = viaHelper ? rootfiles::markValid(helperTestingFolder() + u'/' + id, rootSt.st_uid,
+                                                                  helperTestingFolder(), rootfiles::boottimeNs())
+                                           : QFileInfo::exists(base + u".testing"_s);
+            if (json) { loadJson(file, id, seen, testing, viaHelper); continue; }
             auto *loader = new QPluginLoader(file);
             const QJsonObject meta = loader->metaData();
             if (meta.value(u"IID"_s).toString() != QLatin1String(SolwindPlugin_iid)) {
@@ -146,7 +172,7 @@ void PluginLoader::load(const QStringList &folders)
 }
 
 // A JSON plugin: read and checked whole (JsonPlugin::parse) before anything of it is used
-void PluginLoader::loadJson(const QString &file, const QString &id, QStringList &seen, bool testing)
+void PluginLoader::loadJson(const QString &file, const QString &id, QStringList &seen, bool testing, bool viaHelper)
 {
     QFile f(file);
     if (!f.open(QIODevice::ReadOnly)) { m_failures.append({ file, f.errorString() }); return; }
@@ -156,6 +182,11 @@ void PluginLoader::loadJson(const QString &file, const QString &id, QStringList 
     std::unique_ptr<JsonPlugin> j = JsonPlugin::parse(text, id, &why);
     if (!j) { m_failures.append({ file, why }); return; }
     const JsonPlugin::Meta &m = j->meta();
+    if (viaHelper) {
+        if (m.kind != u"fan"_s) { m_failures.append({ file, u"the fan helper uses fan plugins only"_s }); return; }
+        // (the helper compares it with the file it reads: both must see the same fans and limits)
+        j->setViaHelper(QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex());
+    }
     if (seen.contains(m.id)) { m_failures.append({ file, u"%1 is loaded already from another folder"_s.arg(m.id) }); return; }
     Plugin p;
     p.id = m.id;

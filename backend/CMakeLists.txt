@@ -19,7 +19,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 # Gui only for QColor: the keyboard's colour maths must be the QML app's to the bit (no window, no QGuiApplication)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus Gui)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core DBus Gui Network)
 qt_standard_project_setup()
 include(GNUInstallDirs)
 
@@ -85,7 +85,7 @@ endforeach()
 # code that writes its driver files. It uses the SDK's sysfs helpers; whoever links it brings them (solwindd: the SDK,
 # solwind-helper: its own copy, it loads no SDK)
 add_library(solwind_fan STATIC src/fan/FanDriver.cpp src/fan/FanDriver.h src/fan/JsonFanSpec.cpp src/fan/JsonFanSpec.h
-    src/fan/JsonRead.h)
+    src/fan/JsonRead.h src/fan/RootFiles.cpp src/fan/RootFiles.h)
 target_include_directories(solwind_fan PUBLIC src)
 target_link_libraries(solwind_fan PUBLIC Qt6::Core)
 target_compile_definitions(solwind_fan PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
@@ -93,15 +93,19 @@ target_compile_options(solwind_fan PUBLIC -Wall -Wextra)
 
 # solwind-helper (docs/HELPER.md): root, the only process that writes fan files. Qt Core and Network (its socket), the
 # fan library and its own copy of the sysfs helpers: it loads no SDK and no plugin code.
-find_package(Qt6 6.5 REQUIRED COMPONENTS Network)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
-add_library(solwind_helper_lib STATIC src/helper/HelperServer.cpp src/helper/HelperServer.h src/plugins/Sysfs.cpp
-    src/core/SystemdWatchdog.cpp src/core/UnixSignals.cpp)
+# (the server alone: a test can link it next to solwindd's core, which brings the sysfs helpers from the SDK)
+add_library(solwind_helper_lib STATIC src/helper/HelperServer.cpp src/helper/HelperServer.h)
 target_include_directories(solwind_helper_lib PUBLIC src)
 target_link_libraries(solwind_helper_lib PUBLIC solwind_fan Qt6::Core Qt6::Network PkgConfig::LIBSYSTEMD)
+# its own copy of what it shares with solwindd's sources (not the SDK library: it loads nothing of solwindd's)
+add_library(solwind_helper_base STATIC src/plugins/Sysfs.cpp src/core/SystemdWatchdog.cpp src/core/UnixSignals.cpp)
+target_include_directories(solwind_helper_base PUBLIC src)
+target_link_libraries(solwind_helper_base PUBLIC Qt6::Core)
+target_compile_definitions(solwind_helper_base PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 add_executable(solwind-helper src/helper/main.cpp)
-target_link_libraries(solwind-helper PRIVATE solwind_helper_lib)
+target_link_libraries(solwind-helper PRIVATE solwind_helper_lib solwind_helper_base)
 
 # Everything but main(): the tests link the same code the daemon runs
 add_library(solwind_core STATIC
@@ -110,6 +114,7 @@ add_library(solwind_core STATIC
     src/core/FanId.cpp
     src/core/FanState.cpp
     src/core/HandBack.cpp
+    src/core/HelperClient.cpp
     src/core/I18n.cpp
     src/core/JsonPlugin.cpp
     src/core/CaelestiaScheme.cpp
@@ -139,7 +144,7 @@ add_library(solwind_core STATIC
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../services/translations.js" PROPERTIES QT_RESOURCE_ALIAS translations.js)
 qt_add_resources(solwind_core translations PREFIX "/" FILES "${CMAKE_CURRENT_SOURCE_DIR}/../services/translations.js")
 target_include_directories(solwind_core PUBLIC src)
-target_link_libraries(solwind_core PUBLIC solwind_fan solwind_sdk Qt6::Core Qt6::DBus Qt6::Gui)
+target_link_libraries(solwind_core PUBLIC solwind_fan solwind_sdk Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network)
 target_compile_definitions(solwind_core PUBLIC SOLWIND_VERSION="${SOLWIND_VERSION}"
                                                SOLWIND_SOURCE_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/.."
                                                QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)

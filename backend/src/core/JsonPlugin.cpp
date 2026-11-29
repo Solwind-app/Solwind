@@ -4,17 +4,20 @@
 // writes "auto" to the mode files. A plugin that says it wasn't tested writes nothing (the core checks trust).
 #include "JsonPlugin.h"
 
+#include "HelperClient.h"
 #include "fan/JsonRead.h"
 
 #include "plugins/Sysfs.h"
 
 #include <QFileInfo>
+#include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 using namespace Qt::StringLiterals;
 
@@ -75,7 +78,7 @@ std::unique_ptr<JsonPlugin> JsonPlugin::parse(const QByteArray &json, const QStr
 FanPlugin *JsonPlugin::createFan(const PluginHost &host, QObject *parent)
 {
     if (m_meta.kind != u"fan"_s || JsonFan::find(m_fan, host.paths()).isEmpty()) return nullptr;
-    return new JsonFan(m_meta.id, m_fan, host, parent);
+    return new JsonFan(m_meta.id, m_fan, host, parent, m_viaHelper ? m_sha256 : QByteArray());
 }
 
 QList<const KeyboardPlugin *> JsonPlugin::keyboardPlugins() const
@@ -116,8 +119,9 @@ std::optional<QColor> JsonKeyboard::shownColor(const KbdLight &first, const KbdF
 
 // ---------- fans ----------
 
-JsonFan::JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *parent)
-    : FanPlugin(parent), m_id(std::move(id)), m_drv(std::move(spec), host.paths()), m_spec(m_drv.spec()), m_host(host)
+JsonFan::JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *parent, QByteArray viaHelperSha256)
+    : FanPlugin(parent), m_id(std::move(id)), m_drv(std::move(spec), host.paths()), m_spec(m_drv.spec()), m_host(host),
+      m_helperSha(std::move(viaHelperSha256))
 {
     const Paths &paths = m_host.paths();
     // "{board_name}" and the like: DMI fields (only names, never paths)
@@ -146,6 +150,24 @@ FanPlugin::Trust JsonFan::trust() const
 void JsonFan::start()
 {
     m_nbfc = m_spec.conflictsNbfc && sysfs::nbfcRuns(m_host.paths());
+    if (!m_helperSha.isEmpty()) {
+        // (the helper hands back what a helper that died left on manual)
+        if (m_spec.mayWrite(m_host.paths())) {
+            m_helper = new HelperClient({}, this);
+            connect(m_helper, &HelperClient::lost, this, [this](const QString &why) {
+                std::fprintf(stderr, "solwindd: the fan helper's lease is gone (%s): the fans are back on automatic\n", qPrintable(why));
+                m_writable = false;
+                m_helperCode = why;
+                m_helperError.clear();
+                m_pct.fill(-1);
+                emit changed();
+            });
+            claim();
+        }
+        m_timer.start();
+        poll();
+        return;
+    }
     m_writable = sysfs::allWritable(m_drv.dir(), m_drv.writeFiles());
     // Left by a solwindd that died without its hand-back: nothing watches these fans now. (Only by a plugin that may
     // write at all: an untested one only reads, and the manual mode may be another program's.)
@@ -174,7 +196,7 @@ void JsonFan::poll()
         m_tempFile = dir.isEmpty() ? QString() : dir + u'/' + m_spec.temperature;
     }
     const bool nbfc = m_spec.conflictsNbfc && sysfs::nbfcRuns(paths);
-    const bool writable = sysfs::allWritable(dir, m_drv.writeFiles());
+    const bool writable = m_helperSha.isEmpty() ? sysfs::allWritable(dir, m_drv.writeFiles()) : m_helper && m_helper->held();
     const QStringList modes = m_drv.modeFiles();
     const bool up = !dir.isEmpty() && QFileInfo::exists(dir + u'/' + modes.first());
     bool modesRead = up && m_up;                          // (just back: nothing is judged from this first read)
@@ -218,6 +240,12 @@ void JsonFan::poll()
         else for (int i : takenBack) emit handedBack(i, why);
     }
     emit statusRead(up);
+    // The read and the control round it ran (statusRead's slots) are over: only now the helper hears from solwindd
+    // again. A read or a loop that hangs sends no ping, and 15 s later the helper hands the fans back.
+    if (m_helper) {
+        if (m_helper->held() && up) m_helper->ping();
+        else claim();
+    }
     if (changedNow) emit changed();
 }
 
@@ -226,6 +254,7 @@ QString JsonFan::blockedReason(bool withHolding) const
     Q_UNUSED(withHolding)
     if (m_drv.dir().isEmpty()) return m_host.t(u"The fans' driver isn't there (hwmon \"%1\")"_s).arg(m_spec.hwmonName);
     if (m_nbfc) return m_host.t(u"The NBFC service is running and drives these fans too. Stop it first: sudo nbfc stop"_s);
+    if (!m_writable && !m_helperSha.isEmpty()) return helperReason();
     if (!m_writable)
         return m_host.t(u"Solwind can't write the fan speed: these files of the driver need a write permission: %1"_s)
             .arg(m_drv.writeFiles().join(u", "_s));
@@ -269,23 +298,95 @@ void JsonFan::change(const std::function<void()> &what, const Done &done)
 void JsonFan::setPercent(int fan, int pct, Done done)
 {
     if (fan < 0 || fan >= m_pct.size()) { finish(done, m_host.t(u"No such fan"_s)); return; }
+    if (!m_helperSha.isEmpty()) { helperChange(fan, std::clamp(pct, 0, 100), done); return; }
     change([&] { m_pct[fan] = std::clamp(pct, 0, 100); }, done);
 }
 
 void JsonFan::setAuto(int fan, Done done)
 {
     if (fan >= m_pct.size()) { finish(done, m_host.t(u"No such fan"_s)); return; }
+    if (!m_helperSha.isEmpty()) { helperChange(fan < 0 ? -1 : fan, -1, done); return; }
     change([&] { if (fan < 0) m_pct.fill(-1); else m_pct[fan] = -1; }, done);
 }
 
 void JsonFan::releaseAll(Done done)
 {
+    if (!m_helperSha.isEmpty()) {
+        // (quitting: the lease ends after it, which hands everything back too)
+        helperChange(-1, -1, done);
+        return;
+    }
     change([&] { m_pct.fill(-1); }, done);
+}
+
+// ---------- through solwind-helper ----------
+
+void JsonFan::claim()
+{
+    if (!m_helper || m_helper->held() || m_helper->claiming()) return;
+    m_helper->claim(m_id, m_helperSha, [this](const QJsonObject &a) {
+        const bool held = a.value(u"ok"_s).toBool();
+        m_helperCode = held ? QString() : a.value(u"code"_s).toString();
+        m_helperError = held ? QString() : a.value(u"error"_s).toString();
+        if (held) {
+            std::fprintf(stderr, "solwindd: the fan helper writes the fans of %s\n", qPrintable(m_id));
+            m_pct.fill(-1);                                // (a new lease: nothing set yet)
+            m_holder.clear();
+        } else if (m_helperCode == u"busy"_s) {
+            m_helper->status([this](const QJsonObject &s) {
+                const QJsonObject l = s.value(u"lease"_s).toObject();
+                m_holder = l.isEmpty() ? QString() : u"%1, uid %2"_s.arg(l.value(u"exe"_s).toString()).arg(l.value(u"uid"_s).toInteger());
+                emit changed();
+            });
+        }
+        if (held != m_writable) {
+            m_writable = held;
+            emit changed();
+        }
+    });
+}
+
+void JsonFan::helperChange(int fan, int pct, const Done &done)
+{
+    if (!m_helper || !m_helper->held()) { finish(done, blockedReason()); return; }
+    if (pct >= 0 && m_nbfc) { finish(done, blockedReason()); return; }
+    auto answered = [this, fan, pct, done](const QJsonObject &a) {
+        if (!a.value(u"ok"_s).toBool()) {
+            const QString code = a.value(u"code"_s).toString();
+            finish(done, code == u"hot"_s ? m_host.t(u"At the temperature limit the fan helper writes only 100 %"_s)
+                                          : m_host.t(u"The fan helper didn't take it: %1"_s).arg(a.value(u"error"_s).toString()));
+            return;
+        }
+        if (fan < 0) m_pct.fill(pct);
+        else m_pct[fan] = pct;
+        finish(done, QString());
+    };
+    if (pct >= 0) m_helper->set(fan, m_spec.fans[fan].pwm, pct, answered);
+    else m_helper->setAuto(fan, fan >= 0 ? m_spec.fans[fan].pwm : QString(), answered);
+}
+
+QString JsonFan::helperReason() const
+{
+    const QString &c = m_helperCode;
+    if (c == u"no-helper"_s)
+        return m_host.t(u"Solwind's fan helper isn't running: sudo systemctl enable --now solwind-helper.socket"_s);
+    if (c == u"not-allowed"_s) return m_host.t(u"Solwind may not write fan speeds yet. Allow it once: sudo solwind helper allow"_s);
+    if (c == u"no-session"_s) return m_host.t(u"Fan speeds are written only from an active login session"_s);
+    if (c == u"busy"_s)
+        return m_holder.isEmpty() ? m_host.t(u"Another program writes the fans now"_s)
+                                  : m_host.t(u"Another program writes the fans now (%1)"_s).arg(m_holder);
+    if (c == u"stale-plugin"_s) return m_host.t(u"%1 changed since Solwind started: restart it (solwind restart)"_s).arg(m_id);
+    if (c == u"protocol"_s)
+        return m_host.t(u"The fan helper is another Solwind version's: sudo systemctl restart solwind-helper"_s);
+    if (c == u"disconnected"_s || c == u"no-lease"_s) return m_host.t(u"The connection to the fan helper closed; Solwind connects again"_s);
+    if (c.isEmpty()) return m_host.t(u"Waiting for the fan helper"_s);
+    return m_host.t(u"The fan helper doesn't write the fans of %1: %2"_s).arg(m_id, m_helperError.isEmpty() ? c : m_helperError);
 }
 
 QStringList JsonFan::handBackCommand() const
 {
-    // (a plugin that may not write never takes the fans over: nothing to give back)
-    if (!m_spec.mayWrite(m_host.paths())) return {};
+    // (a plugin that may not write never takes the fans over: nothing to give back; the helper's own hands them back
+    // itself, also when solwindd dies)
+    if (!m_spec.mayWrite(m_host.paths()) || !m_helperSha.isEmpty()) return {};
     return m_drv.handBackCommand();
 }

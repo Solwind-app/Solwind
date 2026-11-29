@@ -5,6 +5,7 @@
 #include "HelperServer.h"
 
 #include "fan/JsonFanSpec.h"
+#include "fan/RootFiles.h"
 #include "plugins/Sysfs.h"
 
 #include <QCryptographicHash>
@@ -50,39 +51,6 @@ bool validId(const QString &id)
 
 // ---------- the files it relies on ----------
 
-QString helper::unsafeFile(const QString &path, uid_t owner, const QString &top)
-{
-    struct stat st{};
-    const QByteArray p = QFile::encodeName(path);
-    if (::lstat(p.constData(), &st) != 0) return u"%1 can't be read"_s.arg(path);
-    if (S_ISLNK(st.st_mode)) return u"%1 is a link"_s.arg(path);
-    if (st.st_uid != owner) return u"%1 doesn't belong to uid %2"_s.arg(path).arg(owner);
-    if (st.st_mode & (S_IWGRP | S_IWOTH)) return u"others can change %1"_s.arg(path);
-    // every folder above it, up to and with `top`
-    const QString t = QDir::cleanPath(top);
-    for (QString dir = QFileInfo(path).absolutePath(); dir == t || dir.startsWith(t + u'/'); dir = QFileInfo(dir).path()) {
-        struct stat ds{};
-        if (::lstat(QFile::encodeName(dir).constData(), &ds) != 0 || S_ISLNK(ds.st_mode)) return u"%1 can't be checked"_s.arg(dir);
-        if (ds.st_uid != owner) return u"%1 doesn't belong to uid %2"_s.arg(dir).arg(owner);
-        if (ds.st_mode & (S_IWGRP | S_IWOTH)) return u"others can change %1"_s.arg(dir);
-        if (dir == t) break;
-    }
-    return QString();
-}
-
-QByteArray helper::bootId()
-{
-    QFile f(u"/proc/sys/kernel/random/boot_id"_s);
-    return f.open(QIODevice::ReadOnly) ? f.read(64).trimmed() : QByteArray();
-}
-
-qint64 helper::boottimeNs()
-{
-    timespec ts{};
-    ::clock_gettime(CLOCK_BOOTTIME, &ts);
-    return qint64(ts.tv_sec) * 1000000000 + ts.tv_nsec;
-}
-
 HelperOptions HelperOptions::fromEnvironment()
 {
     HelperOptions o;
@@ -101,7 +69,7 @@ HelperOptions HelperOptions::fromEnvironment()
 
 std::optional<HelperConfig> HelperConfig::load(const QString &path, uid_t owner, QString *error, QString *note)
 {
-    if (const QString why = helper::unsafeFile(path, owner, QFileInfo(path).absolutePath()); !why.isEmpty()) {
+    if (const QString why = rootfiles::unsafeFile(path, owner, QFileInfo(path).absolutePath()); !why.isEmpty()) {
         *error = why;
         return std::nullopt;
     }
@@ -177,7 +145,7 @@ HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(par
         if (!t.isValid()) t.start();
         return t.elapsed();
     };
-    boottime = &helper::boottimeNs;
+    boottime = &rootfiles::boottimeNs;
     sessionActive = [](uid_t uid) {
         char *state = nullptr;
         const bool active = ::sd_uid_get_state(uid, &state) >= 0 && state && qstrcmp(state, "active") == 0;
@@ -302,18 +270,7 @@ std::optional<HelperConfig> HelperServer::config(QString *error) const
 
 bool HelperServer::testingMark(const QString &id, qint64 *endsInMs) const
 {
-    const QString path = m_opt.testingDir + u'/' + id;
-    if (!QFileInfo::exists(path) || !helper::unsafeFile(path, m_opt.owner, m_opt.testingDir).isEmpty()) return false;
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) return false;
-    const QList<QByteArray> lines = f.read(256).split('\n');
-    if (lines.size() < 2 || lines[0].trimmed() != helper::bootId()) return false;   // (another boot's: no mark)
-    bool okNum = false;
-    const qint64 made = lines[1].trimmed().toLongLong(&okNum);
-    const qint64 t = boottime();
-    if (!okNum || made > t || t - made >= helper::testingNs) return false;
-    if (endsInMs) *endsInMs = (helper::testingNs - (t - made)) / 1000000;
-    return true;
+    return rootfiles::markValid(m_opt.testingDir + u'/' + id, m_opt.owner, m_opt.testingDir, boottime(), endsInMs);
 }
 
 std::optional<JsonFanSpec> HelperServer::loadPlugin(const QString &id, QByteArray *sha256, QString *code, QString *error) const
@@ -321,7 +278,7 @@ std::optional<JsonFanSpec> HelperServer::loadPlugin(const QString &id, QByteArra
     if (!validId(id)) { *code = u"not-found"_s; *error = u"no such plugin"_s; return std::nullopt; }
     const QString path = m_opt.pluginDir + u'/' + id + u".plugin.json"_s;
     if (!QFileInfo::exists(path)) { *code = u"not-found"_s; *error = u"%1 isn't installed for the helper"_s.arg(id); return std::nullopt; }
-    if (const QString why = helper::unsafeFile(path, m_opt.owner, m_opt.pluginDir); !why.isEmpty()) {
+    if (const QString why = rootfiles::unsafeFile(path, m_opt.owner, m_opt.pluginDir); !why.isEmpty()) {
         *code = u"bad-config"_s;
         *error = why;
         return std::nullopt;

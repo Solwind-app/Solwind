@@ -2,6 +2,7 @@
 // config and test marks: the protocol, who may write, the four rules (only the plugin's files and values, the fans back
 // when the client goes, 100 % at the hard limit, one writer), the test mode's end, a broken config, the hand-back at
 // start. The clocks are the test's.
+#include "fan/RootFiles.h"
 #include "helper/HelperServer.h"
 
 #include <QCryptographicHash>
@@ -94,7 +95,7 @@ class TstHelper : public QObject
         QFile f(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s);
         return f.open(QIODevice::ReadOnly) ? QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex() : QByteArray();
     }
-    void mark(qint64 madeNs, const QByteArray &bootId = helper::bootId())
+    void mark(qint64 madeNs, const QByteArray &bootId = rootfiles::bootId())
     {
         put(testing() + u"/HP/hp-wmi-fan"_s, bootId + "\n" + QByteArray::number(madeNs));
     }
@@ -228,7 +229,7 @@ private slots:
         QVERIFY(u.open(sock));
         QVERIFY(u.hello().value(u"ok"_s).toBool());
         QCOMPARE(code(claimBy(u)), u"not-trusted"_s);
-        mark(boot - helper::testingNs - 1);                     // older than 2 h
+        mark(boot - rootfiles::testingNs - 1);                     // older than 2 h
         QCOMPARE(code(claimBy(u)), u"not-trusted"_s);
         mark(boot - 1000, "00000000-0000-0000-0000-000000000000");   // another boot's
         QCOMPARE(code(claimBy(u)), u"not-trusted"_s);
@@ -243,7 +244,7 @@ private slots:
         QCOMPARE(code(setFan(u, 0, 60)), u"ok"_s);
         QCOMPARE(file(u"pwm1_enable"_s), 1);
         // The 2 h end while the lease is held (boot time counts a suspend too): back to automatic, no more writes
-        boot += helper::testingNs;
+        boot += rootfiles::testingNs;
         advance(1000);
         QVERIFY(!h->hasLease());
         QCOMPARE(file(u"pwm1_enable"_s), 2);
