@@ -131,6 +131,7 @@ public slots:
     Q_SCRIPTABLE QString BoostStatus() const;                // `solwind boost`: off / on (until turned off / N min)
 
     Q_SCRIPTABLE void SetFan(int fan, const QVariantMap &st);
+    Q_SCRIPTABLE void SetFanById(const QString &id, const QVariantMap &st);   // (API 2) the fan by its Fans "id"
     Q_SCRIPTABLE void SetGlobal(const QVariantMap &st);
     Q_SCRIPTABLE void SetGlobalOn(bool on);
     // By any name it answers to; notify: a terminal / keybind asked (notified if notify.profile). Returns "Applied: …"

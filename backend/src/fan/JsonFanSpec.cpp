@@ -7,6 +7,8 @@
 
 #include <QJsonDocument>
 
+#include <algorithm>
+
 using namespace Qt::StringLiterals;
 using jsonread::Reader;
 
@@ -108,6 +110,9 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         if (r.ok && !speedRe.match(one.pwm).hasMatch())
             r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N> or fan<N>_target)"_s.arg(one.pwm));
         if (r.ok && (one.name.isEmpty() || one.name.size() > 32)) r.fail(u"fan.fans: a fan's \"name\" has 1 to 32 characters"_s);
+        // (one speed file is one fan: two fans on it would also share one id)
+        if (r.ok && std::any_of(s.fans.cbegin(), s.fans.cend(), [&](const JsonFanSpec::Fan &o) { return o.pwm == one.pwm; }))
+            r.fail(u"fan.fans: \"%1\" is given to two fans"_s.arg(one.pwm));
         s.fans << one;
     }
     s.pwmMax = r.integer(f, u"pwmMax"_s, w, 1, 65535, 255);

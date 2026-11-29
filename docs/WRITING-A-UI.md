@@ -72,10 +72,10 @@ What a full UI shows, and where it comes from. Everything not listed here is in 
 
 | Show | From |
 |---|---|
-| each fan: speed %, RPM, automatic or driven | `Fans` (`name`, `current`, `target`, `rpm`, `auto`, `temp`) |
+| each fan: speed %, RPM, automatic or driven | `Fans` (`id`, `name`, `current`, `target`, `rpm`, `auto`, `temp`) |
 | does the plugin write at all | `Trust`: `writeTested` or `testing` write; `untested`, `readOnly` only read |
 | temperatures | `Cpu`, `Gpu`, `Readings` on `/solwind/Sensors` |
-| each fan's setting: Auto / Fixed % / Curve | `FanSettings`; change with `SetFan(i, setting)` (the format is under *A fan setting* in DBUS.md) |
+| each fan's setting: Auto / Fixed % / Curve | `FanSettings` (same order as `Fans`); change with `SetFanById(id, setting)` (the format is under *A fan setting* in DBUS.md) |
 | one setting for every fan | `Global`, `GlobalOn`; `SetGlobal`, `SetGlobalOn` |
 | profiles | `Profiles`, `ActiveProfile` (`""`: changed by hand); `ApplyProfile` (built-in `auto`, `quiet`, `balanced`, `performance`, or a saved one), `SaveProfile`, `RemoveProfile` |
 | max fan | `BoostUntil`, `BoostBlocked`; `SetBoost(minutes)` (< 0 until turned off, 0 off) |
@@ -122,6 +122,9 @@ save the file and offer `solwind helper install <file>` and `solwind helper test
 - **Unknown numbers are NaN** (a sleeping GPU, a fan without an RPM reading).
 - **Check every answer.** `solwind.Error.Usage`: a wrong argument (the message says which). `solwind.Error.Failed`: not
   now (no plugin, no permission, not read yet, quitting). Fan settings and profiles are refused until `Restored` is true.
+- **Know a fan by its `id`**, not by its place: keep your own per-fan state (a chart, a name the user gave) under
+  `ConfigId` + `id`, and change a fan with `SetFanById`. The id says the same fan even if the driver comes back as
+  another hwmon number.
 - **One state for everybody.** The window, the command and your program change the same fans, and every client sees
   every change. Two programs writing speeds in turns make the fans jump: if you have your own fan logic, send Fixed
   settings, or leave the fans to solwindd's curves.

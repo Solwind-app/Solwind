@@ -4,6 +4,7 @@
 // writes "auto" to the mode files. A plugin that says it wasn't tested writes nothing (the core checks trust).
 #include "JsonPlugin.h"
 
+#include "FanId.h"
 #include "HelperClient.h"
 #include "fan/JsonRead.h"
 
@@ -21,6 +22,19 @@
 #include <cstdio>
 
 using namespace Qt::StringLiterals;
+
+namespace {
+// The device a hwmon folder belongs to, as FanId wants it: "<subsystem>/<device folder>" (platform/hp-wmi,
+// pci/0000:01:00.0), from its `device` link; "" if it has none
+QString hwmonDevice(const QString &dir)
+{
+    const QString dev = QFileInfo(dir + u"/device"_s).canonicalFilePath();
+    if (dev.isEmpty()) return QString();
+    const QString subsystem = QFileInfo(QFileInfo(dev + u"/subsystem"_s).canonicalFilePath()).fileName();
+    const QString name = QFileInfo(dev).fileName();
+    return subsystem.isEmpty() || name.isEmpty() ? QString() : subsystem + u'/' + name;
+}
+}
 
 // ---------- reading the file ----------
 
@@ -194,6 +208,15 @@ void JsonFan::poll()
     // looked up again whenever the folder isn't this driver's any more
     const bool moved = m_drv.relocate();
     const QString &dir = m_drv.dir();
+    // The fans' stable ids: the plugin, the device the driver belongs to, the speed file (a driver without a device
+    // link: its hwmon name). Made from the first folder found and kept for as long as solwindd runs, also when the
+    // driver comes back as another hwmon<n> or another device: the core keeps a driven fan's state under its id, and a
+    // new id would leave that state without a fan (the fans would go back to automatic and the setting be lost)
+    if (!dir.isEmpty() && m_fans.value(0).id.isEmpty()) {
+        QString device = hwmonDevice(dir);
+        if (device.isEmpty()) device = u"name/"_s + m_spec.hwmonName;
+        for (int i = 0; i < m_fans.size(); ++i) m_fans[i].id = FanId::json(m_id, FanId::escaped(device), m_spec.fans[i].pwm);
+    }
     if (m_spec.temperature == u"cpu"_s) {
         if (m_tempFile.isEmpty() || !QFileInfo::exists(m_tempFile)) m_tempFile = sysfs::cpuTempFile(paths);
     } else {

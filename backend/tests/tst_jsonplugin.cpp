@@ -4,6 +4,7 @@
 // firmware taking the fans back, a DMI match, the driver found again.
 #include "TestEnv.h"
 #include "TestHost.h"
+#include "core/FanId.h"
 #include "core/JsonPlugin.h"
 
 #include <QDir>
@@ -121,6 +122,9 @@ private slots:
         QByteArray notFan = sharedFan;
         notFan.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"power1_cap\"");
         QCOMPARE(refused(notFan, u"Test/shared"_s), u"fan.fans: \"power1_cap\" is not a speed file (pwm<N> or fan<N>_target)"_s);
+        QByteArray twice = sharedFan;
+        twice.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm1\"");
+        QCOMPARE(refused(twice, u"Test/shared"_s), u"fan.fans: \"pwm1\" is given to two fans"_s);
         QByteArray noFloor = sharedFan;
         noFloor.replace("\"minPercent\": 42, ", "");
         QCOMPARE(refused(noFloor, u"Test/shared"_s), u"fan: \"minPercent\" is missing"_s);
@@ -396,6 +400,52 @@ private slots:
         QVERIFY(p->running());
         percent(0, 70);
         QCOMPARE(file(u"pwm1"_s), 179);
+    }
+
+    // Stable fan ids (Fans "id"): the plugin, the device the hwmon folder belongs to (its `device` link: subsystem and
+    // folder name), the speed file; without a device link the hwmon name. The same after the driver moved to another
+    // hwmon<n>
+    void fanIds()
+    {
+        const auto ids = [&] {
+            QStringList out;
+            for (const FanPlugin::Fan &f : p->fans()) out << f.id;
+            return out;
+        };
+        world();
+        load(sharedFan, u"Test/shared"_s);
+        QCOMPARE(ids(), (QStringList{ u"json:Test/shared:name/hp:pwm1"_s, u"json:Test/shared:name/hp:pwm2"_s }));
+        world();
+        const QString dev = root() + u"/sys/devices/platform/hp-wmi"_s;
+        QVERIFY(QDir().mkpath(dev));
+        QVERIFY(QDir().mkpath(root() + u"/sys/bus/platform"_s));
+        QVERIFY(QFile::link(root() + u"/sys/bus/platform"_s, dev + u"/subsystem"_s));
+        QVERIFY(QFile::link(dev, hw + u"/device"_s));
+        load(sharedFan, u"Test/shared"_s);
+        const QStringList want{ u"json:Test/shared:platform/hp-wmi:pwm1"_s, u"json:Test/shared:platform/hp-wmi:pwm2"_s };
+        QCOMPARE(ids(), want);
+        QCOMPARE(FanId::checkAll(want), QString());
+        const QString old = hw;
+        hw = root() + u"/sys/class/hwmon/hwmon9"_s;
+        QVERIFY(QDir().rename(old, hw));
+        QSignalSpy read(p.get(), &FanPlugin::statusRead);
+        QVERIFY(read.wait(7000));
+        QVERIFY(p->running());
+        QCOMPARE(ids(), want);
+        // back as another hwmon<n> of another device: the ids stay what they were (the core's state is kept under them)
+        const QString other = root() + u"/sys/devices/platform/hp-wmi.1"_s;
+        QVERIFY(QDir().mkpath(other));
+        QVERIFY(QFile::link(root() + u"/sys/bus/platform"_s, other + u"/subsystem"_s));
+        QVERIFY(QDir(hw).removeRecursively());
+        hw = root() + u"/sys/class/hwmon/hwmon7"_s;
+        put(hw + u"/name"_s, "hp");
+        put(hw + u"/pwm1_enable"_s, "2");
+        put(hw + u"/pwm1"_s, "0");
+        put(hw + u"/pwm2"_s, "0");
+        QVERIFY(QFile::link(other, hw + u"/device"_s));
+        QVERIFY(read.wait(7000));
+        QTRY_VERIFY_WITH_TIMEOUT(p->running(), 12000);
+        QCOMPARE(ids(), want);
     }
 
     // ---------- fans, one mode file each ----------

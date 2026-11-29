@@ -134,7 +134,7 @@ VariantMapList FansApi::fans() const
     const auto &fans = m_fan.fans();
     for (int i = 0; i < fans.size(); ++i) {
         const FanPlugin::Fan &f = fans[i];
-        out.append({ { u"name"_s, f.name }, { u"temp"_s, f.temp }, { u"auto"_s, f.autoControl },
+        out.append({ { u"id"_s, m_control.fanId(i) }, { u"name"_s, f.name }, { u"temp"_s, f.temp }, { u"auto"_s, f.autoControl },
                      { u"critical"_s, f.critical }, { u"current"_s, f.current }, { u"target"_s, f.target },
                      { u"rpm"_s, m_sensors.state().rpm(i, int(fans.size())) } });
     }
@@ -176,6 +176,7 @@ QVariantMap FansApi::stMap(const FanSt &st)
 VariantMapList FansApi::fanSettings() const
 {
     VariantMapList out;
+    // (no "id" here: clients send these back to SetFan as they are, and SetFan refuses fields it doesn't know)
     for (const FanSt &st : m_state.fanSt()) out.append(stMap(st));
     return out;
 }
@@ -334,6 +335,16 @@ void FansApi::SetFan(int fan, const QVariantMap &raw)
     if (fan < 0 || fan >= m_state.fanSt().size()) return usage(u"no fan %1"_s.arg(fan));
     if (const QString b = m_fan.blockedReason(false); !b.isEmpty()) return failed(b);
     m_state.setFan(fan, *st);
+}
+
+void FansApi::SetFanById(const QString &id, const QVariantMap &raw)
+{
+    const int fan = m_control.fanIndex(id);
+    if (fan < 0) {
+        if (changeRefused()) return;
+        return usage(u"no fan %1"_s.arg(id));
+    }
+    SetFan(fan, raw);
 }
 
 void FansApi::SetGlobal(const QVariantMap &raw)

@@ -26,6 +26,14 @@ public:
     // Why the plugin's fan ids can't be used ("" = they can, or it gives none): every fan has a good, unique id, or
     // none has one. Until then nothing but "back to automatic" is written.
     QString idProblem() const;
+    // A fan's id for clients (Fans.Fans "id"): the plugin's stable id, or "#<position>" when it gives none (or its
+    // ids can't be used); and back, -1 for none
+    QString fanId(int fan) const { return keyOf(fan); }
+    int fanIndex(const QString &id) const
+    {
+        for (int i = 0; i < int(m_plugin.fans().size()); ++i) if (keyOf(i) == id) return i;
+        return -1;
+    }
     void setTesting(bool on) { m_testing = on; }
     bool testing() const { return m_testing; }
     FanController(FanPlugin &plugin, const I18n &i18n, QObject *parent = nullptr);

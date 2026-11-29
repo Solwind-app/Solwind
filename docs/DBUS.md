@@ -58,7 +58,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `Running`, `ReadOnly` | b | The fan driver (or NBFC's service) answers; it takes no speeds now (NBFC's read-only mode, no write permission, ...) |
 | `WriteBlocked` | a{sv} | (API 2) Why Solwind can't write the fans now, and what fixes it: `code` (`""` = it can; see *Why it can't write* below), `reason` (in the user's language), `command` (one the user can run, `""` if none), `action` (a method of `solwind.Fans` a client may call itself, `""` if none). It says what `SetFan` & co. would be refused with |
 | `Temp` | d | The fan driver's own temperature (°C) |
-| `Fans` | aa{sv} | One per fan: `name`, `temp`, `auto`, `critical`, `current`, `target` (%), `rpm` |
+| `Fans` | aa{sv} | One per fan: `id` (API 2, see *Fan ids* below), `name`, `temp`, `auto`, `critical`, `current`, `target` (%), `rpm` |
 | `ConfigId`, `FileConfigId` | s | The config the fans belong to; *service:* the one selected in `/etc/nbfc/nbfc.json` |
 | `NoConfig`, `ConfigPending` | b | *service:* none selected yet; selected, but used only after NBFC restarts |
 | `Configs`, `Recommended` | as | *service:* known configs; the ones `Recommend` found |
@@ -80,7 +80,8 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 
 | Method | Arguments → answer | |
 |---|---|---|
-| `SetFan` | i fan, a{sv} setting | |
+| `SetFan` | i fan, a{sv} setting | The fan by its place in `Fans` and `FanSettings` |
+| `SetFanById` | s id, a{sv} setting | (API 2) The same, the fan by its `id`; an unknown id is `solwind.Error.Usage` |
 | `SetGlobal` | a{sv} setting | |
 | `SetGlobalOn` | b | |
 | `ApplyProfile` | s name, b notify → s | Any name a profile answers to, in any case or language; notify: say so in a notification (if that's on). Answers `Applied: …` |
@@ -124,6 +125,13 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `read-only` | the fan plugin takes no speeds now (`reason`) | |
 
 A client shows `reason`, offers `command` (to run in a terminal; it may ask for the password) and may call `action` itself. New codes may come; treat an unknown one as `read-only`.
+
+**Fan ids** (`Fans` `id`): a string that names one fan. JSON fan plugins give `json:<plugin id>:<device>:<speed
+file>`, e.g. `json:HP/hp-wmi-fan:platform/hp-wmi:pwm1`, made when the driver is first found and kept for as long as
+solwindd runs (also when the driver comes back as another hwmon number). After a restart it is the same unless the
+driver's device or the plugin changed. A plugin that gives none (NBFC, C++ plugins for now), or whose ids can't be used
+(`WriteBlocked` code `fan-ids`), is known by its place: `#0`, `#1`, ... (stable within one `ConfigId`). Compare ids,
+don't take them apart. `FanSettings` has no `id`: once `Restored`, its entries are in the same order as `Fans`.
 
 **A fan setting** (a{sv}): `mode` 0 auto / 1 fixed / 2 curve, `fixed` 0–1, `curve` 2–12 points `{t, s}` with whole `t` 30–100 °C rising by at least 1 and whole `s` 0–100 %, `smooth` (b), `src` `cpu` / `gpu` / `max`, `hyst` 0–10 °C (how far it must cool down before slowing). Missing fields get defaults; unknown ones are refused.
 
@@ -178,4 +186,4 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | ApiVersion | Solwind | Changes |
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
-| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
+| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id` in `Fans` and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |

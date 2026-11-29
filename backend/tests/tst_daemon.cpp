@@ -289,6 +289,24 @@ private slots:
         QCOMPARE(err, u"global"_s);                                 // (it waits under the Global setting)
         QCOMPARE(run({ u"all"_s, u"off"_s }), 0);
         QTRY_VERIFY_WITH_TIMEOUT(!getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
+        // Fans "id" and SetFanById (API 2): NBFC's fans give no id of their own, so they are known by position
+        const VariantMapList list = getProperty(fans, u"solwind.Fans"_s, u"Fans"_s).value<VariantMapList>();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list[0].value(u"id"_s).toString(), u"#0"_s);
+        QCOMPARE(list[1].value(u"id"_s).toString(), u"#1"_s);
+        QVERIFY(!setting(1).contains(u"id"_s));                      // (FanSettings go back to SetFan as they are)
+        QDBusInterface api(service, fans, u"solwind.Fans"_s);
+        QVariantMap st{ { u"mode"_s, 1 }, { u"fixed"_s, 0.55 } };
+        QDBusMessage r = api.call(u"SetFanById"_s, u"#1"_s, st);
+        QVERIFY2(r.type() == QDBusMessage::ReplyMessage, qPrintable(r.errorMessage()));
+        QTRY_COMPARE_WITH_TIMEOUT(setting(1).value(u"fixed"_s).toDouble(), 0.55, 3000);
+        r = api.call(u"SetFanById"_s, u"json:x:y:pwm1"_s, st);
+        QCOMPARE(r.errorName(), u"solwind.Error.Usage"_s);
+        QCOMPARE(r.errorMessage(), u"no fan json:x:y:pwm1"_s);
+        r = api.call(u"SetFanById"_s, u"#1"_s, QVariantMap{ { u"mode"_s, 1 }, { u"fixed"_s, 1.5 } });
+        QCOMPARE(r.errorName(), u"solwind.Error.Usage"_s);          // (SetFan's checks)
+        QCOMPARE(api.call(u"SetFanById"_s, u"#1"_s, QVariantMap{ { u"mode"_s, 0 } }).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE_WITH_TIMEOUT(setting(1).value(u"mode"_s).toInt(), 0, 3000);
         QVERIFY(signalProcess(*p, SIGTERM));
         expectCleanExit(*p);
         m_askedCalls = m_world.calls().mid(callsBefore);

@@ -5,7 +5,7 @@
 
 #include <optional>
 
-// A fan's stable id (the D-Bus interface doesn't show it yet): the core sets its form and checks it, a provider only fills in the parts.
+// A fan's stable id (Fans.Fans "id" on D-Bus, docs/DBUS.md): the core sets its form and checks it, a provider only fills in the parts.
 // An id is opaque: nothing takes it apart (a device name has ":" in it); it is only compared.
 //   json:<plugin id>:<device>:<speed file>   <device>: the name of the device's subsystem and of its folder, as the
 //                                            hwmon folder's `device` link leads there: platform/hp-wmi,
