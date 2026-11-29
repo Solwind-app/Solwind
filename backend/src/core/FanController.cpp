@@ -50,7 +50,40 @@ QString FanController::keyOf(int fan) const
 {
     // (a list whose ids can't be used is keyed by position as a whole, never half and half)
     const auto &f = m_plugin.fans();
-    return fan >= 0 && fan < f.size() && !f[fan].id.isEmpty() && idProblem().isEmpty() ? f[fan].id : FanId::positional(fan);
+    return fan >= 0 && fan < f.size() && !f[fan].id.isEmpty() && m_idProblem.isEmpty() ? f[fan].id : FanId::positional(fan);
+}
+
+// The ids became unusable while Solwind drove fans (one given twice, ...): the state kept by id has no fan to go with
+// any more, and nothing could be written to the right fan, so every fan goes back to automatic at once. (When they
+// are usable again, the settings kept by id apply again.)
+void FanController::refreshIds()
+{
+    const QString why = idProblem();
+    if (why == m_idProblem) return;
+    const bool broke = m_idProblem.isEmpty();
+    m_idProblem = why;
+    if (!broke) {
+        std::fprintf(stderr, "solwindd: the fan plugin's fan ids are usable again\n");
+        return;
+    }
+    std::fprintf(stderr, "solwindd: the fan plugin's fan ids can't be used (%s): only reads, and the fans go back to "
+                         "automatic\n", qPrintable(why));
+    const bool owned = boosting() || std::any_of(m_fans.cbegin(), m_fans.cend(), [](const FanRuntime &r) {
+        return r.target.has_value() || r.releasing.has_value();
+    });
+    if (owned) handBackAll();
+}
+
+void FanController::handBackAll()
+{
+    for (int i = 0; i < m_plugin.fans().size(); ++i) {
+        FanRuntime &r = m_fans[keyOf(i)];
+        r.lastSent.reset();
+        r.inFlight = false;
+        r.releasing = Release{ now(), m_plugin.pollSeq(), 0 };
+    }
+    if (m_plugin.running()) sendAuto(-1);
+    emit changed();
 }
 
 int FanController::indexOf(const QString &key) const
@@ -138,6 +171,7 @@ double FanController::curveLevel(int i, const FanSt &st, double t) const
 
 void FanController::applyTarget(int idx, const FanSt &st)
 {
+    refreshIds();
     QList<int> ids;
     if (idx < 0) for (int i = 0; i < m_plugin.fans().size(); ++i) ids << i;
     else ids << idx;
@@ -187,12 +221,14 @@ void FanController::checkRelease(int i, qint64 t)
 
 void FanController::control()
 {
-    if (const QString why = idProblem(); why != m_idProblemLogged) {
-        if (!why.isEmpty()) std::fprintf(stderr, "solwindd: the fan plugin's fan ids can't be used (%s): only reads\n", qPrintable(why));
-        m_idProblemLogged = why;
-    }
-    if (!m_plugin.running() || m_plugin.readOnly() || m_quitting || m_plugin.holding() || !canWrite()) return;
+    refreshIds();
+    if (!m_plugin.running() || m_plugin.readOnly() || m_quitting || m_plugin.holding() || !trusted()) return;
     const qint64 t = now();
+    // Ids that can't be used: no speed, but the fans being given back are still checked (and asked again)
+    if (!m_idProblem.isEmpty()) {
+        for (int i = 0; i < m_plugin.fans().size(); ++i) checkRelease(i, t);
+        return;
+    }
     const auto &fans = m_plugin.fans();
     bool hotChanged = false;
     for (int i = 0; i < fans.size(); ++i) {
@@ -281,6 +317,7 @@ QString FanController::boostBlocked() const
 
 bool FanController::setBoost(qint64 minutes)
 {
+    refreshIds();
     if (minutes != 0 && !boostBlocked().isEmpty()) return false;
     if (minutes > 0) m_boostUntil = now() + minutes * 60000;
     else if (minutes < 0) m_boostUntil = -1;
@@ -314,28 +351,21 @@ void FanController::checkBoost()
 
 void FanController::forgetFans()
 {
-    // (by position, as the fans were listed: a fan that isn't in the list any more can't be asked)
-    // A fan that was ours but isn't in the list any more (its id had the old config in it) can't be asked by itself:
-    // then every fan is given back, and each is checked as it is handed back
-    QList<int> owned;
-    bool lost = false;
-    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it) {
-        if (!it->target && !it->releasing) continue;
-        if (const int i = indexOf(it.key()); i >= 0) owned << i;
-        else lost = true;
-    }
-    if (lost) {
-        owned.clear();
-        for (int i = 0; i < m_plugin.fans().size(); ++i) owned << i;
-    }
-    std::sort(owned.begin(), owned.end());
+    // Another config: every fan back to automatic in one command, each checked as it goes back. Not fan by fan: when
+    // this is called the plugin's list may still be the old config's or already the new one's (NBFC: the old one;
+    // the order isn't part of the contract), and ids hold the config.
+    refreshIds();
+    const bool owned = std::any_of(m_fans.cbegin(), m_fans.cend(), [](const FanRuntime &r) {
+        return r.target.has_value() || r.releasing.has_value();
+    });
     m_fans.clear();
-    for (int k : owned) markReleasing(k);
-    if (m_plugin.running() && !boosting()) {
-        if (lost) sendAuto(-1);
-        else for (int k : owned) sendAuto(k);
+    if (!owned) { emit changed(); return; }
+    if (boosting()) {
+        for (int i = 0; i < m_plugin.fans().size(); ++i) markReleasing(i);
+        emit changed();
+        return;
     }
-    emit changed();
+    handBackAll();
 }
 
 // ---------- quitting ----------

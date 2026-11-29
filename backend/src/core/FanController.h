@@ -88,7 +88,12 @@ signals:
 
 private:
     bool m_testing = false;
-    QString m_idProblemLogged;
+    // idProblem() as of the last look (refreshIds, at every entry point: control, applyTarget, ...): what keys use
+    QString m_idProblem;
+    void refreshIds();
+    // Every fan back to automatic in one command, each one then checked as it goes back (another config, ids that
+    // became unusable): what is safe whatever the plugin's list looks like right now
+    void handBackAll();
     double tempOf(int fan) const;
     void markReleasing(int fan);
     void checkRelease(int fan, qint64 now);
@@ -113,7 +118,7 @@ private:
     };
     // By fan key: the fan's id, or "#<position>" for a fan the plugin gives no id (FanId::positional)
     QMap<QString, FanRuntime> m_fans;
-    QString keyOf(int fan) const;                         // the key of the fan at this position now
+    QString keyOf(int fan) const;                         // the key of the fan at this position (as of refreshIds)
     int indexOf(const QString &key) const;                // its position now, -1 if it isn't in the list
     qint64 m_boostUntil = 0;
     bool m_quitting = false;

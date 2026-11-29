@@ -341,10 +341,18 @@ private slots:
         r.c.applyTarget(1, autoSt());                          // giving back still works
         QCOMPARE(r.p.log, QStringList{ u"auto 1"_s });
     }
-    // Another config: the ids of the old one (nbfc:<config>:<n>) aren't in the new list, so a fan that was ours can't be
-    // asked by itself: every fan is given back, and each is checked as it goes back
+    // Another config, in both orders the plugin may tell it: the signal before the new list (NBFC: the old list is still
+    // there when forgetFans runs) or after it (the old ids are gone). Either way every fan goes back to automatic in one
+    // command, and each is checked as it goes back.
+    void anotherConfigWithIds_data()
+    {
+        QTest::addColumn<bool>("listFirst");
+        QTest::newRow("signal, then the new list") << false;
+        QTest::newRow("the new list, then the signal") << true;
+    }
     void anotherConfigWithIds()
     {
+        QFETCH(bool, listFirst);
         Rig r(2);
         r.p.autoFinish = true;
         r.p.fanList[0].id = u"nbfc:A:0"_s;
@@ -352,10 +360,11 @@ private slots:
         r.temp(50);
         r.c.applyTarget(0, fixedSt(0.6));
         QCOMPARE(r.p.log.last(), u"spd 0 60"_s);
-        r.p.fanList[0].id = u"nbfc:B:0"_s;                    // the driver loaded config B
-        r.p.fanList[1].id = u"nbfc:B:1"_s;
+        auto newList = [&] { r.p.fanList[0].id = u"nbfc:B:0"_s; r.p.fanList[1].id = u"nbfc:B:1"_s; };
         r.p.log.clear();
+        if (listFirst) newList();
         r.c.forgetFans();
+        if (!listFirst) newList();
         QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
         QVERIFY(r.c.targetFans().isEmpty());
         r.round();                                             // (the fake took it: both automatic, both confirmed)
@@ -363,6 +372,36 @@ private slots:
         r.p.log.clear();
         r.round();
         QVERIFY2(r.p.log.isEmpty(), qPrintable(r.p.log.join(u", "_s)));
+    }
+    // The ids become unusable while Solwind drives a fan (one now given twice): nothing can be written to the right
+    // fan, so every fan goes back to automatic at once and is checked; nothing is held at a fixed speed when hot
+    void idsBreakWhileDriving()
+    {
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.p.fanList[0].id = u"json:a"_s;
+        r.p.fanList[1].id = u"json:b"_s;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.3));
+        QCOMPARE(r.p.log.last(), u"spd 0 30"_s);
+        r.p.log.clear();
+        r.p.fanList[1].id = u"json:a"_s;
+        r.p.fanList[0].temp = 99;
+        r.round();
+        QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
+        QVERIFY(r.p.fanList[0].autoControl && r.p.fanList[1].autoControl);
+        // Asked again while it doesn't take (a driver that says it is still manual)
+        r.p.fanList[0].autoControl = false;
+        r.p.log.clear();
+        for (int n = 0; n < 4; ++n) { r.t += 5000; r.round(); }
+        QVERIFY2(r.p.log.contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
+        QVERIFY(!r.p.log.contains(u"spd 0 100"_s));            // (no speed with unusable ids)
+        // Usable again: the setting kept by id applies again
+        r.p.fanList[1].id = u"json:b"_s;
+        r.p.fanList[0].temp = 50;
+        r.p.log.clear();
+        r.round();
+        QCOMPARE(r.p.log, QStringList{ u"spd 0 30"_s });
     }
 
     // ---------- the safety limit ----------
@@ -612,7 +651,8 @@ private slots:
         r.p.commands.clear();
         r.p.log.clear();
         r.c.forgetFans();
-        QCOMPARE(r.p.log, (QStringList{ u"auto 0"_s, u"auto 2"_s }));
+        // (since 806649d's review: every fan in one command, whatever the list shows at this moment)
+        QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
         QVERIFY(r.c.targetFans().isEmpty());
         QVERIFY(!r.c.controlling());
     }

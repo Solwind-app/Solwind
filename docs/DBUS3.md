@@ -144,8 +144,11 @@ General rules:
     space at either end, not starting with `#` (the core's own key for a fan known only by its position), unique (a
     provider giving one twice is refused). A provider's list is all ids or none: if any id is wrong, missing or given
     twice, all its fans are known by position and nothing but "back to automatic" is written (logged; `WriteBlocked`).
-  - When the fans of a config go (another config is loaded), a fan that was driven but has no place in the new list is
-    handed back with "every fan back to automatic", and each fan is checked as it goes back.
+  - When the fans of a config go (another config is loaded), every fan goes back to automatic in one command and each
+    is checked as it goes back, whether the provider's list is still the old config's or already the new one's: when
+    the config-change signal comes relative to the list's update is not part of the provider contract.
+  - If the ids become unusable while Solwind drives fans, every fan goes back to automatic the same way, and the
+    hand-back is still checked; no speed is written until they are usable again (then the settings kept by id apply).
   - **Commands go to a fan by its id**, not its position, in solwind-hwd's provider interface (today's plugins take a
     position): a list reordered while a command waits must not send one fan's speed to another. Settings are stored by id. A fan that is gone keeps its setting (unowned); when it comes back, the
     setting applies again.
@@ -222,7 +225,7 @@ General rules:
 | `Setting` | a{sv} | `mode` (`auto`, `fixed`, `curve`), `fixed` (0–1), `curve` (aa{sv} `t`, `s`), `smooth` (b), `source` (`cpu`, `gpu`, `max`), `hysteresis` (0–10) |
 | `SafetyHeld` | b | |
 | `CanSetSpeed` | b | false: only auto and max fan |
-| `WriteBlocked` | s | `""` (it is written), else why not: `notTrusted`, `driverDown`, `readOnly`, `busy`, `notReady`, `conflict` |
+| `WriteBlocked` | s | `""` (it is written), else why not: `notTrusted`, `driverDown`, `readOnly`, `busy`, `notReady`, `conflict`, `badIds` (the provider's ids can't be used) |
 
 | Method | | |
 |---|---|---|
