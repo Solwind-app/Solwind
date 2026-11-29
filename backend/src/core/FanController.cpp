@@ -158,7 +158,8 @@ void FanController::sendFull(int i)
         const auto it = m_fans.find(key);
         if (it == m_fans.end() || it->lastSent != 100) return;
         it->inFlight = false;
-        if (!ok) it->lastSent.reset();                    // sent again on the next round
+        // Sent again on the next round (an extra safeguard: a read showing another speed sends it again anyway)
+        if (!ok) it->lastSent.reset();
     });
 }
 

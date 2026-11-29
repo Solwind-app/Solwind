@@ -69,7 +69,9 @@ public:
     virtual QString blockedReason(bool withHolding = true) const = 0;
 
     // ---------- commands (carried out one after another, in order) ----------
-    // A newer speed or auto for the same fan replaces one that hasn't run yet
+    // A plugin may drop a waiting command for the same fan when a newer one comes (NBFC: a speed replaces a waiting
+    // speed, an auto a waiting auto); a dropped command may get no answer. The core relies on neither: it checks every
+    // speed and hand-back by reading the fans again.
     virtual void setPercent(int fan, int pct, Done done) = 0;
     virtual void setAuto(int fan, Done done) = 0;            // fan -1: all of them
     // Every fan back to automatic; never replaced, runs after the commands already waiting (quit, hand-back)
