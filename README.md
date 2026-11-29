@@ -41,13 +41,20 @@ What Solwind drives comes from plugins, one for each kind of hardware. Pick your
 | Laptop | Fans | Keyboard | Tested |
 |---|---|---|---|
 | Any laptop with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Yes, on my HP |
-| HP Victus / OMEN, single-zone RGB | `NBFC/nbfc` or `HP/hp-wmi-fan` | `HP/hp-wmi-keyboard`: color, brightness, effects | Yes, on my HP |
+| HP Victus / OMEN, single-zone RGB | `NBFC/nbfc`, or `HP/hp-wmi-fan` (JSON, through the fan helper) | `HP/hp-wmi-keyboard`: color, brightness, effects | Yes, on my HP (board 8BBD) |
 | HP Victus / OMEN, four-zone RGB | `NBFC/nbfc` or `HP/hp-wmi-fan` | `HP/hp-wmi-keyboard-zones` or `HP/hp-wmi-rgb-zones` (older module): one color on all zones | Keyboard no |
-| MSI, single color | `MSI/msi-fan` | `MSI/msi-ec-keyboard`: brightness | No |
-| MSI RGB (SteelSeries) | `MSI/msi-fan` | `OpenRGB/openrgb`: one color, brightness | No |
+| MSI, single color | `MSI/msi-fan` (readings only for now) | `MSI/msi-ec-keyboard`: brightness | No |
+| MSI RGB (SteelSeries) | `MSI/msi-fan` (readings only for now) | `OpenRGB/openrgb`: one color, brightness | No |
 | Other RGB keyboards [OpenRGB](https://openrgb.org) supports | | `OpenRGB/openrgb` | No |
 
-ASUS and Lenovo have no plugins yet. For their USB keyboards use [asusctl](https://gitlab.com/asus-linux/asusctl) or [L5P-Keyboard-RGB](https://github.com/4JX/L5P-Keyboard-RGB). Effects are only on for the HP single-zone keyboard, the one I could test them on.
+**Yours isn't listed?** If its kernel driver offers the fans as hwmon files, or the keyboard light in `/sys/class/leds`, a JSON file is enough, no code:
+
+1. `solwind plugin probe --out ~/drafts` reads this laptop (it writes nothing to the hardware) and drafts the plugins, saying what it read and what you must check.
+2. Fill in what it couldn't know (for fans, the lowest speed they really run at), then `solwind plugin check <file>`.
+3. A fan plugin: `solwind helper install <file>`, then `solwind helper test <Brand>/<name>`: it may write for 2 hours while you watch the temperatures and the RPM. A keyboard plugin: copy it to `~/.local/share/solwind/plugins/<Brand>/` and `solwind restart`.
+4. If it works, send it ([docs/PLUGINS.md](docs/PLUGINS.md), "Sending a plugin"); then others install it by its name.
+
+Fans that live only in the embedded controller need NBFC instead. ASUS and Lenovo have no plugins yet. For their USB keyboards use [asusctl](https://gitlab.com/asus-linux/asusctl) or [L5P-Keyboard-RGB](https://github.com/4JX/L5P-Keyboard-RGB). Effects are only on for the HP single-zone keyboard, the one I could test them on.
 
 ## Install
 
