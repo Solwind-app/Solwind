@@ -291,7 +291,8 @@ Look at `HP/hp-wmi-fan` (a hwmon driver, ~200 lines) and `HP/hp-wmi-keyboard` (a
 ## Sending a plugin
 
 1. Fork [Solwind-plugins](https://github.com/kerimozgurtukenmez/Solwind-plugins) and add your folder
-   `<Brand>/<name>/`: for JSON, `<name>.plugin.json` alone; for C++, the files above.
+   `<Brand>/<name>/`: for JSON, `<name>.plugin.json` alone (start from `solwind plugin probe`, then `solwind plugin
+   check` it); for C++, the files above.
 2. Open a pull request there. Say which laptops (model, board name: `cat /sys/class/dmi/id/board_name`), which kernel
    driver and version, what you tested and how (the steps in "Trying it"), and attach a `solwind report`. A plugin
    nobody ran on hardware is welcome too: as `untested` it only reads, and someone else can test it later.
@@ -308,6 +309,10 @@ Look at `HP/hp-wmi-fan` (a hwmon driver, ~200 lines) and `HP/hp-wmi-keyboard` (a
        "fits": { "vendors": ["<part of sys_vendor>"], "paths": ["/sys/devices/platform/<the driver's device>"] }
    }
    ```
+
+   A JSON fan plugin from the catalog goes to the fan helper by its name: `solwind helper install <Brand>/<name>`
+   downloads it as you at that commit, checks it (`solwind-plugin fetch`: JSON only, a fan plugin, valid) and gives
+   only its text to the helper. A JSON keyboard plugin is `solwind plugin install <Brand>/<name>`, as any other.
 
    `fits` is how `solwind plugins` tells a user it fits their laptop. Every kind listed must match, one entry of each
    is enough: `vendors` (`/sys/class/dmi/id/sys_vendor` contains it, any case), `paths` (it exists, under `/sys/`),

@@ -7,6 +7,7 @@
 
 #include <QTemporaryDir>
 
+#include <QProcess>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -212,6 +213,79 @@ private slots:
         QCOMPARE(run({ u"test"_s, u"Test/fan"_s, u"off"_s }, o, i18n, out, err), 0);
         QVERIFY(!QFileInfo::exists(plugins + u"/Test/fan.testing"_s));
         QCOMPARE(run({ u"test"_s, u"Test/none"_s, u"--yes"_s }, o, i18n, out, err), 1);
+    }
+    // solwind-plugin fetch: a JSON fan plugin of the catalog, downloaded at its commit from a repository as GitHub
+    // serves it (a bare one that allows partial fetches by commit id), checked, its text only on stdout
+    void fetchForTheHelper()
+    {
+        QTemporaryDir d;
+        const QString work = d.path() + u"/work"_s, bare = d.path() + u"/repo.git"_s;
+        auto git = [&](const QStringList &args, const QString &in = {}) {
+            QProcess p;
+            p.setWorkingDirectory(in.isEmpty() ? work : in);
+            p.start(u"git"_s, args);
+            p.waitForFinished(30000);
+            return p.exitCode() == 0 ? QString::fromUtf8(p.readAllStandardOutput()).trimmed() : u"<failed>"_s;
+        };
+        QDir().mkpath(work);
+        QVERIFY(git({ u"init"_s, u"-q"_s }) != u"<failed>"_s);
+        git({ u"config"_s, u"user.name"_s, u"test"_s });
+        git({ u"config"_s, u"user.email"_s, u"test@invalid"_s });
+        const QByteArray fan = R"({ "solwind": 1, "id": "HP/x-fan", "kind": "fan", "version": "1.0.0",
+  "fan": { "trust": "untested", "hwmon": { "name": "hp" }, "mode": { "file": "pwm1_enable", "manual": 1, "auto": 2 },
+    "fans": [ { "name": "Fan", "pwm": "pwm1" } ], "minPercent": 40 } }
+)";
+        FakeWorld::writeAt(work + u"/HP/x-fan/x-fan.plugin.json"_s, fan);
+        FakeWorld::writeAt(work + u"/HP/kbd/kbd.plugin.json"_s, R"({ "solwind": 1, "id": "HP/kbd", "kind": "keyboard", "version": "1",
+            "keyboard": { "backend": "led-rgb", "lights": "single", "rgb": true } })");
+        FakeWorld::writeAt(work + u"/HP/cpp/CMakeLists.txt"_s, "project(x)\n");
+        FakeWorld::writeAt(work + u"/HP/cpp/cpp.plugin.json"_s, fan);
+        FakeWorld::writeAt(work + u"/HP/bad/bad.plugin.json"_s, "{ \"solwind\": 1, \"id\": \"HP/bad\" }");
+        git({ u"add"_s, u"-A"_s });
+        git({ u"commit"_s, u"-qm"_s, u"plugins"_s });
+        const QString commit = git({ u"rev-parse"_s, u"HEAD"_s });
+        QCOMPARE(commit.size(), 40);
+        QVERIFY(git({ u"clone"_s, u"-q"_s, u"--bare"_s, work, bare }, d.path()) != u"<failed>"_s);
+        git({ u"config"_s, u"uploadpack.allowFilter"_s, u"true"_s }, bare);
+        git({ u"config"_s, u"uploadpack.allowAnySHA1InWant"_s, u"true"_s }, bare);
+        QByteArray entries;
+        for (const char *id : { "HP/x-fan", "HP/cpp", "HP/bad" })
+            entries += "{\"id\": \"" + QByteArray(id) + "\", \"kind\": \"fan\", \"description\": \"x\", \"commit\": \"" + commit.toLatin1()
+                       + "\", \"fits\": {\"vendors\": [\"HP\"]}},";
+        entries += "{\"id\": \"HP/kbd\", \"kind\": \"keyboard\", \"description\": \"x\", \"commit\": \"" + commit.toLatin1()
+                   + "\", \"fits\": {\"vendors\": [\"HP\"]}}";
+        const QString catalog = d.path() + u"/catalog.json"_s;
+        FakeWorld::writeAt(catalog, catalogWith(entries, "file://" + QFile::encodeName(bare)));
+        Options o;
+        o.catalog = catalog;
+        o.pluginDir = d.path() + u"/plugins"_s;
+        o.cacheDir = d.path() + u"/cache"_s;
+        o.lang = u"en"_s;
+        QDir().mkpath(o.cacheDir);
+        I18n i18n;
+        auto fetch = [&](const QString &id, QString *errText = nullptr) {
+            QString outText, e;
+            QTextStream out(&outText), err(&e);
+            const int rc = run({ u"fetch"_s, id }, o, i18n, out, err);
+            out.flush();
+            err.flush();
+            if (errText) *errText = e;
+            return std::pair{ rc, outText };
+        };
+        QString e;
+        auto [rc, text] = fetch(u"HP/x-fan"_s, &e);
+        QVERIFY2(rc == 0, qPrintable(e));
+        QCOMPARE(text.toUtf8(), fan);                          // the file, only that
+        QVERIFY2(e.contains(u"Downloading HP/x-fan"_s), qPrintable(e));
+        QVERIFY(!QDir(o.cacheDir + u"/HP-x-fan-fetch"_s).exists());   // (cleaned up)
+        QCOMPARE(fetch(u"HP/kbd"_s, &e).first, 1);             // not a fan plugin
+        QVERIFY2(e.contains(u"only fan plugins go to the fan helper"_s), qPrintable(e));
+        QCOMPARE(fetch(u"HP/cpp"_s, &e).first, 1);             // built: never for the helper
+        QVERIFY2(e.contains(u"isn't a JSON plugin"_s), qPrintable(e));
+        QCOMPARE(fetch(u"HP/bad"_s, &e).first, 1);
+        QVERIFY2(e.contains(u"isn't a valid JSON plugin"_s), qPrintable(e));
+        QCOMPARE(fetch(u"HP/none"_s, &e).first, 2);
+        QVERIFY(fetch(u"HP/bad"_s).second.isEmpty());
     }
 };
 

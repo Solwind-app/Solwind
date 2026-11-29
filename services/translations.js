@@ -386,6 +386,8 @@ var dict = {
         "The fan helper doesn't write the fans of %1: %2": "Fan yardımcısı %1 fanlarına yazmıyor: %2",
         "At the temperature limit the fan helper writes only 100 %": "Sıcaklık sınırında fan yardımcısı sadece %100 yazar",
         "The fan helper didn't take it: %1": "Fan yardımcısı bunu almadı: %1",
+        "%1 isn't a JSON plugin (the fan helper takes only those): its folder has no %2": "%1 bir JSON eklentisi değil (fan yardımcısı sadece onları alır): klasöründe %2 yok",
+        "%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)": "%1 bir fan eklentisi değil: fan yardımcısına sadece fan eklentileri gider (solwind plugin install %1)",
         "  takes %1 (driver %2)": "  %1 ışığını alıyor (sürücü %2)",
         "\"driver\": only lights of %1. Another laptop's keyboard of the same driver may need other values": "\"driver\": sadece %1 ışıkları. Aynı sürücülü başka bir laptopun klavyesi başka değerler isteyebilir",
         "\"tested\" and \"effectsTested\" are empty: the colour and brightness are written, but the window says it isn't tested, and software effects (breathing, colour cycle: many writes a second) don't run. Add the driver to them after watching it work": "\"tested\" ve \"effectsTested\" boş: renk ve parlaklık yazılır ama pencere test edilmedi der, ve yazılım efektleri (nefes, renk geçişi: saniyede çok yazma) çalışmaz. Çalıştığını gördükten sonra sürücüyü bunlara ekle",

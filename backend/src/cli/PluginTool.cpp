@@ -211,6 +211,9 @@ public:
     int remove(const QString &id);
     int setEnabled(const QString &id, bool on);
     int setTesting(const QString &id, bool on, bool yes);
+    // A JSON fan plugin of the catalog, downloaded at its commit and checked, its text written to `to` (for the fan
+    // helper: solwind helper install <Brand>/<name>); everything else said on err
+    int fetchJson(const QString &id, QTextStream &to);
 
 private:
     const Options &o;
@@ -538,6 +541,39 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
     return 0;
 }
 
+int Runner::fetchJson(const QString &id, QTextStream &to)
+{
+    if (!notRoot()) return 1;
+    if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (!loadCatalog()) return 1;
+    const Entry *e = catalog.find(id);
+    if (!e) { err << t(u"%1 isn't in the catalog (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (e->kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
+    QLockFile lk(o.cacheDir + u"/lock"_s);
+    if (!lock(lk)) return 1;
+    const QString work = o.cacheDir + u'/' + QString(id).replace(u'/', u'-') + u"-fetch"_s;
+    QDir(work).removeRecursively();
+    if (!QDir().mkpath(work)) return fail(t(u"Can't make %1"_s).arg(work));
+    log = work + u"/log.txt"_s;
+    const QString src = fetch(*e, work);
+    if (src.isEmpty()) return 1;
+    // Only a JSON plugin: nothing of it is built, nothing runs (the helper loads no code)
+    const QString file = src + u'/' + id.section(u'/', 1) + u".plugin.json"_s;
+    if (QFileInfo::exists(src + u"/CMakeLists.txt"_s) || !QFileInfo::exists(file) || QFileInfo(file).isSymLink())
+        return fail(t(u"%1 isn't a JSON plugin (the fan helper takes only those): its folder has no %2"_s).arg(id, QFileInfo(file).fileName()));
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly)) return fail(t(u"Can't read %1"_s).arg(file));
+    const QByteArray text = f.read(256 * 1024 + 1);
+    QString why;
+    const auto j = text.size() <= 256 * 1024 ? JsonPlugin::parse(text, id, &why) : nullptr;
+    if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why.isEmpty() ? u"bigger than 256 KiB"_s : why));
+    if (j->meta().kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
+    to << QString::fromUtf8(text);
+    to.flush();
+    QDir(work).removeRecursively();
+    return 0;
+}
+
 int Runner::update(const QStringList &ids)
 {
     if (!notRoot() || !loadCatalog()) return 1;
@@ -676,6 +712,11 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
         return probe::runProbe(paths, rest[1], options.lang, i18n, out, err);
     if (cmd == u"check"_s && rest.size() == 1)
         return probe::runCheck(paths, rest[0], PluginLoader::helperFolder(), options.lang, i18n, out, err);
+    if (cmd == u"fetch"_s && rest.size() == 1) {
+        // (what it says goes to err: out is the plugin's text only)
+        Runner quiet(options, i18n, err, err);
+        return quiet.fetchJson(rest[0], out);
+    }
     if (cmd == u"list"_s && rest.isEmpty()) return r.list(false);
     if (cmd == u"list"_s && rest == QStringList{ u"--json"_s }) return r.list(true);
     if (cmd == u"install"_s && rest.size() == 1) return r.install(rest[0], QString());

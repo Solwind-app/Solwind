@@ -92,8 +92,9 @@ Kullanım: solwind [komut]
   plugin check <dosya>
                      JSON eklentisini Solwind'in okuduğu gibi kontrol et ve bu laptopta ne bulduğunu göster
   helper allow | deny Fan yardımcısı (solwind-helper, root): kullanıcının fan hızı yazmasına izin ver / izni kaldır
-  helper install <dosya>
-                     JSON fan eklentisini fan yardımcısı için kur (/etc/solwind/plugins; kontrol edilir, derlenmez)
+  helper install <dosya | Marka/ad>
+                     JSON fan eklentisini fan yardımcısı için kur (/etc/solwind/plugins; kontrol edilir, derlenmez);
+                     ad: Solwind'le gelen ya da katalogdaki (senin olarak indirilir)
   helper remove <ad> Fan yardımcısının eklentisini kaldır
   helper test <ad> [off]
                      Fan yardımcısının test edilmemiş eklentisini 2 saat dene (fanlara yazar); off bitirir
@@ -147,8 +148,9 @@ Usage: solwind [command]
   plugin check <file>
                      Check a JSON plugin the way Solwind reads it, and show what it finds on this laptop
   helper allow | deny The fan helper (solwind-helper, root): let your user write fan speeds / take that back
-  helper install <file>
-                     Install a JSON fan plugin for the fan helper (/etc/solwind/plugins; checked, nothing is built)
+  helper install <file | Brand/name>
+                     Install a JSON fan plugin for the fan helper (/etc/solwind/plugins; checked, nothing is built);
+                     a name: one that comes with Solwind or one of the catalog (downloaded as you)
   helper remove <name>
                      Remove a plugin of the fan helper
   helper test <name> [off]
@@ -438,16 +440,24 @@ case "${1:-}" in
                     done; exit 0' sh "$h" "$2" "$uid" ;;
             install)
                 [ $# = 3 ] || usage_error "Usage: solwind helper install <file.plugin.json | Brand/name>" "Kullanım: solwind helper install <dosya.plugin.json | Marka/ad>"
-                # A file, or the name of a JSON plugin that comes with Solwind (docs/examples/plugins)
+                # A file; else the name of a JSON plugin that comes with Solwind (docs/examples/plugins); else one of the
+                # catalog, downloaded as you at the catalog's commit and checked (solwind-plugin fetch)
                 f=$3
-                case "$f" in */*.plugin.json|*.plugin.json) ;; *)
-                    case "$f" in */*) [ -f "$dir/docs/examples/plugins/$f.plugin.json" ] && f=$dir/docs/examples/plugins/$f.plugin.json ;; esac ;;
+                case "$f" in *.plugin.json) ;; */*)
+                    if [ -f "$dir/docs/examples/plugins/$f.plugin.json" ]; then
+                        f=$dir/docs/examples/plugins/$f.plugin.json
+                    else
+                        tmp=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/solwind-fetch.XXXXXX") || exit 1
+                        trap 'rm -f "$tmp"' EXIT
+                        SOLWIND_LANG=$lang "$lib/solwind-plugin" --catalog "$dir/plugin-catalog.json" fetch "$3" > "$tmp" || exit $?
+                        f=$tmp
+                    fi ;;
                 esac
                 [ -f "$f" ] || { err "solwind: no such file or plugin: $3" "solwind: böyle bir dosya ya da eklenti yok: $3"; exit 1; }
-                t "Checks the JSON fan plugin $f and copies it for the fan helper into /etc/solwind/plugins (nothing is built)." \
-                  "JSON fan eklentisi $f kontrol edilip fan yardımcısı için /etc/solwind/plugins içine kopyalanır (hiçbir şey derlenmez)."
-                # (its text on stdin: root never opens a path you chose)
-                exec pkexec "$h" --install < "$f" ;;
+                t "Checks the JSON fan plugin $3 and copies it for the fan helper into /etc/solwind/plugins (nothing is built)." \
+                  "JSON fan eklentisi $3 kontrol edilip fan yardımcısı için /etc/solwind/plugins içine kopyalanır (hiçbir şey derlenmez)."
+                # (its text on stdin: root never opens a path you chose; not exec: the downloaded copy is removed after)
+                pkexec "$h" --install < "$f" ;;
             remove)
                 [ $# = 3 ] || usage_error "Usage: solwind helper remove <Brand>/<name>" "Kullanım: solwind helper remove <Marka>/<ad>"
                 exec pkexec "$h" --remove "$3" ;;
