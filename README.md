@@ -132,9 +132,10 @@ sudo systemctl disable nbfc_service
 sudo systemctl enable --now solwind-helper.socket
 solwind helper allow                   # lets your user write the fan speed through the helper
 solwind helper install HP/hp-wmi-fan
-solwind helper test HP/hp-wmi-fan      # not marked tested yet: 2 hours of writing while you watch the fans
 solwind
 ```
+
+It is marked tested on one board, 8BBD (with the module patched for it, as it isn't on the module's list). On another board it is untested: `solwind helper test HP/hp-wmi-fan` lets it write for 2 hours while you watch the fans.
 
 - The driver has one mode for both fans: a fan on Auto next to a Fixed or Curve one runs at that fan's speed.
 - The lowest speed is about 2000 RPM. Only automatic control stops the fans.

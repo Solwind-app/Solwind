@@ -147,7 +147,8 @@ with the defaults". `limit` above 95 uses 95 and logs it; no `limit` uses 95.
 `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX`, `NoNewPrivileges=yes`,
 `CapabilityBoundingSet=` with what it really needs: measured with `systemd-run` before it is written down, not guessed.
 Not `ProtectKernelTunables=yes`: it makes `/sys` read-only **[checked: systemd.exec(5)]**. The `systemd-analyze
-security` score goes here once measured.
+security` score: 7.5 ("exposed") with the first set; 1.5 ("OK", `--offline`) with the set now in the unit, which has no
+capabilities at all (`CapabilityBoundingSet=`). `MemoryDenyWriteExecute=yes` is left out (PCRE2's JIT in Qt not checked).
 
 ## solwindd's side
 
