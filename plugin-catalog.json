@@ -13,16 +13,16 @@
         {
             "id": "HP/hp-wmi-fan",
             "kind": "fan",
-            "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, without NBFC",
+            "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, without NBFC (the C++ one reads only since the fan helper: solwind helper install HP/hp-wmi-fan writes)",
             "tested": "HP Victus 16-r0xxx (8BBD, driver patched for the board)",
-            "commit": "e6f828c07f31399592cd07e14749fe2ba0ed05aa",
+            "commit": "cbb9db209877deaa807bdf784c4798634b75a958",
             "fits": { "paths": ["/sys/devices/platform/hp-wmi/hwmon"], "vendors": ["HP"] }
         },
         {
             "id": "MSI/msi-fan",
             "kind": "fan",
             "description": "MSI fans: speeds through msi-wmi-platform's fan curves where the kernel has them, else readings and max fan through msi-ec",
-            "commit": "e6f828c07f31399592cd07e14749fe2ba0ed05aa",
+            "commit": "cbb9db209877deaa807bdf784c4798634b75a958",
             "fits": { "vendors": ["Micro-Star"] }
         },
         {
