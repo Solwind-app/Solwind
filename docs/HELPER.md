@@ -2,7 +2,7 @@
 
 `solwind-helper` is the only Solwind process that writes fan files. It is a small root service, started by systemd
 when solwindd first connects to its socket. solwindd (your user) tells it the speeds; the helper keeps its own rules
-whatever it is told. Clients never talk to it: they talk to solwindd over D-Bus ([BACKEND.md](BACKEND.md)).
+whatever it is told. Clients never talk to it: they talk to solwindd over D-Bus ([WRITING-A-UI.md](WRITING-A-UI.md)).
 
 NBFC is not involved: it has its own root service. Keyboard lights are written by solwindd after a udev rule
 (**Grant permission**), not by the helper.

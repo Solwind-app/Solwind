@@ -1,6 +1,6 @@
 # solwindd's D-Bus interface
 
-The reference. How to write a client is [BACKEND.md](BACKEND.md).
+The reference. How to write a client is [WRITING-A-UI.md](WRITING-A-UI.md).
 
 - **Bus and name:** session bus, `solwind.Daemon`. Not D-Bus activated: `solwind start` starts it; watch
   `NameOwnerChanged`.

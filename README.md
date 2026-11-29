@@ -47,7 +47,7 @@ Solwind is a background service, **solwindd**, that drives your laptop's fans an
 
 | You want to | Read |
 |---|---|
-| write your own UI, widget or script on top of Solwind | [docs/BACKEND.md](docs/BACKEND.md), with examples in Python, C++ and QML |
+| write your own UI, widget or script on top of Solwind | [docs/WRITING-A-UI.md](docs/WRITING-A-UI.md), with examples in Python, C++ and QML |
 | look up a D-Bus property or method | [docs/DBUS.md](docs/DBUS.md) |
 | add support for your laptop (usually a JSON file, no code) | [docs/PLUGINS.md](docs/PLUGINS.md) |
 | know what the root fan helper does and allows | [docs/HELPER.md](docs/HELPER.md) |
