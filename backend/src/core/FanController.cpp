@@ -75,8 +75,9 @@ void FanController::refreshIds()
         return r.target.has_value() || r.releasing.has_value();
     });
     if (boosting()) {                                     // (nothing would be written for it any more)
+        // (not boostEnded: its notice says the fans went back to their settings; they go to automatic)
+        std::fprintf(stderr, "solwindd: max fan off: the fan ids can't be used\n");
         m_boostUntil = 0;
-        emit boostEnded();
     }
     if (owned) handBackAll();
 }
@@ -108,9 +109,17 @@ void FanController::fullIfHot(int i, qint64 t)
     else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
     else noTempLong = t - *r.noTempSince >= noTempMs;
     if (!(std::isfinite(H) && H >= m_safety) && !noTempLong) return;
+    // Only once the hand-back is seen not to take: a read that started after it was asked still shows the fan manual
+    // (or the tries are over)
+    if (r.releasing && m_plugin.statusSeq() <= r.releasing->seq) return;
     if (r.lastSent == 100) return;
     r.lastSent = 100;
-    m_plugin.setPercent(i, 100, nullptr);                 // (trusted: checked by the caller)
+    const QString key = keyOf(i);
+    m_plugin.setPercent(i, 100, [this, key](bool ok, const QString &) {   // (trusted: checked by the caller)
+        if (ok) return;
+        const auto it = m_fans.find(key);
+        if (it != m_fans.end() && it->lastSent == 100) it->lastSent.reset();   // tried again on the next round
+    });
 }
 
 int FanController::indexOf(const QString &key) const
@@ -255,8 +264,8 @@ void FanController::control()
     // that stays manual while hot gets 100 %
     if (!m_idProblem.isEmpty()) {
         for (int i = 0; i < m_plugin.fans().size(); ++i) {
+            fullIfHot(i, t);                              // (first: against the hand-back asked before this read)
             checkRelease(i, t);
-            fullIfHot(i, t);
         }
         return;
     }

@@ -6,6 +6,8 @@
 #include "plugins/FanPlugin.h"
 #include "plugins/FanService.h"
 
+#include <utility>
+
 #include <QStringList>
 
 class FakePlugin : public FanPlugin
@@ -120,14 +122,22 @@ public:
         if (commands.isEmpty()) return;
         Command c = commands.takeFirst();
         if (ok) {
-            const QStringList w = c.what.split(u' ');
-            if (w[0] == u"spd") { Fan &f = fanList[w[1].toInt()]; f.autoControl = false; f.target = w[2].toDouble(); }
-            else if (w[0] == u"auto" || w[0] == u"release") {
-                for (int i = 0; i < fanList.size(); ++i)
-                    if (w[0] == u"release" || w[1] == u"all" || w[1].toInt() == i) { fanList[i].autoControl = true; fanList[i].target = 30; }
-            }
+            if (listOnRead) taken << c.what;               // (the list shows it only after the next read)
+            else take(c.what);
         }
         if (c.done) c.done(ok, error);
+    }
+    // like a real plugin, the fan list changes only when the driver is read again (NBFC)
+    bool listOnRead = false;
+    QStringList taken;
+    void take(const QString &what)
+    {
+        const QStringList w = what.split(u' ');
+        if (w[0] == u"spd") { Fan &f = fanList[w[1].toInt()]; f.autoControl = false; f.target = w[2].toDouble(); }
+        else if (w[0] == u"auto" || w[0] == u"release") {
+            for (int i = 0; i < fanList.size(); ++i)
+                if (w[0] == u"release" || w[1] == u"all" || w[1].toInt() == i) { fanList[i].autoControl = true; fanList[i].target = 30; }
+        }
     }
     void finishAll(bool ok = true) { while (!commands.isEmpty()) finishOne(ok); }
     QStringList pending() const
@@ -138,6 +148,10 @@ public:
     }
 
     // A status read: starts (pollSeq) and finishes (statusSeq); the caller runs the controller after it
-    void read() { reads = ++polls; }
+    void read()
+    {
+        reads = ++polls;
+        for (const QString &w : std::exchange(taken, {})) take(w);
+    }
     void readStartedBefore() { ++polls; }          // a read that started now and finishes later
 };

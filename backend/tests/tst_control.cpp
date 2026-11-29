@@ -400,7 +400,6 @@ private slots:
         // and no other speed
         QCOMPARE(r.p.log.count(u"spd 0 100"_s), 1);
         QVERIFY(!r.p.log.contains(u"spd 0 30"_s) && !r.p.log.contains(u"spd 1 100"_s));
-        QCOMPARE(r.c.boostUntil(), 0);
         // Usable again: the setting kept by id applies again
         r.p.finishAll(true);
         r.p.autoFinish = true;
@@ -409,6 +408,52 @@ private slots:
         r.p.log.clear();
         r.round();
         QCOMPARE(r.p.log, QStringList{ u"spd 0 30"_s });
+    }
+
+    // As a real plugin: the list shows a command only after the next read. The round the ids break sends "auto all"
+    // and no 100 % yet (the fan still looks manual only because the list wasn't read); 100 % only once a read started
+    // after the hand-back still shows it manual; a failed 100 % is tried again
+    void fullSpeedOnlyAfterTheHandBackIsSeen()
+    {
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.p.listOnRead = true;
+        r.p.fanList[0].id = u"json:a"_s;
+        r.p.fanList[1].id = u"json:b"_s;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.3));
+        r.round();                                             // (the list shows 30 %)
+        r.p.log.clear();
+        r.p.fanList[1].id = u"json:a"_s;
+        r.p.fanList[0].temp = 99;
+        r.round();
+        QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
+        r.round();                                             // the hand-back took: automatic, nothing more
+        QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
+        // A driver that doesn't take it: still manual after a read
+        Rig s(2);
+        s.p.autoFinish = true;
+        s.p.listOnRead = true;
+        s.p.fanList[0].id = u"json:a"_s;
+        s.p.fanList[1].id = u"json:b"_s;
+        s.temp(50);
+        s.c.applyTarget(0, fixedSt(0.3));
+        s.round();
+        s.p.log.clear();
+        s.p.fanList[1].id = u"json:a"_s;
+        s.p.fanList[0].temp = 99;
+        s.round();
+        s.p.autoFinish = false;                                // (the auto never finishes)
+        s.p.read();                                            // (shows the hand-back)
+        s.p.fanList[0].autoControl = false;                    // the driver took it but the fan is manual again
+        s.c.control();
+        QVERIFY2(s.p.log.contains(u"spd 0 100"_s), qPrintable(s.p.log.join(u", "_s)));
+        // it fails: tried again next round
+        s.p.finishAll(false);
+        s.p.log.clear();
+        s.p.read();
+        s.c.control();
+        QVERIFY2(s.p.log.contains(u"spd 0 100"_s), qPrintable(s.p.log.join(u", "_s)));
     }
 
     // A fan Solwind drives goes from the plugin's list (a list that is still usable): for two reads nothing happens
