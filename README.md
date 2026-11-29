@@ -41,6 +41,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. Pick your
 | Laptop | Fans | Keyboard | Tested |
 |---|---|---|---|
 | Any laptop with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Yes, on my HP |
+| Acer Aspire E5-573G | `NBFC/nbfc` with the `Acer Aspire E5-575G` config (there's none of its own) | | Yes, on my old Acer: readings, max fan, a curve, quit and a crash hand the fans back |
 | HP Victus / OMEN, single-zone RGB | `NBFC/nbfc`, or `HP/hp-wmi-fan` (JSON, through the fan helper) | `HP/hp-wmi-keyboard`: color, brightness, effects | Yes, on my HP (board 8BBD) |
 | HP Victus / OMEN, four-zone RGB | `NBFC/nbfc` or `HP/hp-wmi-fan` | `HP/hp-wmi-keyboard-zones` or `HP/hp-wmi-rgb-zones` (older module): one color on all zones | Keyboard no |
 | MSI, single color | `MSI/msi-fan` (readings only for now) | `MSI/msi-ec-keyboard`: brightness | No |
@@ -115,6 +116,14 @@ sudo nbfc restart && sudo systemctl enable nbfc_service
 
 If no config fits, don't force one. Configs using ACPI methods also need `acpi_call` (`acpi_call-dkms` on Arch).
 
+**No config for your exact model?** `nbfc config -r` only suggests; it doesn't know your laptop's embedded controller. A config of a sibling model often fits, but check it before letting it write:
+
+1. Compare the candidates' files (`/usr/share/nbfc/configs/<name>.json`): a sibling that really fits uses the same registers (`ReadRegister`, `WriteRegister`, the `RegisterWriteConfigurations`) and the same speed range. Two models with similar names can differ there.
+2. `sudo nbfc config -s "<candidate>"` and `sudo nbfc restart --read-only`: it only reads. Put the laptop under load (a long build, a stress test) and watch `nbfc status -a`: the fan speed must rise with the temperature and fall again after. If it stays flat or jumps around without the temperature, it's the wrong one.
+3. Only then without `--read-only`, plugged in, watching the temperature: `solwind boost 3` (the fans must speed up), then `solwind quit` (they must go back to automatic).
+
+That's how I found the one for my old Acer below.
+
 ### HP keyboard lights
 
 These need the extra module [hp-wmi-fan-and-backlight-control](https://github.com/TUXOV/hp-wmi-fan-and-backlight-control), the official kernel doesn't support them yet. Remove older copies of it first (`dkms status`).
@@ -182,12 +191,13 @@ It's only used when no plugin takes a keyboard light of the kernel. If nothing a
 
 ## Usage
 
-Closing the window doesn't stop solwindd, it keeps controlling the fans. Quit with **Quit** in Settings, the tray menu or `solwind quit`: the fans go back to automatic and the keyboard stays on its color.
+Without the window (no Quickshell or Caelestia), start it with `solwind start`; everything below works from the terminal. Closing the window doesn't stop solwindd, it keeps controlling the fans. Quit with **Quit** in Settings, the tray menu or `solwind quit`: the fans go back to automatic and the keyboard stays on its color.
 
 ```sh
 solwind status              # fans, temperatures, active profile
 solwind profile quiet       # apply a profile (no name: show the active one)
 solwind boost 15            # max fan for 15 minutes (on / off)
+solwind fan 1 fixed 40      # one fan: auto, fixed <%>, curve 45:20 60:50 80:100 (all: every fan; all off)
 solwind kbd color "#ff0000" # also: brightness, effect, source, speed, range, info
 solwind log -f              # follow solwindd's log
 solwind --help              # everything; solwind help kbd for one command

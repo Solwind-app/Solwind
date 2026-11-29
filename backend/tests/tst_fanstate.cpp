@@ -53,6 +53,26 @@ class TstFanState : public QObject
 {
     Q_OBJECT
 private slots:
+    // solwind status: whose service (NBFC by name, else the fan driver), the CPU from Solwind's own reading when the
+    // driver gives none, max fan on every fan's line
+    void statusText()
+    {
+        Rig r;
+        r.p.driverTemp = std::numeric_limits<double>::quiet_NaN();     // (NBFC stopped: no temperature of its own)
+        QString t = r.s.statusText(std::numeric_limits<double>::quiet_NaN(), 61.0);
+        QVERIFY2(t.startsWith(u"NBFC service: running"_s) && t.contains(u"CPU: 61.0°C"_s), qPrintable(t));
+        r.p.driverTemp = 55;
+        t = r.s.statusText(std::numeric_limits<double>::quiet_NaN(), 61.0);
+        QVERIFY2(t.contains(u"CPU: 55.0°C"_s), qPrintable(t));          // (the driver's, when it has one)
+        r.p.hasService = false;
+        r.p.isRunning = false;
+        t = r.s.statusText(std::numeric_limits<double>::quiet_NaN());
+        QVERIFY2(t.startsWith(u"Fan driver: not found"_s), qPrintable(t));
+        r.p.isRunning = true;
+        QVERIFY(r.c.setBoost(-1));
+        t = r.s.statusText(std::numeric_limits<double>::quiet_NaN());
+        QVERIFY2(t.contains(u"Fan 1 (Fan 1): Max fan"_s) && t.contains(u"Fan 2 (Fan 2): Max fan"_s), qPrintable(t));
+    }
     void initTestCase() { qputenv("LANG", "en_US.UTF-8"); }
 
     // ---------- restoring the saved settings ----------

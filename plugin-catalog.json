@@ -6,7 +6,7 @@
             "id": "NBFC/nbfc",
             "kind": "fan",
             "description": "Fans through NBFC-Linux (nbfc set); its service and laptop configs",
-            "tested": "HP Victus 16-r0xxx",
+            "tested": "HP Victus 16-r0xxx; Acer Aspire E5-573G (its E5-575G config)",
             "commit": "e6f828c07f31399592cd07e14749fe2ba0ed05aa",
             "fits": { "programs": ["nbfc"] }
         },

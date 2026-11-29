@@ -301,7 +301,7 @@ VariantMapList FansApi::History() const
     return out;
 }
 
-QString FansApi::StatusText() const { return m_state.statusText(m_sensors.state().gpu()); }
+QString FansApi::StatusText() const { return m_state.statusText(m_sensors.state().gpu(), m_sensors.state().cpu()); }
 QString FansApi::ProfileList() const { return m_state.profileList(); }
 
 // (the terminal's texts: solwind profile, solwind boost)

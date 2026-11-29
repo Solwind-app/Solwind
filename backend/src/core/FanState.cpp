@@ -300,16 +300,21 @@ QString FanState::profileList() const
 
 // The fan lines are formatted in one pass: a chained .arg() would make the Turkish "%%5" a placeholder again
 // when a value before it is 0 or 1, and the speeds would come out wrong
-QString FanState::statusText(double gpu) const
+QString FanState::statusText(double gpu, double cpu) const
 {
     const QStringList modes{ m_i18n.t(u"Auto"_s), m_i18n.t(u"Fixed"_s), m_i18n.t(u"Curve"_s) };
     const auto mode = [&](int m) { return m >= 0 && m < modes.size() ? modes[m] : u"undefined"_s; };   // (modes[m])
     if (m_plugin.id().isEmpty()) return m_plugin.blockedReason();   // (no fan plugin installed: NoFanPlugin says so)
     const QString active = activeName();
-    const double t = m_plugin.temp();
+    // (the fan driver's temperature; with none - NBFC stopped - Solwind's own CPU reading)
+    const double t = std::isfinite(m_plugin.temp()) ? m_plugin.temp() : cpu;
+    // Whose state: the service by its name (NBFC), else the fan driver; never mistaken for Solwind's own
+    const QString driver = m_plugin.driverName();
+    const QString state = driver.isEmpty()
+        ? m_i18n.t(u"Fan driver: %1"_s).arg(m_plugin.running() ? m_i18n.t(u"found"_s) : m_i18n.t(u"not found"_s))
+        : m_i18n.t(u"%1 service: %2"_s).arg(driver, m_plugin.running() ? m_i18n.t(u"running"_s) : m_i18n.t(u"stopped"_s));
     QStringList lines{
-        m_i18n.t(u"Service: %1"_s).arg(m_plugin.running() ? m_i18n.t(u"running"_s) : m_i18n.t(u"stopped"_s))
-            + (m_plugin.readOnly() ? u" ("_s + m_i18n.t(u"read-only"_s) + u")"_s : QString()),
+        state + (m_plugin.readOnly() ? u" ("_s + m_i18n.t(u"read-only"_s) + u")"_s : QString()),
         u"Config: "_s + (m_plugin.configId().isEmpty() ? u"-"_s : m_plugin.configId()),
         m_i18n.t(u"Profile: %1"_s).arg(active.isEmpty() ? m_i18n.t(u"custom settings"_s) : active),
         // (Number.toFixed)
@@ -322,8 +327,9 @@ QString FanState::statusText(double gpu) const
     for (qsizetype i = 0; i < fans.size(); ++i) {
         const FanPlugin::Fan &f = fans[i];
         const int m = m_globalOn ? m_globalSt.mode : (i < m_fanSt.size() ? m_fanSt[i].mode : 0);
+        // (max fan rules every fan while it is on, whatever its setting)
         lines << m_i18n.t(u"Fan %1 (%2): %3 · driver %4 · current %5% · target %6%"_s)
-                     .arg(QString::number(i + 1), f.name, mode(m),
+                     .arg(QString::number(i + 1), f.name, m_control.boosting() ? m_i18n.t(u"Max fan"_s) : mode(m),
                           f.autoControl ? m_i18n.t(u"auto"_s) : m_i18n.t(u"manual"_s),
                           js::toString(QJsonValue(js::round(f.current))), js::toString(QJsonValue(js::round(f.target))));
     }

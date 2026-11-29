@@ -1,5 +1,7 @@
 #pragma once
 
+#include <limits>
+
 #include "Settings.h"
 
 #include <QObject>
@@ -74,8 +76,9 @@ public:
     // By any name it answers to (UI, terminal, tray); fromClient: a terminal / keybind, notified if notify.profile
     Result applyByName(const QString &name, bool fromClient);
     QString profileList() const;
-    // `solwind status` (statusText); gpu: the discrete GPU's temperature, NaN if none
-    QString statusText(double gpu) const;
+    // `solwind status` (statusText); gpu: the discrete GPU's temperature, NaN if none; cpu: Solwind's own CPU reading,
+    // shown when the fan driver gives none (NBFC stopped)
+    QString statusText(double gpu, double cpu = std::numeric_limits<double>::quiet_NaN()) const;
     // SaveProfile from a client: name trimmed, 1..32 characters, not a built-in's; "" = saved, else why not
     QString saveProfile(const QString &name);
     QString removeProfile(const QString &name);                 // "" = removed (built-ins can't be)

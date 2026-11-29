@@ -67,6 +67,9 @@ Kullanım: solwind [komut]
   status             Fanlar, sıcaklıklar, aktif profil
   profiles           Profilleri listele (* = aktif)
   profile [ad]       Profil uygula (büyük/küçük harf fark etmez); adsız: aktif profili göster
+  fan <n|all> auto | fixed <%> | curve <°C:%>... [--source cpu|gpu|max]
+                     Bir fanın ayarı (n: 1'den, status'taki gibi) ya da all ile Genel ayar (bütün fanlar);
+                     verilmeyen kısımlar kalır (ör. fixed derken kayıtlı eğri silinmez). fan all off: Genel ayar kapalı
   boost [dk|on|off]  Maksimum fan: dakika, on = süresiz, off (ya da 0) = kapat; boşsa: durumu göster
   kbd                Klavye ışığı durumu
   kbd info           Klavye algılama raporu (laptop, sürücü, ışık, izin, destek)
@@ -119,6 +122,9 @@ Usage: solwind [command]
   status             Fans, temperatures, active profile
   profiles           List profiles (* = active)
   profile [name]     Apply a profile (case-insensitive); without a name: show the active profile
+  fan <n|all> auto | fixed <%> | curve <°C:%>... [--source cpu|gpu|max]
+                     One fan's setting (n from 1, as status shows them), or with all the Global one (every fan);
+                     what isn't given stays (fixed keeps the saved curve). fan all off: the Global setting off
   boost [min|on|off] Max fan: minutes, on = until turned off, off (or 0) = turn off; without one: show its state
   kbd                Keyboard light status
   kbd info           Keyboard detection report (laptop, driver, light, permission, support)
@@ -182,15 +188,23 @@ is_int() { case "$1" in ""|-|*[!0-9-]*|?*-*) return 1 ;; esac; }
 # ---------- the background service (solwindd) ----------
 # (only "nobody holds the name" (4) is down: a busy or refusing solwindd still runs, and starting another would fail)
 up() { "$daemon" --get daemon Version >/dev/null 2>&1; [ $? != 4 ]; }
+# (without Quickshell there is no window: then `solwind start`)
+not_running() {
+    if [ -n "${qs_missing:-}" ]; then
+        err "solwind: Solwind isn't running (to start it: solwind start)" "solwind: Solwind çalışmıyor (başlatmak için: solwind start)"
+    else
+        err "solwind: Solwind isn't running (to start it: solwind)" "solwind: Solwind çalışmıyor (başlatmak için: solwind)"
+    fi
+}
 need_up() {
-    up || { err "solwind: Solwind isn't running (to start it: solwind)" "solwind: Solwind çalışmıyor (başlatmak için: solwind)"; exit 4; }
+    up || { not_running; exit 4; }
 }
 # A method of solwindd (solwindd --call): its answer to stdout, its refusal to stderr; the exit code says which
 # (0 done, 1 refused, 2 wrong argument, 4 not running)
 dcall() {
     "$daemon" --call "$@"
     rc=$?
-    [ $rc != 4 ] || err "solwind: Solwind isn't running (to start it: solwind)" "solwind: Solwind çalışmıyor (başlatmak için: solwind)"
+    [ $rc != 4 ] || not_running
     return $rc
 }
 # The installed service runs this copy's solwindd
@@ -328,8 +342,12 @@ case "${1:-}" in
         exit ${start_failed:-0} ;;
     --background)
         # The tray icon (solwind-tray.service): the window app without a window; it ends by itself when the tray is
-        # off. Already running (a window opened before): nothing to do.
-        need_qs
+        # off. Already running (a window opened before): nothing to do. No Quickshell: no tray icon, and nothing to
+        # restart (exit 0: the unit isn't left failed, its log not filled every 3 s)
+        if [ -n "${qs_missing:-}" ]; then
+            err "solwind: no tray icon: quickshell (qs) is not installed" "solwind: tepsi simgesi yok: quickshell (qs) kurulu değil"
+            exit 0
+        fi
         if ui_running; then
             err "solwind: the window app is already running" "solwind: pencere uygulaması zaten çalışıyor"
             exit 3
@@ -337,13 +355,23 @@ case "${1:-}" in
         exec env SOLWIND_BACKGROUND=1 QML_IMPORT_PATH="$lib/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" SOLWIND_LIB="$lib" SOLWIND_SELF="$self" \
             qs -p "$dir" -n ;;
     start)
-        # The background service alone (a backend for another program, or no Quickshell); already running: nothing
+        # The background service alone (a backend for another program, or no Quickshell). Already running: said, exit 3
+        # (as the help says); started: said
+        if up; then
+            err "solwind: Solwind is already running" "solwind: Solwind zaten çalışıyor"
+            exit 3
+        fi
         start_daemon
+        [ -n "${start_failed:-}" ] || t "Solwind started" "Solwind başladı"
         exit ${start_failed:-0} ;;
     restart)
-        # (after installing or changing a plugin: they are loaded when solwindd starts)
-        "$self" quit || exit $?
+        # (after installing or changing a plugin: they are loaded when solwindd starts.) Not running yet (the first
+        # time): it just starts, without "isn't running" first
+        if up || ui_running; then
+            "$self" quit || exit $?
+        fi
         start_daemon
+        [ -n "${start_failed:-}" ] || t "Solwind started" "Solwind başladı"
         exit ${start_failed:-0} ;;
     hide|toggle)
         need_qs
@@ -367,6 +395,43 @@ case "${1:-}" in
         need_up; dcall fans StatusText ;;
     profiles)
         need_up; dcall fans ProfileList ;;
+    fan)
+        # One fan's setting, or the Global one (solwindd --fan: what it is now, changed only as given)
+        case "$#:${2:-}:${3:-}" in
+            3:all:off) ;;
+            *) [ $# -ge 3 ] || { usage_for fan >&2; exit 2; } ;;
+        esac
+        need_up
+        shift
+        fanerr=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/solwind-fan.XXXXXX") || exit 1
+        said=$("$daemon" --fan "$@" 2>"$fanerr")
+        rc=$?
+        if [ $rc = 0 ]; then
+            what=${said#*: }
+            case "$1:$what" in
+                all:off|"all:all off") t "Global setting off: every fan follows its own setting" "Genel ayar kapalı: her fan kendi ayarını izler" ;;
+                *)
+                    case "$what" in
+                        auto) tr_what=$(t "automatic" "otomatik") ;;
+                        "fixed "*) p=${what#fixed }; p=${p% %}; tr_what=$(t "fixed $p%" "sabit %$p") ;;
+                        curve*) tr_what=$(t "curve${what#curve}" "eğri${what#curve}") ;;
+                        *) tr_what=$what ;;
+                    esac
+                    case "$tr_what" in *"(source "*) tr_what=$(printf '%s' "$tr_what" | sed "s/(source /($(t "source" "kaynak") /") ;; esac
+                    if [ "$1" = all ]; then t "Global setting (every fan): $tr_what" "Genel ayar (bütün fanlar): $tr_what"
+                    else t "Fan $1: $tr_what" "Fan $1: $tr_what"; fi ;;
+            esac
+            if [ "$(cat "$fanerr")" = global ]; then
+                err "  (the Global setting is on: every fan follows it, this one too, until: solwind fan all off)" \
+                    "  (Genel ayar açık: bu fan da dahil her fan onu izler; kapatmak için: solwind fan all off)"
+            fi
+        elif [ $rc = 4 ]; then
+            not_running
+        else
+            cat "$fanerr" >&2
+        fi
+        rm -f "$fanerr"
+        exit $rc ;;
     quit)
         shift; quit_all "$@" ;;
     profile)

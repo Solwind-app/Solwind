@@ -61,6 +61,7 @@ class TstDaemon : public QObject
     FakeWorld m_world;
     QStringList m_changed;                     // properties named in PropertiesChanged of /solwind/Fans
     int m_sampled = 0;
+    QByteArray m_askedCalls;                   // the fake NBFC calls fanCommand asked for (nothingWrittenUnasked leaves them out)
 
     // A daemon in the fake world, with its own settings folder; `extra` overrides variables
     std::unique_ptr<QProcess> start(const QProcessEnvironment &extra = {}, const QStringList &args = {})
@@ -219,6 +220,80 @@ private slots:
     }
 
     // ---------- phase 2: reading ----------
+    // solwind fan (solwindd --fan): one fan's setting or the Global one changed from what it is now, the parts not given
+    // kept; solwindd refuses what is out of range; a fan set under the Global setting is said
+    void fanCommand()
+    {
+        // (its own settings: the other tests start from none)
+        const qsizetype callsBefore = m_world.calls().size();
+        QTemporaryDir home;
+        QProcessEnvironment own;
+        own.insert(u"XDG_CONFIG_HOME"_s, home.path());
+        std::unique_ptr<QProcess> p = start(own);
+        QVERIFY(p->waitForStarted(3000));
+        QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+        const QString fans = u"/solwind/Fans"_s;
+        QTRY_VERIFY_WITH_TIMEOUT(getProperty(fans, u"solwind.Fans"_s, u"Running"_s).toBool(), 5000);
+        auto run = [&](const QStringList &args, QString *out = nullptr, QString *err = nullptr) {
+            QProcess c;
+            c.setProcessEnvironment(m_world.env());
+            c.start(QStringLiteral(SOLWINDD_PATH), QStringList{ u"--fan"_s } + args);
+            c.waitForFinished(10000);
+            if (out) *out = QString::fromUtf8(c.readAllStandardOutput()).trimmed();
+            if (err) *err = QString::fromUtf8(c.readAllStandardError()).trimmed();
+            return c.exitCode();
+        };
+        auto setting = [&](int i) { return getProperty(fans, u"solwind.Fans"_s, u"FanSettings"_s).value<VariantMapList>().value(i); };
+        auto curveOf = [&](const QVariantMap &m) {
+            QStringList pts;
+            const QVariant c = m.value(u"curve"_s);
+            const VariantMapList l = c.canConvert<QDBusArgument>() ? qdbus_cast<VariantMapList>(c.value<QDBusArgument>()) : c.value<VariantMapList>();
+            for (const QVariantMap &pt : l) pts << u"%1:%2"_s.arg(pt.value(u"t"_s).toInt()).arg(pt.value(u"s"_s).toInt());
+            return pts.join(u' ');
+        };
+        const QString defaultCurve = curveOf(setting(0));
+        QString out, err;
+        QCOMPARE(run({ u"1"_s, u"fixed"_s, u"40"_s }, &out), 0);
+        QCOMPARE(out, u"1: fixed 40 %"_s);
+        QTRY_COMPARE_WITH_TIMEOUT(setting(0).value(u"mode"_s).toInt(), 1, 3000);
+        QCOMPARE(setting(0).value(u"fixed"_s).toDouble(), 0.4);
+        QCOMPARE(curveOf(setting(0)), defaultCurve);              // (kept)
+        QCOMPARE(run({ u"2"_s, u"curve"_s, u"45:20"_s, u"60:50"_s, u"80:100"_s, u"--source"_s, u"gpu"_s }, &out), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(setting(1).value(u"mode"_s).toInt(), 2, 3000);
+        QCOMPARE(curveOf(setting(1)), u"45:20 60:50 80:100"_s);
+        QCOMPARE(setting(1).value(u"src"_s).toString(), u"gpu"_s);
+        QCOMPARE(run({ u"1"_s, u"curve"_s }), 0);                  // the curve it has
+        QTRY_COMPARE_WITH_TIMEOUT(setting(0).value(u"mode"_s).toInt(), 2, 3000);
+        QCOMPARE(curveOf(setting(0)), defaultCurve);
+        QCOMPARE(setting(0).value(u"fixed"_s).toDouble(), 0.4);    // (kept)
+        QCOMPARE(run({ u"1"_s, u"auto"_s }), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(setting(0).value(u"mode"_s).toInt(), 0, 3000);
+        // refused
+        QCOMPARE(run({ u"3"_s, u"auto"_s }, nullptr, &err), 2);
+        QCOMPARE(err, u"no fan 3: there are 2 (1 to 2)"_s);
+        QCOMPARE(run({ u"1"_s, u"fixed"_s, u"140"_s }), 2);
+        QCOMPARE(run({ u"1"_s, u"curve"_s, u"45:20"_s, u"40:50"_s }, nullptr, &err), 2);   // (solwindd's check)
+        QVERIFY2(err.contains(u"rise"_s), qPrintable(err));
+        QCOMPARE(run({ u"1"_s, u"curve"_s, u"45-20"_s, u"60:50"_s }), 2);
+        QCOMPARE(run({ u"0"_s, u"auto"_s }), 2);
+        QCOMPARE(run({ u"1"_s, u"loud"_s }), 2);
+        QCOMPARE(setting(0).value(u"mode"_s).toInt(), 0);          // (nothing changed by those)
+        // Global
+        QCOMPARE(run({ u"all"_s, u"fixed"_s, u"60"_s }, &out), 0);
+        QCOMPARE(out, u"all: fixed 60 %"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
+        QCOMPARE(getProperty(fans, u"solwind.Fans"_s, u"Global"_s).toMap().value(u"fixed"_s).toDouble(), 0.6);
+        QCOMPARE(run({ u"1"_s, u"fixed"_s, u"30"_s }, nullptr, &err), 0);
+        QCOMPARE(err, u"global"_s);                                 // (it waits under the Global setting)
+        QCOMPARE(run({ u"all"_s, u"off"_s }), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
+        QVERIFY(signalProcess(*p, SIGTERM));
+        expectCleanExit(*p);
+        m_askedCalls = m_world.calls().mid(callsBefore);
+        // (the fake NBFC as the other tests know it: these speeds went to it)
+        m_world.state(true, false, u"TestA"_s, 50, { { u"CPU Fan"_s, false, 44 }, { u"GPU Fan"_s } });
+    }
+
     void readingsOverDBus()
     {
         std::unique_ptr<QProcess> p;
@@ -490,7 +565,8 @@ private slots:
     {
         // Whatever ran in these tests (no saved settings, no change asked for): no command that changes NBFC, and no
         // settings file
-        const QByteArray c = m_world.calls();
+        QByteArray c = m_world.calls();
+        if (!m_askedCalls.isEmpty()) c.replace(m_askedCalls, "");   // (asked for: fanCommand)
         QVERIFY(c.contains("systemctl is-enabled nbfc_service"));   // the daemons' calls are in this log
         QVERIFY2(!c.contains("nbfc set") && !c.contains("nbfc start") && !c.contains("nbfc stop")
                  && !c.contains("nbfc restart") && !c.contains("config -s"), c.constData());

@@ -13,5 +13,10 @@ enum Exit { Ok = 0, Refused = 1, Usage = 2, NotRunning = 4 };
 // args: what follows --call / --get. Returns the exit code.
 int call(const QStringList &args);
 int get(const QStringList &args);
+// `solwindd --fan <n|all> auto | fixed <percent> | curve <°C:%>... [--source cpu|gpu|max] | off` (bin/solwind fan):
+// one fan's setting (n from 1, as the status shows them) or the Global one, changed from what it is now (the parts
+// not given stay: a curve kept while the fan is Fixed). solwindd checks every value. Exit as call(); 2 wrong usage.
+// Prints one line saying what is set now; "global" (stderr) when a fan was set while the Global setting rules.
+int fan(const QStringList &args);
 
 } // namespace CallClient

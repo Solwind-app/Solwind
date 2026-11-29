@@ -335,7 +335,7 @@ private slots:
 
         const QStringList lines = call(u"StatusText"_s).arguments().value(0).toString().split(u'\n');
         QCOMPARE(lines.size(), 7);
-        QCOMPARE(lines.mid(0, 3), (QStringList{ u"Service: running"_s, u"Config: TestA"_s, u"Profile: custom settings"_s }));
+        QCOMPARE(lines.mid(0, 3), (QStringList{ u"NBFC service: running"_s, u"Config: TestA"_s, u"Profile: custom settings"_s }));
         QVERIFY2(lines[3].startsWith(u"CPU: 50.0°C   GPU: "_s), qPrintable(lines[3]));
         QCOMPARE(lines.mid(4), (QStringList{ u"Global: off"_s, u"Fan 1 (CPU Fan): Auto · driver auto · current 30% · target 30%"_s,
                                              u"Fan 2 (GPU Fan): Auto · driver auto · current 30% · target 30%"_s }));
@@ -361,7 +361,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(fanIs(0, false, 1), 6000);
         QTRY_VERIFY_WITH_TIMEOUT(call(u"StatusText"_s).arguments().value(0).toString().split(u'\n').value(5)
                                      == u"Fan 1 (CPU Fan): Sabit · sürücü elle · anlık %1 · hedef %1"_s, 6000);
-        QCOMPARE(call(u"StatusText"_s).arguments().value(0).toString().split(u'\n').value(0), u"Servis: çalışıyor"_s);
+        QCOMPARE(call(u"StatusText"_s).arguments().value(0).toString().split(u'\n').value(0), u"NBFC servisi: çalışıyor"_s);
         // Profile labels follow the language
         const auto labels = [&] {
             QStringList l;

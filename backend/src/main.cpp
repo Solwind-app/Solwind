@@ -51,9 +51,10 @@ enum Exit { Ok = 0, Error = 1, AlreadyRunning = 3 };
 int main(int argc, char **argv)
 {
     // The terminal commands' client (bin/solwind): talks to the running solwindd and ends; nothing of the daemon starts
-    if (argc >= 2 && (std::strcmp(argv[1], "--call") == 0 || std::strcmp(argv[1], "--get") == 0)) {
+    if (argc >= 2 && (std::strcmp(argv[1], "--call") == 0 || std::strcmp(argv[1], "--get") == 0 || std::strcmp(argv[1], "--fan") == 0)) {
         QCoreApplication client(argc, argv);
         const QStringList a = QCoreApplication::arguments().mid(2);
+        if (std::strcmp(argv[1], "--fan") == 0) return CallClient::fan(a);
         return std::strcmp(argv[1], "--call") == 0 ? CallClient::call(a) : CallClient::get(a);
     }
     // The systemd unit's ExecStopPost, after solwindd has gone: the fan plugin's hand-back, if one was recorded
