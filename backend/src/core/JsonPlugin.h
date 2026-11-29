@@ -100,6 +100,10 @@ public:
     qint64 notTurningMs = 15000;
     std::function<qint64()> now;           // ms, steady (tests)
     void readNow() { poll(); }             // one status read now (tests)
+    // Why it doesn't write (WriteBlocked): through the fan helper, its last refusal (HelperClient's codes), NBFC running
+    bool viaHelper() const { return !m_helperSha.isEmpty(); }
+    QString helperCode() const { return m_helperCode; }
+    bool nbfcBlocks() const { return m_nbfc; }
 
     QString id() const override { return m_id; }
     Trust trust() const override;

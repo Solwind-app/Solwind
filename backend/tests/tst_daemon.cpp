@@ -308,6 +308,11 @@ private slots:
         QCOMPARE(f[0].value(u"target"_s).toDouble(), 44.0);
         QCOMPARE(f[0].value(u"auto"_s).toBool(), false);
         QCOMPARE(getProperty(fans, u"solwind.Fans"_s, u"ConfigId"_s).toString(), u"TestA"_s);
+        // (API 2) why it can't write: here it can
+        const QVariantMap wb = getProperty(fans, u"solwind.Fans"_s, u"WriteBlocked"_s, &sig).toMap();
+        QCOMPARE(sig, u"a{sv}"_s);
+        QCOMPARE(wb.value(u"code"_s).toString(), QString());
+        QVERIFY(wb.contains(u"reason"_s) && wb.contains(u"command"_s) && wb.contains(u"action"_s));
         QCOMPARE(getProperty(fans, u"solwind.Fans"_s, u"Temp"_s).toDouble(), 50.0);
         // Notifications are on by default, so the sensors are read even with no client (the critical warning)
         QTRY_COMPARE_WITH_TIMEOUT(getProperty(sens, u"solwind.Sensors"_s, u"Cpu"_s).toDouble(), 52.0, 8000);

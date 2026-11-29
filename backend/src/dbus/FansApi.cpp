@@ -1,5 +1,7 @@
 #include "FansApi.h"
 
+#include "core/WriteBlocked.h"
+
 #include "core/FanController.h"
 #include "core/FanState.h"
 #include "core/History.h"
@@ -103,9 +105,8 @@ bool FansApi::writeRefused()
         failed(m_i18n.t(u"The fan plugin %1 gives its fans ids Solwind can't use (%2), so it only reads the fans"_s).arg(m_pluginId, m_control.idProblem()));
         return true;
     }
-    failed(m_fan.trust() == FanPlugin::Trust::Untested
-               ? m_i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind plugin test %1"_s).arg(m_pluginId)
-               : m_i18n.t(u"The fan plugin %1 only reads the fans"_s).arg(m_pluginId));
+    failed(m_fan.trust() == FanPlugin::Trust::Untested ? untestedReason(m_fan, m_i18n, m_pluginId)
+                                                       : m_i18n.t(u"The fan plugin %1 only reads the fans"_s).arg(m_pluginId));
     return true;
 }
 
@@ -123,6 +124,7 @@ bool FansApi::noService()
 }
 
 bool FansApi::running() const { return m_fan.running(); }
+QVariantMap FansApi::writeBlocked() const { return ::writeBlocked(m_fan, m_control, m_i18n, m_pluginId).map(); }
 bool FansApi::readOnly() const { return m_fan.readOnly(); }
 double FansApi::temp() const { return m_fan.temp(); }
 

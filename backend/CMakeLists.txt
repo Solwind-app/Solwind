@@ -116,6 +116,7 @@ add_library(solwind_core STATIC
     src/core/FanState.cpp
     src/core/HandBack.cpp
     src/core/HelperClient.cpp
+    src/core/WriteBlocked.cpp
     src/core/I18n.cpp
     src/core/JsonPlugin.cpp
     src/core/CaelestiaScheme.cpp

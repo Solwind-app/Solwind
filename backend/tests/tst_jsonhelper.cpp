@@ -3,7 +3,9 @@
 // ping only after the read and the control round, the lease lost and taken again, the helper's refusals as reasons,
 // and the plugin loader's helper folder.
 #include "TestHost.h"
+#include "core/FanController.h"
 #include "core/JsonPlugin.h"
+#include "core/WriteBlocked.h"
 #include "core/PluginLoader.h"
 #include "fan/RootFiles.h"
 #include "helper/HelperServer.h"
@@ -196,6 +198,39 @@ private slots:
         QVERIFY(h->hasLease());
         QCOMPARE(wait([&](FanPlugin::Done dn) { p->setPercent(0, 60, dn); }), QString());
         QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
+    // WriteBlocked through the fan helper: the code and the command a client offers
+    void writeBlockedThroughTheHelper()
+    {
+        world();
+        load();
+        FanController c(*p, host->i18n);
+        auto now = [&] { return writeBlocked(*p, c, host->i18n, u"HP/hp-wmi-fan"_s); };
+        QVERIFY(settle([&] { return !p->readOnly(); }));
+        QCOMPARE(now().code, QString());
+        h.reset();                                                  // the helper goes
+        QVERIFY(settle([&] { return p->readOnly(); }));
+        QVERIFY(settle([&] { return now().code == u"no-helper"_s || now().code == u"helper-connecting"_s; }));
+        p->setFast(true);
+        QVERIFY(settle([&] { return now().code == u"no-helper"_s; }) || (QTest::qWait(3500), now().code == u"no-helper"_s));
+        QCOMPARE(now().command, u"sudo systemctl enable --now solwind-helper.socket"_s);
+        // not allowed
+        world();
+        put(root() + u"/etc/helper.conf"_s, "{\"allow\": []}");
+        load();
+        FanController c2(*p, host->i18n);
+        QVERIFY(settle([&] { return writeBlocked(*p, c2, host->i18n, u"HP/hp-wmi-fan"_s).code == u"helper-not-allowed"_s; }));
+        QCOMPARE(writeBlocked(*p, c2, host->i18n, u"HP/hp-wmi-fan"_s).command, u"solwind helper allow"_s);
+        // an untested plugin of the helper: tested with solwind helper test
+        world();
+        QByteArray untested = hpJson;
+        untested.replace("\"writeTested\", \"testedBoards\": [\"8BBD\"]", "\"untested\"");
+        load(untested);
+        FanController c3(*p, host->i18n);
+        const WriteBlock u = writeBlocked(*p, c3, host->i18n, u"HP/hp-wmi-fan"_s);
+        QCOMPARE(u.code, u"untested"_s);
+        QCOMPARE(u.command, u"solwind helper test HP/hp-wmi-fan"_s);
+        QVERIFY2(u.reason.contains(u"solwind helper test"_s), qPrintable(u.reason));
     }
     // The helper's refusals, as solwindd says them
     void refusalsAsReasons()

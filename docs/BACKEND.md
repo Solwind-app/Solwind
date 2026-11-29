@@ -131,6 +131,13 @@ A client can't turn it off.
 takes speeds now; when a change is refused, the error message says why in the user's language (for example the
 missing write permission and the command that gives it).
 
+**Why it can't write, and what to offer**: `WriteBlocked` (a{sv}, API 2) says it before the user tries anything:
+`code` (`""` = it can; `untested`, `service-stopped`, `helper-not-allowed`, `nbfc-runs`, ...: the list is in
+[DBUS.md](DBUS.md)), `reason` (in the user's language), `command` (what the user can run, e.g. `solwind helper
+allow`) and `action` (a method you may call yourself, e.g. `StartService`). Show `reason`, offer the `command` or a
+button for the `action`, and follow its `PropertiesChanged`: it changes as soon as the cause goes. A code you don't
+know: treat it as read-only.
+
 **The firmware taking the fans back**: some laptops reload their own fan curve on their own, for example when the power
 profile changes. A plugin that knows this sends `HandedBack(fan, reason)`: solwindd sets those fans to Auto (saved)
 instead of fighting the firmware, and shows a notification. Update what your program shows; don't set the speed

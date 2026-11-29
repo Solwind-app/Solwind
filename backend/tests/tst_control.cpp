@@ -3,6 +3,7 @@
 // fake plugin whose commands and reads the test steps by hand, and a hand-moved clock.
 #include "FakePlugin.h"
 #include "core/FanController.h"
+#include "core/WriteBlocked.h"
 #include "core/I18n.h"
 
 #include <QSignalSpy>
@@ -499,6 +500,41 @@ private slots:
         QVERIFY2(r.p.log.count(u"spd 0 100"_s) >= 2, qPrintable(r.p.log.join(u", "_s)));
         const qsizetype first = r.p.log.indexOf(u"spd 0 100"_s);
         QVERIFY2(!r.p.log.mid(first).contains(u"auto 0"_s), qPrintable(r.p.log.join(u", "_s)));
+    }
+
+    // WriteBlocked (Fans.WriteBlocked): the code a client acts on, in the order the refusals are checked
+    void writeBlockedCodes()
+    {
+        Rig r(2);
+        auto code = [&](const QString &id = u"fake"_s) { return writeBlocked(r.p, r.c, r.i18n, id); };
+        QCOMPARE(code().code, QString());                                       // it can write
+        QCOMPARE(code(QString()).code, u"no-plugin"_s);
+        QCOMPARE(code(QString()).command, u"solwind plugin probe"_s);
+        r.p.isRunning = false;
+        QCOMPARE(code().code, u"service-stopped"_s);
+        QCOMPARE(code().action, u"StartService"_s);
+        r.p.hasService = false;
+        QCOMPARE(code().code, u"driver-missing"_s);
+        r.p.hasService = true;
+        r.p.isRunning = true;
+        r.p.isReadOnly = true;
+        QCOMPARE(code().code, u"service-read-only"_s);
+        QCOMPARE(code().action, u"SetReadOnly"_s);
+        r.p.hasService = false;
+        QCOMPARE(code().code, u"read-only"_s);
+        r.p.hasService = true;
+        r.p.isReadOnly = false;
+        r.p.fanList[0].id = u"json:a"_s;                                        // (one fan has an id, the other doesn't)
+        QCOMPARE(code().code, u"fan-ids"_s);
+        r.p.fanList[0].id.clear();
+        r.p.trustLevel = FanPlugin::Trust::Untested;
+        QCOMPARE(code().code, u"untested"_s);
+        QCOMPARE(code().command, u"solwind plugin test fake"_s);
+        r.p.trustLevel = FanPlugin::Trust::ReadOnly;
+        QCOMPARE(code().code, u"read-only-plugin"_s);
+        r.p.trustLevel = FanPlugin::Trust::WriteTested;
+        r.c.quit([](const FanController::QuitResult &) {});
+        QCOMPARE(code().code, u"quitting"_s);
     }
 
     // Fans handed back on purpose (a fan that doesn't turn, the firmware taking them) end max fan: else every round

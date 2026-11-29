@@ -56,6 +56,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `Trust` | s | (API 2) `writeTested`, `testing` (untested, being tried on this laptop: `solwind plugin test`): it writes; `untested`, `readOnly`: it only reads, and `SetFan`, `SetGlobal`, `SetGlobalOn`, `ApplyProfile`, `SetBoost` are refused with `solwind.Error.Failed`; `""` no fan plugin |
 | `HasService` | b | It has a service and configs (NBFC) |
 | `Running`, `ReadOnly` | b | The fan driver (or NBFC's service) answers; it takes no speeds now (NBFC's read-only mode, no write permission, ...) |
+| `WriteBlocked` | a{sv} | (API 2) Why Solwind can't write the fans now, and what fixes it: `code` (`""` = it can; see *Why it can't write* below), `reason` (in the user's language), `command` (one the user can run, `""` if none), `action` (a method of `solwind.Fans` a client may call itself, `""` if none). It says what `SetFan` & co. would be refused with |
 | `Temp` | d | The fan driver's own temperature (°C) |
 | `Fans` | aa{sv} | One per fan: `name`, `temp`, `auto`, `critical`, `current`, `target` (%), `rpm` |
 | `ConfigId`, `FileConfigId` | s | The config the fans belong to; *service:* the one selected in `/etc/nbfc/nbfc.json` |
@@ -97,6 +98,32 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 |---|---|---|
 | `Sampled` | a{sv} | A new graph sample (`t`, `cpu`, `gpu`, `fan`) after every read of the fans |
 | `HandedBack` | i fan, s reason | (API 2) The firmware took fans back on purpose (the fan plugin said so, e.g. after a power profile change). Their setting is Auto now and saved, so Solwind doesn't fight the firmware; `fan` -1 = all of them. A notification says it too. |
+
+**Why it can't write** (`WriteBlocked.code`), in the order they are checked:
+
+| code | | `command` / `action` |
+|---|---|---|
+| `no-plugin` | no fan plugin installed | `solwind plugin probe` |
+| `quitting` | Solwind is quitting | |
+| `untested` | the plugin isn't tested on hardware | `solwind helper test <id>` (a fan helper's plugin) or `solwind plugin test <id>` |
+| `read-only-plugin` | the plugin only reads | |
+| `fan-ids` | the plugin's fan ids can't be used | |
+| `service-stopped` | NBFC's service isn't running | action `StartService` |
+| `driver-missing` | the fan driver isn't there | |
+| `nbfc-runs` | NBFC runs and drives these fans too | `sudo nbfc stop` |
+| `no-permission` | a JSON fan plugin outside the fan helper: the files aren't writable | `solwind helper install <id>` |
+| `no-helper` | the fan helper isn't running | `sudo systemctl enable --now solwind-helper.socket` |
+| `helper-not-allowed` | the user isn't on the fan helper's list | `solwind helper allow` |
+| `helper-no-session` | no active login session | |
+| `helper-busy` | another program holds the fans (`reason` names it) | |
+| `stale-plugin` | the plugin file changed since solwindd started | `solwind restart` |
+| `helper-protocol` | the fan helper is another Solwind version's | `sudo systemctl restart solwind-helper` |
+| `helper-connecting` | connecting to the fan helper (again) | |
+| `helper-refused` | the fan helper refused for another reason (`reason`) | |
+| `service-read-only` | NBFC's read-only mode | action `SetReadOnly` (false) |
+| `read-only` | the fan plugin takes no speeds now (`reason`) | |
+
+A client shows `reason`, offers `command` (to run in a terminal; it may ask for the password) and may call `action` itself. New codes may come; treat an unknown one as `read-only`.
 
 **A fan setting** (a{sv}): `mode` 0 auto / 1 fixed / 2 curve, `fixed` 0–1, `curve` 2–12 points `{t, s}` with whole `t` 30–100 °C rising by at least 1 and whole `s` 0–100 %, `smooth` (b), `src` `cpu` / `gpu` / `max`, `hyst` 0–10 °C (how far it must cool down before slowing). Missing fields get defaults; unknown ones are refused.
 
@@ -164,4 +191,4 @@ busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2
 | ApiVersion | Solwind | Changes |
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
-| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
+| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |

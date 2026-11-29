@@ -6,6 +6,9 @@
     <property name="HasService" type="b" access="read"/>
     <property name="Running" type="b" access="read"/>
     <property name="ReadOnly" type="b" access="read"/>
+    <property name="WriteBlocked" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+    </property>
     <property name="Temp" type="d" access="read"/>
     <property name="Fans" type="aa{sv}" access="read">
       <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;QMap&lt;QString,QVariant&gt;&gt;"/>

@@ -31,6 +31,8 @@ class FansApi : public QObject, protected QDBusContext
     Q_PROPERTY(bool HasService READ hasService)              // it has a service (NBFC): the service / config parts below
     Q_PROPERTY(bool Running READ running)
     Q_PROPERTY(bool ReadOnly READ readOnly)
+    // (API 2) Why it can't write now and what fixes it: code, reason, command, action (docs/DBUS.md)
+    Q_PROPERTY(QVariantMap WriteBlocked READ writeBlocked)
     Q_PROPERTY(double Temp READ temp)                        // NBFC's temperature (°C, NaN while it isn't running)
     // [{ name, temp, auto, critical, current, target (%), rpm (NaN unless the driver's fans match NBFC's) }]
     Q_PROPERTY(VariantMapList Fans READ fans)
@@ -81,6 +83,7 @@ public:
     bool writeRefused();                  // the plugin doesn't write at all (untested, read only): said, true
     bool running() const;
     bool readOnly() const;
+    QVariantMap writeBlocked() const;
     double temp() const;
     VariantMapList fans() const;
     QString configId() const;

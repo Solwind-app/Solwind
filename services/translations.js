@@ -468,6 +468,7 @@ var dict = {
         "Restart it from Solwind or with `sudo nbfc start`.": "Solwind'den ya da `sudo nbfc start` ile yeniden başlatabilirsin.",
         "Only if %1 says it is untested does this change anything: solwindd's log says whether it is being tested.": "Bu sadece %1 kendini test edilmemiş olarak bildiriyorsa bir şey değiştirir: denenip denenmediğini solwindd'nin günlüğü söyler.",
         "The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind plugin test %1": "%1 fan eklentisi henüz donanımda test edilmedi, bu yüzden Solwind fanları sadece okuyor. Bu laptopta denemek için: solwind plugin test %1",
+        "The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind helper test %1": "%1 fan eklentisi henüz donanımda test edilmedi, bu yüzden Solwind fanları sadece okuyor. Bu laptopta denemek için: solwind helper test %1",
         "The fan plugin %1 only reads the fans": "%1 fan eklentisi fanları sadece okuyor",
         "Testing a fan plugin": "Bir fan eklentisi deneniyor",
         "%1 hasn't been tested on hardware and now drives your fans. Watch the temperatures and the fan speeds; to stop: solwind plugin test %1 off": "%1 donanımda test edilmedi ve şu an fanlarını sürüyor. Sıcaklıkları ve fan hızlarını izle; durdurmak için: solwind plugin test %1 off",
