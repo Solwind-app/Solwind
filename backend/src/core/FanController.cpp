@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 using namespace Qt::StringLiterals;
 
@@ -24,9 +25,20 @@ FanController::FanController(FanPlugin &plugin, const I18n &i18n, QObject *paren
 
 // Writing only through a plugin trusted to write; a ReadOnly / Untested plugin gets no command, but an Untested one
 // being tested on this laptop does
-bool FanController::canWrite() const
+bool FanController::trusted() const
 {
     return m_plugin.trust() == FanPlugin::Trust::WriteTested || (m_testing && m_plugin.trust() == FanPlugin::Trust::Untested);
+}
+
+bool FanController::canWrite() const { return trusted() && idProblem().isEmpty(); }
+
+QString FanController::idProblem() const
+{
+    QStringList ids;
+    for (const FanPlugin::Fan &f : m_plugin.fans()) if (!f.id.isEmpty()) ids << f.id;
+    if (ids.isEmpty()) return QString();
+    if (ids.size() != m_plugin.fans().size()) return u"some fans have an id and some don't"_s;
+    return FanId::checkAll(ids);
 }
 
 bool FanController::hasTargets() const
@@ -36,8 +48,9 @@ bool FanController::hasTargets() const
 
 QString FanController::keyOf(int fan) const
 {
+    // (a list whose ids can't be used is keyed by position as a whole, never half and half)
     const auto &f = m_plugin.fans();
-    return fan >= 0 && fan < f.size() && !f[fan].id.isEmpty() ? f[fan].id : FanId::positional(fan);
+    return fan >= 0 && fan < f.size() && !f[fan].id.isEmpty() && idProblem().isEmpty() ? f[fan].id : FanId::positional(fan);
 }
 
 int FanController::indexOf(const QString &key) const
@@ -174,6 +187,10 @@ void FanController::checkRelease(int i, qint64 t)
 
 void FanController::control()
 {
+    if (const QString why = idProblem(); why != m_idProblemLogged) {
+        if (!why.isEmpty()) std::fprintf(stderr, "solwindd: the fan plugin's fan ids can't be used (%s): only reads\n", qPrintable(why));
+        m_idProblemLogged = why;
+    }
     if (!m_plugin.running() || m_plugin.readOnly() || m_quitting || m_plugin.holding() || !canWrite()) return;
     const qint64 t = now();
     const auto &fans = m_plugin.fans();
@@ -250,7 +267,7 @@ void FanController::send(int i, int pct)
 
 void FanController::sendAuto(int fan)
 {
-    if (canWrite()) m_plugin.setAuto(fan, nullptr);
+    if (trusted()) m_plugin.setAuto(fan, nullptr);
 }
 
 // ---------- max fan ----------
@@ -298,13 +315,26 @@ void FanController::checkBoost()
 void FanController::forgetFans()
 {
     // (by position, as the fans were listed: a fan that isn't in the list any more can't be asked)
+    // A fan that was ours but isn't in the list any more (its id had the old config in it) can't be asked by itself:
+    // then every fan is given back, and each is checked as it is handed back
     QList<int> owned;
-    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it)
-        if (it->target || it->releasing) if (const int i = indexOf(it.key()); i >= 0) owned << i;
+    bool lost = false;
+    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it) {
+        if (!it->target && !it->releasing) continue;
+        if (const int i = indexOf(it.key()); i >= 0) owned << i;
+        else lost = true;
+    }
+    if (lost) {
+        owned.clear();
+        for (int i = 0; i < m_plugin.fans().size(); ++i) owned << i;
+    }
     std::sort(owned.begin(), owned.end());
     m_fans.clear();
     for (int k : owned) markReleasing(k);
-    if (m_plugin.running() && !boosting()) for (int k : owned) sendAuto(k);
+    if (m_plugin.running() && !boosting()) {
+        if (lost) sendAuto(-1);
+        else for (int k : owned) sendAuto(k);
+    }
     emit changed();
 }
 
@@ -319,14 +349,14 @@ void FanController::quit(std::function<void(const QuitResult &)> done)
     for (FanRuntime &r : m_fans) r.target.reset();
     m_boostUntil = 0;
     emit changed();
-    if (own && m_plugin.running() && canWrite()) {
+    if (own && m_plugin.running() && trusted()) {
         m_plugin.releaseAll([done](bool ok, const QString &err) {
             QuitResult r;
             r.handBackFailed = !ok;
             r.error = err;
             done(r);
         });
-    } else if (own && canWrite()) {
+    } else if (own && trusted()) {
         // Not running, so the fans can't be handed back now: say so if the driver will set fixed speeds again
         m_plugin.willRestoreFixedSpeeds([done](bool fixed) {
             QuitResult r;

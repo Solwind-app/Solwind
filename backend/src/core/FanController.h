@@ -21,7 +21,11 @@ class FanController : public QObject
 public:
     // Writing is allowed only through a plugin trusted to write (WriteTested), or an Untested one the user is testing
     // on this laptop (solwind plugin test: a marker file next to it, see PluginLoader)
-    bool canWrite() const;
+    bool canWrite() const;                                // trusted, and the plugin's fan ids are usable
+    bool trusted() const;                                 // trusted (enough to give fans back, whatever their ids)
+    // Why the plugin's fan ids can't be used ("" = they can, or it gives none): every fan has a good, unique id, or
+    // none has one. Until then nothing but "back to automatic" is written.
+    QString idProblem() const;
     void setTesting(bool on) { m_testing = on; }
     bool testing() const { return m_testing; }
     FanController(FanPlugin &plugin, const I18n &i18n, QObject *parent = nullptr);
@@ -84,6 +88,7 @@ signals:
 
 private:
     bool m_testing = false;
+    QString m_idProblemLogged;
     double tempOf(int fan) const;
     void markReleasing(int fan);
     void checkRelease(int fan, qint64 now);

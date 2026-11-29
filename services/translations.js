@@ -376,6 +376,7 @@ var dict = {
         "The NBFC service is running and drives these fans too. Stop it first: sudo nbfc stop": "NBFC servisi çalışıyor ve bu fanları o da sürüyor. Önce durdur: sudo nbfc stop",
         "Solwind can't write the fan speed yet. In a terminal: solwind fan-permission": "Solwind fan hızını henüz yazamıyor. Terminalde: solwind fan-permission",
         "No such fan": "Böyle bir fan yok",
+        "The fan plugin %1 gives its fans ids Solwind can't use (%2), so it only reads the fans": "%1 fan eklentisi fanlarına Solwind'in kullanamadığı kimlikler veriyor (%2), bu yüzden fanları sadece okuyor",
         "Fan %1 could not be handed back to automatic control (%2)": "Fan %1 otomatik kontrole geri verilemedi (%2)",
         "Safety limit (%1°C) exceeded; %2 isn't running, so Solwind can't change the fan speed.": "Güvenlik sınırı (%1°C) aşıldı; %2 çalışmıyor, bu yüzden Solwind fan hızını değiştiremiyor.",
         "Safety limit (%1°C) exceeded; %2 is in read-only mode, so fan speeds can't be set.": "Güvenlik sınırı (%1°C) aşıldı; %2 salt okuma modunda, bu yüzden fan hızı yazılamıyor.",

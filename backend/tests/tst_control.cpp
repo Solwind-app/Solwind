@@ -311,6 +311,60 @@ private slots:
         QCOMPARE(n.c.target(1)->fixed, 0.6);
     }
 
+    // A list whose ids can't be used (one twice, one starting with "#", some fans without): every fan is keyed by its
+    // position as a whole, and nothing but "back to automatic" is written
+    void unusableIdsWriteNothing_data()
+    {
+        QTest::addColumn<QString>("first");
+        QTest::addColumn<QString>("second");
+        QTest::addColumn<QString>("why");
+        QTest::newRow("twice") << u"json:a"_s << u"json:a"_s << u"\"json:a\" given twice"_s;
+        QTest::newRow("#") << u"#0"_s << u"json:b"_s << u"\"#0\": starts with # (positions are the core's)"_s;
+        QTest::newRow("mixed") << u"json:a"_s << QString() << u"some fans have an id and some don't"_s;
+    }
+    void unusableIdsWriteNothing()
+    {
+        QFETCH(QString, first);
+        QFETCH(QString, second);
+        QFETCH(QString, why);
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.p.fanList[0].id = first;
+        r.p.fanList[1].id = second;
+        r.temp(50);
+        QCOMPARE(r.c.idProblem(), why);
+        QVERIFY(!r.c.canWrite() && r.c.trusted());
+        r.c.applyTarget(1, fixedSt(0.6));
+        r.round();
+        QVERIFY2(r.p.log.isEmpty(), qPrintable(r.p.log.join(u", "_s)));
+        QCOMPARE(r.c.targetFans(), QList<int>{ 1 });           // (by position)
+        r.c.applyTarget(1, autoSt());                          // giving back still works
+        QCOMPARE(r.p.log, QStringList{ u"auto 1"_s });
+    }
+    // Another config: the ids of the old one (nbfc:<config>:<n>) aren't in the new list, so a fan that was ours can't be
+    // asked by itself: every fan is given back, and each is checked as it goes back
+    void anotherConfigWithIds()
+    {
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.p.fanList[0].id = u"nbfc:A:0"_s;
+        r.p.fanList[1].id = u"nbfc:A:1"_s;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.6));
+        QCOMPARE(r.p.log.last(), u"spd 0 60"_s);
+        r.p.fanList[0].id = u"nbfc:B:0"_s;                    // the driver loaded config B
+        r.p.fanList[1].id = u"nbfc:B:1"_s;
+        r.p.log.clear();
+        r.c.forgetFans();
+        QCOMPARE(r.p.log, QStringList{ u"auto all"_s });
+        QVERIFY(r.c.targetFans().isEmpty());
+        r.round();                                             // (the fake took it: both automatic, both confirmed)
+        r.t += 5000;
+        r.p.log.clear();
+        r.round();
+        QVERIFY2(r.p.log.isEmpty(), qPrintable(r.p.log.join(u", "_s)));
+    }
+
     // ---------- the safety limit ----------
     void safetyLimit()
     {

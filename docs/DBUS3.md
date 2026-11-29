@@ -132,14 +132,22 @@ General rules:
   are English, for logs; a client shows its own text for the error *name*.
 - **Fans and lights are objects with stable ids**, not positions. The core sets the id's form, the provider only fills
   in its parts:
-  - json: `json:<plugin id>:<device>:<speed file>`, where `<device>` is the hwmon folder's `device` link resolved
-    (`platform/hp-wmi`, `pci/0000:01:00.0`), not `hwmon<n>` (which changes). Two hwmon folders with the same name (two
+  - json: `json:<plugin id>:<device>:<speed file>`, where `<device>` is the name of the device's subsystem and of its
+    folder, as the hwmon folder's `device` link leads there (`platform/hp-wmi`, `pci/0000:01:00.0`): not `hwmon<n>`
+    (which changes) and not the whole path (that has the PCI bridges in it too). An id is opaque: compared, never taken
+    apart. Two hwmon folders with the same name (two
     amdgpu) get two ids instead of "the first one".
-  - nbfc: `nbfc:<config name>:<fan index>`. The config is in the id, so another config's settings never apply to these
+  - nbfc: `nbfc:<config name>:<fan index>`; a name with other than printable ASCII, a `%` or a space at an end has
+    those bytes as `%XX`, a very long one is cut and ends in `~<hash>`, so every config gets an id. The config is in the id, so another config's settings never apply to these
     fans (what `configId` and `forgetFans` do today; whether they can go then is to check while building it).
   - The core checks every id (core/FanId): printable ASCII (an NBFC config name has spaces), 1 to 200 characters, no
     space at either end, not starting with `#` (the core's own key for a fan known only by its position), unique (a
-    provider giving one twice is refused). Settings are stored by id. A fan that is gone keeps its setting (unowned); when it comes back, the
+    provider giving one twice is refused). A provider's list is all ids or none: if any id is wrong, missing or given
+    twice, all its fans are known by position and nothing but "back to automatic" is written (logged; `WriteBlocked`).
+  - When the fans of a config go (another config is loaded), a fan that was driven but has no place in the new list is
+    handed back with "every fan back to automatic", and each fan is checked as it goes back.
+  - **Commands go to a fan by its id**, not its position, in solwind-hwd's provider interface (today's plugins take a
+    position): a list reordered while a command waits must not send one fan's speed to another. Settings are stored by id. A fan that is gone keeps its setting (unowned); when it comes back, the
     setting applies again.
 - **Object paths come from the id**, escaped as systemd's `sd_bus_path_encode` does (every byte outside
   `[A-Za-z0-9]` becomes `_` and two hex digits): `/…/Solwind1/fan/json_3aHP_2fhp_2dwmi_2dfan_3a…`. Clients may keep a
@@ -268,6 +276,8 @@ The one thing that can really hurt a laptop is two programs driving the fans at 
 
 ## Accepted when
 
+- **Commands by id:** a command waiting in a provider's queue while it lists its fans in another order reaches the
+  fan it was meant for.
 - **Fan ids:** the key of both the stored settings and the control loop's state, in the same change; tests show each
   setting staying with its fan when the provider lists fans in another order, and the ids staying the same over a
   restart, a driver reload (another `hwmon<n>`) and a kernel update (the fake /sys of each).

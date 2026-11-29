@@ -6,13 +6,19 @@
 #include <optional>
 
 // A fan's stable id (docs/DBUS3.md "API 3"): the core sets its form and checks it, a provider only fills in the parts.
-//   json:<plugin id>:<device>:<speed file>   <device>: the hwmon folder's `device` link resolved (platform/hp-wmi,
-//                                            pci/0000:01:00.0), never hwmon<n>, which changes
-//   nbfc:<config name>:<fan index>           the config is in the id: another config's settings never apply
+// An id is opaque: nothing takes it apart (a device name has ":" in it); it is only compared.
+//   json:<plugin id>:<device>:<speed file>   <device>: the name of the device's subsystem and of its folder, as the
+//                                            hwmon folder's `device` link leads there: platform/hp-wmi,
+//                                            pci/0000:01:00.0. Never hwmon<n> (it changes) and not the whole path
+//                                            (that one has the bridges in it too).
+//   nbfc:<config name>:<fan index>           the config is in the id: another config's settings never apply. A name
+//                                            with other than printable ASCII, a "%" or a space at an end has those
+//                                            bytes written %XX; a name too long is cut and ends in ~<hash>
 // A fan a provider gives no id is known by its position, "#<n>" (positional): solwindd's plugins, until they give ids.
 namespace FanId {
 QString json(const QString &pluginId, const QString &device, const QString &speedFile);
 QString nbfc(const QString &config, int fan);
+QString escaped(const QString &part);                   // (the nbfc rule above, for any part of an id)
 QString positional(int fan);
 std::optional<int> position(const QString &key);       // n of "#<n>", nullopt for an id
 

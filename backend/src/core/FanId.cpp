@@ -1,5 +1,6 @@
 #include "FanId.h"
 
+#include <QCryptographicHash>
 #include <QSet>
 
 using namespace Qt::StringLiterals;
@@ -11,7 +12,25 @@ QString json(const QString &pluginId, const QString &device, const QString &spee
     return u"json:"_s + pluginId + u':' + device + u':' + speedFile;
 }
 
-QString nbfc(const QString &config, int fan) { return u"nbfc:"_s + config + u':' + QString::number(fan); }
+QString escaped(const QString &part)
+{
+    const QByteArray b = part.toUtf8();
+    QString out;
+    for (qsizetype i = 0; i < b.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(b[i]);
+        const bool end = (i == 0 || i == b.size() - 1) && c == ' ';
+        if (c < 0x20 || c > 0x7e || c == '%' || end) out += u'%' + QString::number(c, 16).rightJustified(2, u'0').toUpper();
+        else out += QLatin1Char(char(c));
+    }
+    // (an id is at most 200 characters: a long part keeps its start and a hash of the whole)
+    if (out.size() > 150) {
+        const QString h = QString::fromLatin1(QCryptographicHash::hash(b, QCryptographicHash::Sha256).toHex().left(16));
+        out = out.left(130) + u'~' + h;
+    }
+    return out;
+}
+
+QString nbfc(const QString &config, int fan) { return u"nbfc:"_s + escaped(config) + u':' + QString::number(fan); }
 
 QString positional(int fan) { return u"#"_s + QString::number(fan); }
 

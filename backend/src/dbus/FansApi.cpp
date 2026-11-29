@@ -99,6 +99,10 @@ QString FansApi::trust() const
 bool FansApi::writeRefused()
 {
     if (m_pluginId.isEmpty() || m_control.canWrite()) return false;
+    if (m_control.trusted()) {
+        failed(m_i18n.t(u"The fan plugin %1 gives its fans ids Solwind can't use (%2), so it only reads the fans"_s).arg(m_pluginId, m_control.idProblem()));
+        return true;
+    }
     failed(m_fan.trust() == FanPlugin::Trust::Untested
                ? m_i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind plugin test %1"_s).arg(m_pluginId)
                : m_i18n.t(u"The fan plugin %1 only reads the fans"_s).arg(m_pluginId));

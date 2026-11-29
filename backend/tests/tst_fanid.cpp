@@ -14,6 +14,14 @@ private slots:
     {
         QCOMPARE(FanId::json(u"HP/hp-wmi-fan"_s, u"platform/hp-wmi"_s, u"pwm1"_s), u"json:HP/hp-wmi-fan:platform/hp-wmi:pwm1"_s);
         QCOMPARE(FanId::nbfc(u"HP Victus 16-r0xxx"_s, 0), u"nbfc:HP Victus 16-r0xxx:0"_s);
+        // A config name that isn't plain ASCII, or too long: still a good id, the same every time
+        QCOMPARE(FanId::nbfc(u"Acer Nitro ü"_s, 1), u"nbfc:Acer Nitro %C3%BC:1"_s);
+        QCOMPARE(FanId::nbfc(u"50% fan "_s, 0), u"nbfc:50%25 fan%20:0"_s);
+        const QString longId = FanId::nbfc(QString(300, u'x'), 0);
+        QCOMPARE(FanId::check(longId), QString());
+        QCOMPARE(longId, FanId::nbfc(QString(300, u'x'), 0));
+        QVERIFY(longId != FanId::nbfc(QString(299, u'x') + u'y', 0));   // (the hash tells them apart)
+        QCOMPARE(FanId::check(FanId::nbfc(u"ü"_s.repeated(120), 0)), QString());
         QCOMPARE(FanId::positional(3), u"#3"_s);
         QCOMPARE(FanId::position(u"#3"_s), std::optional<int>(3));
         QVERIFY(!FanId::position(u"#03"_s));                  // one spelling
