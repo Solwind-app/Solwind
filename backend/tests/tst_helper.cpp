@@ -446,6 +446,31 @@ private slots:
         advance(2000);
         QCOMPARE(file(u"pwm1_enable"_s), 2);
     }
+    // Once the hard limit lets go, the speed asked (a Fixed one, never sent again) is written again
+    void backToTheAskedSpeed()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        QCOMPARE(code(setFan(*c, 1, 60, u"pwm2"_s)), u"ok"_s);
+        temp(96);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QCOMPARE(file(u"pwm2"_s), 255);
+        temp(80);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 128);
+        QCOMPARE(file(u"pwm2"_s), 153);
+        // and 100 % asked while hot stays 100 %
+        temp(96);
+        advance(1000);
+        QCOMPARE(code(setFan(*c, 0, 100)), u"ok"_s);
+        temp(80);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QCOMPARE(file(u"pwm2"_s), 153);
+    }
     void limitAbove95Is95()
     {
         world();
@@ -567,6 +592,10 @@ private slots:
         QCOMPARE(lease.value(u"pid"_s).toInteger(), qint64(::getpid()));
         QCOMPARE(lease.value(u"plugin"_s).toString(), u"HP/hp-wmi-fan"_s);
         QCOMPARE(lease.value(u"written"_s).toArray(), (QJsonArray{ 153, 153 }));
+        // Not allowed (here: the list emptied, before the next check ends the lease): only whether they are held
+        config("{\"allow\": []}");
+        QCOMPARE(watcher.call({ { u"op"_s, u"status"_s } }).value(u"lease"_s), QJsonValue(true));
+        config("{\"allow\": [" + QByteArray::number(::getuid()) + "]}");
         // A connection without the lease that says nothing for a minute is closed; the holder isn't
         for (int i = 0; i < 5; ++i) { advance(14000); QVERIFY(c->call({ { u"op"_s, u"ping"_s } }).value(u"ok"_s).toBool()); }
         waitClosed(watcher);

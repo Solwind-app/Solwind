@@ -11,6 +11,11 @@ There are two kinds:
 - **A C++ plugin**: a small shared library built against Solwind's SDK, for everything else (a service such as NBFC, a
   socket protocol such as OpenRGB, firmware curves, anything odd).
 
+What JSON can't do yet: a JSON fan plugin needs a kernel driver that offers the fans as hwmon files (`pwm<N>`,
+`pwm<N>_enable`). Many laptops have no such driver: their fans are set in the embedded controller (EC), and there the
+NBFC plugin (with an NBFC config for the laptop) is the way. How many laptops that is, I haven't measured. Fan curves
+kept by the firmware (`pwm<N>_auto_point*`) and on/off files (MSI's `cooler_boost`) aren't in JSON yet either.
+
 Start with JSON; you can always move to C++ later, the id and the users' saved settings stay.
 
 ## Where plugins live

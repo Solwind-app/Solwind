@@ -130,7 +130,8 @@ struct HelperServer::Lease {
     QString plugin;
     QByteArray sha256;
     std::unique_ptr<FanDriver> drv;
-    QList<int> pct;                // per fan: -1 automatic
+    QList<int> pct;                // per fan, what is written: -1 automatic (100 at the hard limit)
+    QList<int> asked;              // per fan, what the client asked (written again once the hard limit lets go)
     QList<int> mode;               // the mode files as last written / read
     QList<int> written;            // the pwm value written last per fan (-1: none)
     QString lastError;             // the last write's failure ("" = it worked)
@@ -259,7 +260,14 @@ QJsonObject HelperServer::handle(Client *c, const QJsonObject &req)
     if (op == u"claim"_s) return claim(c, req);
     if (op == u"set"_s) return set(c, req, false);
     if (op == u"auto"_s) return set(c, req, true);
-    if (op == u"status"_s) return ok(status());
+    if (op == u"status"_s) {
+        // Who holds the fans (uid, pid, program) only for an allowed user or the holder itself; others learn whether
+        // they are held
+        QString error;
+        const auto conf = config(&error);
+        const bool allowed = (m_lease && m_lease->client == c) || (conf && conf->allow.contains(uint(c->uid)));
+        return ok(allowed ? status() : QJsonObject{ { u"lease"_s, m_lease != nullptr } });
+    }
     const bool holder = m_lease && m_lease->client == c;
     if (op == u"ping"_s) {
         // (a client whose lease the helper ended learns it here, not only at its next speed)
@@ -350,6 +358,7 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     l->sha256 = sha;
     const int n = int(spec->fans.size());
     l->pct = QList<int>(n, -1);
+    l->asked = QList<int>(n, -1);
     l->written = QList<int>(n, -1);
     // (what the files say now: apply() writes a mode only when it differs)
     const QStringList modes = drv->modeFiles();
@@ -387,8 +396,8 @@ QJsonObject HelperServer::set(Client *c, const QJsonObject &req, bool toAuto)
         return fail(u"not-trusted"_s, u"the plugin isn't tested on this laptop any more"_s);
     }
     if (toAuto) {
-        if (fan < 0) l.pct.fill(-1);
-        else l.pct[fan] = -1;
+        if (fan < 0) { l.pct.fill(-1); l.asked.fill(-1); }
+        else l.pct[fan] = l.asked[fan] = -1;
         // (automatic goes at once: never held back)
         if (const QString e = apply(); !e.isEmpty()) return fail(u"write-failed"_s, e);
         return ok();
@@ -398,7 +407,7 @@ QJsonObject HelperServer::set(Client *c, const QJsonObject &req, bool toAuto)
     if (!pv.isDouble() || p != std::floor(p) || p < 0 || p > 100) return fail(u"bad-request"_s, u"percent must be 0-100"_s);
     if (l.hot && p < 100) return fail(u"hot"_s, u"at the temperature limit only 100 % is written"_s);
     if (spec.conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return fail(u"nbfc-runs"_s, u"the NBFC service runs"_s);
-    l.pct[fan] = int(p);
+    l.pct[fan] = l.asked[fan] = int(p);
     const int pwm = l.drv->pwmOf(int(p));
     // At most one write a second: a newer speed waits and replaces this one (100 % goes at once)
     if (p < 100 && l.lastApply >= 0 && now() - l.lastApply < helper::applyEveryMs) {
@@ -508,6 +517,7 @@ void HelperServer::hotRule()
     const FanDriver &d = *l.drv;
     const bool any = std::any_of(l.pct.begin(), l.pct.end(), [](int p) { return p >= 0; });
     if (!any) { l.hot = false; l.noTempSince.reset(); return; }
+    const bool wasHot = l.hot;
     QString error;
     const auto conf = config(&error);
     if (!conf) { endLease(u"the config can't be used: "_s + error); return; }
@@ -523,7 +533,16 @@ void HelperServer::hotRule()
         if (!l.noTempSince) l.noTempSince = at;
         if (at - *l.noTempSince >= helper::noTempMs) l.hot = true;
     }
-    if (!l.hot) return;
+    if (!l.hot) {
+        // Let go: the speeds the client asked are written again (a Fixed fan would stay at 100 % otherwise: the client
+        // sent its speed and sees no reason to send it again)
+        if (wasHot && l.pct != l.asked) {
+            log(u"%1: below the temperature limit again: back to the speeds asked"_s.arg(l.plugin));
+            l.pct = l.asked;
+            apply();
+        }
+        return;
+    }
     bool change = false;
     for (int &p : l.pct) if (p >= 0 && p != 100) { p = 100; change = true; }
     if (change) log(u"%1: at the temperature limit (%2 °C): 100 %"_s.arg(l.plugin).arg(std::isfinite(t) ? QString::number(t) : u"none"_s));
