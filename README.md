@@ -54,17 +54,24 @@ Solwind is a background service, **solwindd**, that drives your laptop's fans an
 
 ## Supported laptops
 
-What Solwind drives comes from plugins, one for each kind of hardware.
+What Solwind drives comes from plugins, one for each kind of hardware. "Tested" has three levels:
+
+- **Tested:** someone ran it on that laptop and sent the RPM values ([hardware report](https://github.com/kerimozgurtukenmez/Solwind/issues/new?template=hardware-report.yml)).
+- **Driver only:** the kernel driver or NBFC config supports that laptop, but nobody tested Solwind on it yet. An untested fan plugin only reads until you try it with `solwind helper test`.
+- **No:** never run on real hardware.
 
 | Laptop | Fans | Keyboard | Tested |
 |---|---|---|---|
-| Any laptop with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Yes |
-| Acer Aspire E5-573G | `NBFC/nbfc` with the `Acer Aspire E5-575G` config | | Yes |
-| HP Victus / OMEN, single-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard`: color, brightness, effects | Yes (board 8BBD) |
-| HP Victus / OMEN, four-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard-zones`, or `HP/hp-wmi-rgb-zones` for older module copies: one color on all zones | Keyboard: no |
+| HP Victus 16-r0xxx (board 8BBD) | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard`: color, brightness, effects | Tested |
+| Acer Aspire E5-573G | `NBFC/nbfc` with the `Acer Aspire E5-575G` config | | Tested |
+| Other laptops with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Driver only |
+| Other HP Victus / OMEN boards the [module](https://github.com/TUXOV/hp-wmi-fan-and-backlight-control) supports, single-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` | Driver only |
+| HP Victus / OMEN, four-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard-zones`, or `HP/hp-wmi-rgb-zones` for older module copies: one color on all zones | Fans: driver only; keyboard: no |
 | MSI, single color | `MSI/msi-fan` (readings only for now) | `MSI/msi-ec-keyboard`: brightness | No |
 | MSI RGB (SteelSeries) | `MSI/msi-fan` (readings only for now) | `OpenRGB/openrgb`: one color, brightness | No |
 | Other RGB keyboards [OpenRGB](https://openrgb.org) supports | | `OpenRGB/openrgb` | No |
+
+**You tried it?** Send a [hardware report](https://github.com/kerimozgurtukenmez/Solwind/issues/new?template=hardware-report.yml) with the RPM values: your laptop moves up to "Tested".
 
 **Yours isn't listed?** Run `solwind plugin probe --out ~/drafts`. It only reads your laptop (it changes nothing) and drafts the plugins it can. [docs/PLUGINS.md](docs/PLUGINS.md) explains the rest. Laptops whose fans live only in the embedded controller need NBFC instead.
 

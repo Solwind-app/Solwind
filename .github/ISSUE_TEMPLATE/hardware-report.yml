@@ -1,0 +1,94 @@
+name: Hardware report
+description: You tried Solwind's fan or keyboard control on your laptop. Tell what happened, so your board can be marked tested.
+title: "Hardware report: <laptop model> (<board name>)"
+labels: ["hardware report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. A report counts as proof only with the RPM values: "it works" alone can't put a board on the tested list.
+
+        Do the fan steps plugged in, with something that shows the temperature and the RPM (`sensors`, or `watch -n1 cat /sys/class/hwmon/hwmon*/fan*_input`). Stop at once if the temperature climbs and the fans don't follow: `solwind quit` puts them back on automatic.
+
+        Read-only first (writes nothing):
+        ```sh
+        cat /sys/class/dmi/id/board_name
+        solwind plugin check <the plugin file>      # or: solwind plugin probe
+        solwind report                              # attach the file it makes
+        ```
+        Then, for an untested fan plugin: `solwind helper test <Brand/name>` (it may write for 2 hours) and `solwind restart`.
+  - type: input
+    id: model
+    attributes:
+      label: Laptop model
+      placeholder: HP Victus 16-r0xxx
+    validations:
+      required: true
+  - type: input
+    id: board
+    attributes:
+      label: Board name
+      description: "`cat /sys/class/dmi/id/board_name`"
+      placeholder: 8BBD
+    validations:
+      required: true
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin and its version
+      description: "`solwind plugins` lists the installed ones"
+      placeholder: HP/hp-wmi-fan 1.0.2
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Kernel and driver
+      description: "`uname -r`; the driver or module the plugin uses, with its version (e.g. from `dkms status`)"
+      placeholder: 7.2.4-arch1-1, hp-wmi-fan-and-backlight-control 0.0.4
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: Output of solwind plugin check
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: fans
+    attributes:
+      label: Fan steps
+      description: Write the RPM of each fan after each step (wait about 10 seconds). Leave this out if you only tested the keyboard.
+      value: |
+        | Step | Fan 1 RPM | Fan 2 RPM | Result |
+        |---|---|---|---|
+        | Before anything (automatic) | | | |
+        | `solwind fan all fixed 30` | | | pass / fail |
+        | `solwind fan all fixed 80` (RPM must rise) | | | pass / fail |
+        | `solwind fan all auto` (back to the firmware) | | | pass / fail |
+        | `solwind fan all fixed 80`, then `solwind quit` (back to automatic) | | | pass / fail |
+        | `solwind start`, `solwind fan all fixed 80`, then `kill -KILL $(pidof solwindd)` (back to automatic at once) | | | pass / fail |
+        | After a suspend and wake-up, `solwind status` | | | pass / fail |
+  - type: textarea
+    id: keyboard
+    attributes:
+      label: Keyboard steps
+      description: Leave this out if you only tested the fans.
+      value: |
+        - `solwind kbd info`: (paste)
+        - `solwind kbd color "#ff0000"`, then `"#00ff00"`: the light changes? pass / fail
+        - `solwind kbd brightness 20`, then `100`: pass / fail
+        - Effects (`solwind kbd effect breathing`), if offered: pass / fail
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything odd
+      description: Noise, a fan that stopped, a wrong reading, a message from Solwind.
+  - type: checkboxes
+    id: attached
+    attributes:
+      label: Attached
+      options:
+        - label: The file `solwind report` made
+          required: true
