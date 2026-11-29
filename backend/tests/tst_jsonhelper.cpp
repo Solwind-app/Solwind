@@ -70,6 +70,7 @@ class TstJsonHelper : public QObject
         h = std::make_unique<HelperServer>(o);
         h->now = [this] { return t; };
         h->sessionActive = [](uid_t) { return true; };
+        h->sessionOpen = [](uid_t) { return true; };
         QVERIFY(h->listenPath(sock));
     }
     void world()

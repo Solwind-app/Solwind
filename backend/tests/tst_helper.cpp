@@ -71,7 +71,7 @@ class TstHelper : public QObject
     QString hw, sock;
     qint64 t = 1'000'000;            // the helper's monotonic clock (ms)
     qint64 boot = 50'000'000'000'000;  // CLOCK_BOOTTIME (ns)
-    bool session = true;
+    bool session = true, loggedIn = true;
 
     QString root() const { return d->path(); }
     static void put(const QString &path, const QByteArray &v)
@@ -106,6 +106,7 @@ class TstHelper : public QObject
     void world(const QByteArray &board = "8BBD")
     {
         h.reset();
+        session = loggedIn = true;                              // (a test before may have changed them)
         d = std::make_unique<QTemporaryDir>();
         hw = root() + u"/sys/class/hwmon/hwmon5"_s;
         put(hw + u"/name"_s, "hp");
@@ -129,6 +130,7 @@ class TstHelper : public QObject
         h->now = [this] { return t; };
         h->boottime = [this] { return boot; };
         h->sessionActive = [this](uid_t) { return session; };
+        h->sessionOpen = [this](uid_t) { return loggedIn; };
         sock = root() + u"/helper.sock"_s;
         QVERIFY(h->listenPath(sock));
     }
@@ -220,6 +222,7 @@ private slots:
         session = false;
         QCOMPARE(code(claimBy(c)), u"no-session"_s);
         session = true;
+        QCOMPARE(code(c.call({ { u"op"_s, u"ping"_s } })), u"no-lease"_s);   // (no lease: said so)
         QCOMPARE(code(c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/hp-wmi-fan"_s }, { u"sha256"_s, u"00"_s } })), u"stale-plugin"_s);
         QCOMPARE(code(c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/../x"_s }, { u"sha256"_s, u""_s } })), u"not-found"_s);
         QCOMPARE(code(c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/other"_s }, { u"sha256"_s, u""_s } })), u"not-found"_s);
@@ -569,6 +572,115 @@ private slots:
         waitClosed(watcher);
         QCOMPARE(watcher.s.state(), QLocalSocket::UnconnectedState);
         QVERIFY(h->hasLease());
+    }
+
+    // ---------- after the review ----------
+    // A hand-back write that fails is tried again every second until it takes (the helper keeps running: ExecStopPost
+    // wouldn't); a new lease of the same fans takes over
+    void handBackRetried()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        const QString mode = hw + u"/pwm1_enable"_s;
+        QFile::setPermissions(mode, QFile::ReadOwner);              // (as the driver refusing the write)
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        advance(3000);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner);
+        advance(1100);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // again, and this time a new lease comes first: the retry stops, the new lease's speed stays
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        QFile::setPermissions(mode, QFile::ReadOwner);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner);
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        QCOMPARE(code(setFan(*c, 0, 70)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        advance(1100);                                          // (a retry left running would put it on auto now)
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
+    // At the hard limit a 100 % that fails is written again each second
+    void hotWriteRetried()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner);
+        temp(96);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 128);
+        QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner | QFile::WriteOwner);
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+    }
+    // solwind helper deny, or the user logging out, ends the lease
+    void denyAndLogoutEndTheLease()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        config("{\"allow\": []}");
+        advance(1000);
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        config("{\"allow\": [" + QByteArray::number(::getuid()) + "]}");
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        loggedIn = false;
+        advance(1000);
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // The mode files are read before each write: one put on auto by the firmware gets manual again with the next speed;
+    // one set to manual by someone else is put back by an auto
+    void modeReadBeforeEachWrite()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        put(hw + u"/pwm1_enable"_s, "2");
+        advance(1000);
+        QCOMPARE(code(setFan(*c, 0, 70)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(code(c->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } })), u"ok"_s);
+        put(hw + u"/pwm1_enable"_s, "1");
+        QCOMPARE(code(c->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } })), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // A few connections per user; a client that doesn't read its answers is closed
+    void connectionLimits()
+    {
+        world();
+        std::vector<std::unique_ptr<Client>> many;
+        for (int i = 0; i < helper::maxPerUid + 1; ++i) {
+            many.push_back(std::make_unique<Client>());
+            QVERIFY(many.back()->open(sock));
+        }
+        QTest::qWait(50);
+        int open = 0;
+        for (auto &m : many) open += m->hello().value(u"ok"_s).toBool() ? 1 : 0;
+        QCOMPARE(open, helper::maxPerUid);
+        many.clear();
+        QTest::qWait(50);
+        Client greedy;
+        QVERIFY(greedy.open(sock));
+        QVERIFY(greedy.hello().value(u"ok"_s).toBool());
+        QByteArray lots;
+        for (int i = 0; i < 20000; ++i) lots += "{\"op\":\"status\"}\n";
+        greedy.s.write(lots);                                  // (never read)
+        for (int i = 0; i < 400 && greedy.s.state() != QLocalSocket::UnconnectedState; ++i) {
+            QTest::qWait(5);
+            greedy.s.waitForBytesWritten(5);
+        }
+        QCOMPARE(greedy.s.state(), QLocalSocket::UnconnectedState);
     }
 
     // ---------- the administrator's commands (solwind helper ...) ----------

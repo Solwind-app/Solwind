@@ -54,10 +54,12 @@ bool validId(const QString &id)
 HelperOptions HelperOptions::fromEnvironment()
 {
     HelperOptions o;
-    o.paths.sysRoot = qEnvironmentVariable("SOLWIND_SYS");
-    o.paths.nbfcRoot = qEnvironmentVariable("SOLWIND_NBFC_ROOT");
-    const auto env = [](const char *name, const QString &fallback) {
-        const QString v = qEnvironmentVariable(name);
+    // As root the real places only: an environment kept by sudo -E must not point root at other files
+    const bool root = ::geteuid() == 0;
+    o.paths.sysRoot = root ? QString() : qEnvironmentVariable("SOLWIND_SYS");
+    o.paths.nbfcRoot = root ? QString() : qEnvironmentVariable("SOLWIND_NBFC_ROOT");
+    const auto env = [root](const char *name, const QString &fallback) {
+        const QString v = root ? QString() : qEnvironmentVariable(name);
         return v.isEmpty() ? fallback : v;
     };
     o.pluginDir = env("SOLWIND_HELPER_PLUGINS", u"/etc/solwind/plugins"_s);
@@ -131,6 +133,7 @@ struct HelperServer::Lease {
     QList<int> pct;                // per fan: -1 automatic
     QList<int> mode;               // the mode files as last written / read
     QList<int> written;            // the pwm value written last per fan (-1: none)
+    QString lastError;             // the last write's failure ("" = it worked)
     qint64 lastPing = 0;
     qint64 lastApply = -1;         // when speeds were written last (-1: never)
     bool dirty = false;            // speeds asked that wait for the next write
@@ -151,6 +154,12 @@ HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(par
         const bool active = ::sd_uid_get_state(uid, &state) >= 0 && state && qstrcmp(state, "active") == 0;
         ::free(state);
         return active;
+    };
+    sessionOpen = [](uid_t uid) {
+        char *state = nullptr;
+        const bool open = ::sd_uid_get_state(uid, &state) >= 0 && state && (qstrcmp(state, "active") == 0 || qstrcmp(state, "online") == 0);
+        ::free(state);
+        return open;
     };
     m_timer.setInterval(100);
     connect(&m_timer, &QTimer::timeout, this, &HelperServer::tick);
@@ -189,16 +198,17 @@ bool HelperServer::listenPath(const QString &path)
 void HelperServer::accept()
 {
     while (QLocalSocket *s = m_server->nextPendingConnection()) {
-        if (m_clients.size() >= helper::maxClients) { s->abort(); s->deleteLater(); continue; }
+        ucred cr{};
+        socklen_t len = sizeof cr;
+        const bool known = ::getsockopt(int(s->socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &cr, &len) == 0;
+        // A few connections per user: one user can't fill the helper and keep another's solwindd out
+        const auto ofUid = std::count_if(m_clients.cbegin(), m_clients.cend(), [&](const Client *x) { return x->uid == cr.uid; });
+        if (!known || m_clients.size() >= helper::maxClients || ofUid >= helper::maxPerUid) { s->abort(); s->deleteLater(); continue; }
         auto *c = new Client;
         c->socket = s;
         c->lastSeen = now();
-        ucred cr{};
-        socklen_t len = sizeof cr;
-        if (::getsockopt(int(s->socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &cr, &len) == 0) {
-            c->uid = cr.uid;
-            c->pid = cr.pid;
-        }
+        c->uid = cr.uid;
+        c->pid = cr.pid;
         m_clients << c;
         connect(s, &QLocalSocket::readyRead, this, [this, c] { read(c); });
         connect(s, &QLocalSocket::disconnected, this, [this, c] { drop(c); });
@@ -209,6 +219,7 @@ void HelperServer::drop(Client *c)
 {
     if (!m_clients.removeOne(c)) return;
     if (m_lease && m_lease->client == c) endLease(u"the client's connection closed"_s);
+    c->socket->disconnect(this);                          // (no signal of it reaches the deleted Client)
     c->socket->deleteLater();
     delete c;
 }
@@ -228,6 +239,8 @@ void HelperServer::read(Client *c)
         QJsonObject answer = doc.isObject() ? handle(c, doc.object()) : fail(u"bad-request"_s, u"not a JSON object"_s);
         if (!m_clients.contains(c)) return;                   // (closed while handling)
         c->socket->write(QJsonDocument(answer).toJson(QJsonDocument::Compact) + '\n');
+        // A client that doesn't read its answers would make them pile up here: closed
+        if (c->socket->bytesToWrite() > helper::maxOutput) { c->socket->abort(); return; }
         if (!c->greeted) { c->socket->disconnectFromServer(); return; }
     }
     if (c->buffer.size() > helper::maxLine) c->socket->abort();   // a line longer than allowed: closed
@@ -249,8 +262,10 @@ QJsonObject HelperServer::handle(Client *c, const QJsonObject &req)
     if (op == u"status"_s) return ok(status());
     const bool holder = m_lease && m_lease->client == c;
     if (op == u"ping"_s) {
-        if (holder) m_lease->lastPing = now();
-        return ok({ { u"hot"_s, holder && m_lease->hot } });
+        // (a client whose lease the helper ended learns it here, not only at its next speed)
+        if (!holder) return fail(u"no-lease"_s, u"this connection holds no lease"_s);
+        m_lease->lastPing = now();
+        return ok({ { u"hot"_s, m_lease->hot } });
     }
     if (op == u"release"_s) {
         if (!holder) return fail(u"no-lease"_s, u"this connection holds no lease"_s);
@@ -339,6 +354,8 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     // (what the files say now: apply() writes a mode only when it differs)
     const QStringList modes = drv->modeFiles();
     for (const QString &m : modes) l->mode << int(sysfs::readInt(drv->dir() + u'/' + m).value_or(-1));
+    // (a hand-back of these fans still being tried would undo the new lease's speeds: the new lease hands back now)
+    std::erase_if(m_handBacks, [&](const std::unique_ptr<FanDriver> &b) { return b->dir() == drv->dir(); });
     l->drv = std::move(drv);
     l->lastPing = now();
     m_lease = std::move(l);
@@ -399,6 +416,9 @@ QString HelperServer::apply()
     l.lastApply = now();
     FanDriver &d = *l.drv;
     d.relocate();
+    // (what the mode files say now, not what was written last: another program or the firmware may have changed one)
+    const QStringList modes = d.modeFiles();
+    for (int k = 0; k < modes.size(); ++k) l.mode[k] = int(sysfs::readInt(d.dir() + u'/' + modes[k]).value_or(-1));
     const bool writable = sysfs::allWritable(d.dir(), d.writeFiles());
     const bool nbfc = d.spec().conflictsNbfc && sysfs::nbfcRuns(m_opt.paths);
     QString error;
@@ -415,27 +435,47 @@ QString HelperServer::apply()
         l.written[i] = error.isEmpty() && p >= 0 ? d.pwmOf(p) : -1;
     }
     if (!error.isEmpty()) log(u"writing %1 failed: %2"_s.arg(l.plugin, error));
+    l.lastError = error;
     return error;
 }
 
-void HelperServer::handBackAll(Lease &l)
+bool HelperServer::handBackAll(FanDriver &d)
 {
-    FanDriver &d = *l.drv;
     d.relocate();
-    if (!d.sameDriver()) return;
+    if (!d.sameDriver()) return false;                    // (gone: tried again, it may come back)
     // Every mode file, whatever it was last: the fans may have been set by a write that was answered late
+    bool all = true;
     for (const QString &m : d.modeFiles()) {
         QString e;
-        if (!d.put(m, d.spec().autoValue, &e)) log(u"handing %1 back failed: %2"_s.arg(m, e));
+        if (sysfs::readInt(d.dir() + u'/' + m) == d.spec().autoValue) continue;
+        if (!d.put(m, d.spec().autoValue, &e)) { log(u"handing %1 back failed: %2"_s.arg(m, e)); all = false; }
     }
+    return all;
 }
 
 void HelperServer::endLease(const QString &why)
 {
     if (!m_lease) return;
     std::unique_ptr<Lease> l = std::move(m_lease);
-    handBackAll(*l);
-    log(u"the fans of %1 are back to automatic: %2"_s.arg(l->plugin, why));
+    if (handBackAll(*l->drv)) {
+        log(u"the fans of %1 are back to automatic: %2"_s.arg(l->plugin, why));
+        return;
+    }
+    // Not given back: nothing else would ever try again (the helper doesn't stop, so ExecStopPost doesn't run)
+    log(u"the fans of %1 could not all be handed back (%2): tried again every second"_s.arg(l->plugin, why));
+    m_handBacks.push_back(std::move(l->drv));
+}
+
+void HelperServer::retryHandBacks()
+{
+    for (auto it = m_handBacks.begin(); it != m_handBacks.end();) {
+        if (handBackAll(**it)) {
+            log(u"the fans of %1 are back to automatic now"_s.arg((*it)->spec().hwmonName));
+            it = m_handBacks.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 QStringList HelperServer::handBackLeftManual()
@@ -486,10 +526,9 @@ void HelperServer::hotRule()
     if (!l.hot) return;
     bool change = false;
     for (int &p : l.pct) if (p >= 0 && p != 100) { p = 100; change = true; }
-    if (change) {
-        log(u"%1: at the temperature limit (%2 °C): 100 %"_s.arg(l.plugin).arg(std::isfinite(t) ? QString::number(t) : u"none"_s));
-        apply();
-    }
+    if (change) log(u"%1: at the temperature limit (%2 °C): 100 %"_s.arg(l.plugin).arg(std::isfinite(t) ? QString::number(t) : u"none"_s));
+    // (and again each second while the write fails)
+    if (change || !l.lastError.isEmpty()) apply();
 }
 
 void HelperServer::tick()
@@ -499,12 +538,25 @@ void HelperServer::tick()
     for (const Client *c : std::as_const(m_clients))
         if ((!m_lease || m_lease->client != c) && at - c->lastSeen >= helper::idleMs) idle << c->socket;
     for (QLocalSocket *s : idle) s->abort();
-    if (!m_lease) return;
+    if (!m_lease) {
+        if (!m_handBacks.empty() && (m_lastCheck < 0 || at - m_lastCheck >= 1000 || at < m_lastCheck)) {
+            m_lastCheck = at;
+            retryHandBacks();
+        }
+        return;
+    }
     if (at - m_lease->lastPing >= helper::leaseMs) { endLease(u"no ping for 15 s"_s); return; }
     // The files (test mark, config, temperature) once a second
     if (m_lastCheck < 0 || at - m_lastCheck >= 1000 || at < m_lastCheck) {
         m_lastCheck = at;
+        retryHandBacks();
+        if (!m_lease) return;
         if (!mayWriteNow()) { endLease(u"the plugin may not write any more (its test mode ended)"_s); return; }
+        // The holder still allowed (solwind helper deny) and still logged in
+        QString error;
+        const auto conf = config(&error);
+        if (conf && !conf->allow.contains(uint(m_lease->client->uid))) { endLease(u"its user isn't allowed any more"_s); return; }
+        if (!sessionOpen(m_lease->client->uid)) { endLease(u"its user logged out"_s); return; }
         hotRule();
         if (!m_lease) return;
     }

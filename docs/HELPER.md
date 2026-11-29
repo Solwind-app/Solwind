@@ -116,6 +116,19 @@ The helper doesn't exit while it holds a lease (socket activation: no idle exit 
 `handBackCommand` is empty: the helper does it, faster (a closed connection is seen at once) and also when solwindd
 hangs.
 
+## Also kept by the helper (after review)
+
+- A hand-back write that fails isn't forgotten: it is tried again every second until every mode file reads `auto`
+  (the helper keeps running, so `ExecStopPost` wouldn't). A new lease of the same fans ends that retry.
+- At the hard limit a 100 % write that fails is written again every second.
+- The holder's lease ends when `solwind helper deny` removes its uid, or when its user logs out
+  (`sd_uid_get_state` neither `active` nor `online`), checked every second.
+- The mode files are read again before every write (another program or the firmware may have changed one).
+- At most 4 connections per uid (64 in all), so one user can't keep another's solwindd out; a client that doesn't
+  read its answers is closed once 64 KiB of them wait.
+- A `ping` without the lease is answered `no-lease`: solwindd learns at once that the helper ended it.
+- As root the environment can't move the helper's folders (`SOLWIND_*` are for the tests, run as a user).
+
 ## Broken configuration: the safe side
 
 `helper.conf` or a plugin file that can't be read, isn't valid, or has the wrong owner or mode (not root, or writable by

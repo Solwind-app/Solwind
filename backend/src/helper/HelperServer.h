@@ -20,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include <sys/types.h>
 
@@ -50,7 +51,8 @@ constexpr qint64 leaseMs = 15000;          // without a ping for this long: ever
 constexpr qint64 noTempMs = 15000;         // a fan Solwind set, no temperature for this long: 100 %
 constexpr qint64 applyEveryMs = 1000;      // speeds written at most this often (newer ones wait and replace)
 constexpr double maxLimit = 95, hyst = 3;
-constexpr int maxLine = 4096, maxClients = 16;
+constexpr int maxLine = 4096, maxClients = 64, maxPerUid = 4;
+constexpr qint64 maxOutput = 64 * 1024;   // replies a client doesn't read: closed beyond this
 constexpr qint64 idleMs = 60000;           // a connection without the lease that says nothing for this long is closed
 }
 
@@ -73,7 +75,8 @@ public:
     // For the tests: the clocks and the session check, and one tick of the timers
     std::function<qint64()> now;               // ms, monotonic
     std::function<qint64()> boottime;          // ns, CLOCK_BOOTTIME
-    std::function<bool(uid_t)> sessionActive;  // sd_uid_get_state(uid) == "active"
+    std::function<bool(uid_t)> sessionActive;  // sd_uid_get_state(uid) == "active" (to claim)
+    std::function<bool(uid_t)> sessionOpen;    // ... "active" or "online": still logged in (to keep the lease)
     void tick();
     bool hasLease() const { return m_lease != nullptr; }
 
@@ -94,7 +97,8 @@ private:
     bool mayWriteNow() const;                  // the lease's plugin may still write (its test mode may have ended)
     // Writes the lease's speeds now ("" or what went wrong)
     QString apply();
-    void handBackAll(Lease &l);
+    bool handBackAll(FanDriver &d);            // every mode file to automatic; false: one write failed
+    void retryHandBacks();                     // the ones that failed, again (each second, until they took)
     void hotRule();
 
     HelperOptions m_opt;
@@ -103,4 +107,5 @@ private:
     std::unique_ptr<Lease> m_lease;
     QTimer m_timer;
     qint64 m_lastCheck = -1;                   // when the files were checked last (tick)
+    std::vector<std::unique_ptr<FanDriver>> m_handBacks;   // hand-backs that failed: tried again
 };
