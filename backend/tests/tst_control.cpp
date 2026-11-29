@@ -270,6 +270,47 @@ private slots:
         QVERIFY(std::isnan(r.c.sourceTemp(0, u"cpu"_s)));
     }
 
+    // ---------- fans with ids ----------
+    // A plugin that gives ids may list its fans in another order: each fan's setting and the loop's state for it (the
+    // speed sent, the safety hold, a curve's level) go with the fan, not with the position
+    void stateFollowsTheFanId()
+    {
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.p.fanList[0].id = u"json:T/x:platform/x:pwm1"_s;
+        r.p.fanList[1].id = u"json:T/x:platform/x:pwm2"_s;
+        r.temp(50);
+        r.c.applyTarget(1, fixedSt(0.6));                      // pwm2
+        QCOMPARE(r.p.log.last(), u"spd 1 60"_s);
+        r.c.applyTarget(0, curveSt({ { 40, 20 }, { 80, 100 } }));   // pwm1
+        QCOMPARE(r.p.log.last(), u"spd 0 40"_s);
+        r.p.fanList[1].temp = 95;                              // pwm2 over the limit: held
+        r.round();
+        QVERIFY(r.c.hot(1) && !r.c.hot(0));
+        QCOMPARE(r.c.level(0), 40.0);
+        // The driver lists them the other way round now
+        std::swap(r.p.fanList[0], r.p.fanList[1]);
+        QVERIFY(r.c.hot(0) && !r.c.hot(1));                    // the hold went with pwm2
+        QCOMPARE(r.c.level(1), 40.0);                          // and the level with pwm1
+        QCOMPARE(r.c.target(0)->mode, 1);
+        QCOMPARE(r.c.target(1)->mode, 2);
+        QCOMPARE(r.c.targetFans(), (QList<int>{ 0, 1 }));
+        r.p.log.clear();
+        r.round();
+        // Nothing to write again: pwm2 is at 100 (held), pwm1 at its level; both were taken
+        QVERIFY2(r.p.log.isEmpty(), qPrintable(r.p.log.join(u", "_s)));
+        r.p.fanList[0].temp = 50;                              // pwm2 cool again: back to its 60 %, at its new place
+        r.round();
+        QCOMPARE(r.p.log, QStringList{ u"spd 0 60"_s });
+        // Without ids, the same swap moves the settings with the position (solwindd's plugins today)
+        Rig n(2);
+        n.p.autoFinish = true;
+        n.temp(50);
+        n.c.applyTarget(1, fixedSt(0.6));
+        std::swap(n.p.fanList[0], n.p.fanList[1]);
+        QCOMPARE(n.c.target(1)->fixed, 0.6);
+    }
+
     // ---------- the safety limit ----------
     void safetyLimit()
     {

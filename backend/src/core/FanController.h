@@ -74,7 +74,7 @@ public:
     double sourceTemp(int fan, const QString &src) const;   // cpu (the driver's) | gpu | max; no GPU: the CPU
     double hottest(int fan) const { return sourceTemp(fan, QStringLiteral("max")); }
     double level(int fan) const;
-    void setLevel(int fan, double v) { m_fans[fan].level = v; }   // (tests)
+    void setLevel(int fan, double v) { m_fans[keyOf(fan)].level = v; }   // (tests)
 
 signals:
     void commandFailed(const QString &msg);               // a speed could not be written
@@ -106,7 +106,10 @@ private:
         std::optional<qint64> noTempSince;    // since when it has no temperature (Curve: its source; Fixed: any)
         std::optional<Release> releasing;     // handed back to automatic, not confirmed yet
     };
-    QMap<int, FanRuntime> m_fans;
+    // By fan key: the fan's id, or "#<position>" for a fan the plugin gives no id (FanId::positional)
+    QMap<QString, FanRuntime> m_fans;
+    QString keyOf(int fan) const;                         // the key of the fan at this position now
+    int indexOf(const QString &key) const;                // its position now, -1 if it isn't in the list
     qint64 m_boostUntil = 0;
     bool m_quitting = false;
 };

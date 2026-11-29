@@ -137,8 +137,9 @@ General rules:
     amdgpu) get two ids instead of "the first one".
   - nbfc: `nbfc:<config name>:<fan index>`. The config is in the id, so another config's settings never apply to these
     fans (what `configId` and `forgetFans` do today; whether they can go then is to check while building it).
-  - The core checks every id: characters `[A-Za-z0-9_.:/-]`, at most 200, unique (a provider giving one twice is
-    refused). Settings are stored by id. A fan that is gone keeps its setting (unowned); when it comes back, the
+  - The core checks every id (core/FanId): printable ASCII (an NBFC config name has spaces), 1 to 200 characters, no
+    space at either end, not starting with `#` (the core's own key for a fan known only by its position), unique (a
+    provider giving one twice is refused). Settings are stored by id. A fan that is gone keeps its setting (unowned); when it comes back, the
     setting applies again.
 - **Object paths come from the id**, escaped as systemd's `sd_bus_path_encode` does (every byte outside
   `[A-Za-z0-9]` becomes `_` and two hex digits): `/…/Solwind1/fan/json_3aHP_2fhp_2dwmi_2dfan_3a…`. Clients may keep a

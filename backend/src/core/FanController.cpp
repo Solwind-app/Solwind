@@ -1,5 +1,6 @@
 #include "FanController.h"
 
+#include "FanId.h"
 #include "I18n.h"
 
 #include <QDateTime>
@@ -33,28 +34,44 @@ bool FanController::hasTargets() const
     return std::any_of(m_fans.cbegin(), m_fans.cend(), [](const FanRuntime &r) { return r.target.has_value(); });
 }
 
+QString FanController::keyOf(int fan) const
+{
+    const auto &f = m_plugin.fans();
+    return fan >= 0 && fan < f.size() && !f[fan].id.isEmpty() ? f[fan].id : FanId::positional(fan);
+}
+
+int FanController::indexOf(const QString &key) const
+{
+    if (const auto n = FanId::position(key)) return *n;
+    const auto &f = m_plugin.fans();
+    for (int i = 0; i < f.size(); ++i) if (f[i].id == key) return i;
+    return -1;
+}
+
 std::optional<FanSt> FanController::target(int fan) const
 {
-    const auto it = m_fans.constFind(fan);
+    const auto it = m_fans.constFind(keyOf(fan));
     return it == m_fans.cend() ? std::nullopt : it->target;
 }
 
 bool FanController::hot(int fan) const
 {
-    const auto it = m_fans.constFind(fan);
+    const auto it = m_fans.constFind(keyOf(fan));
     return it != m_fans.cend() && it->hot;
 }
 
 double FanController::level(int fan) const
 {
-    const auto it = m_fans.constFind(fan);
+    const auto it = m_fans.constFind(keyOf(fan));
     return it == m_fans.cend() || !it->level ? NaN : *it->level;
 }
 
 QList<int> FanController::targetFans() const
 {
     QList<int> out;
-    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it) if (it->target) out << it.key();
+    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it)
+        if (it->target) if (const int i = indexOf(it.key()); i >= 0) out << i;
+    std::sort(out.begin(), out.end());
     return out;
 }
 
@@ -112,7 +129,7 @@ void FanController::applyTarget(int idx, const FanSt &st)
     if (idx < 0) for (int i = 0; i < m_plugin.fans().size(); ++i) ids << i;
     else ids << idx;
     for (int i : ids) {
-        FanRuntime &r = m_fans[i];
+        FanRuntime &r = m_fans[keyOf(i)];
         r.lastSent.reset();
         r.inFlight = false;
         r.takenAt = 0;
@@ -129,11 +146,11 @@ void FanController::applyTarget(int idx, const FanSt &st)
 
 // A fan handed back to automatic: confirmed by a read started after it was asked, otherwise asked again (every 4 s,
 // at most 5 times, then reported)
-void FanController::markReleasing(int i) { m_fans[i].releasing = Release{ now(), m_plugin.pollSeq(), 0 }; }
+void FanController::markReleasing(int i) { m_fans[keyOf(i)].releasing = Release{ now(), m_plugin.pollSeq(), 0 }; }
 
 void FanController::checkRelease(int i, qint64 t)
 {
-    const auto it = m_fans.find(i);
+    const auto it = m_fans.find(keyOf(i));
     if (it == m_fans.end() || !it->releasing) return;
     Release *r = &*it->releasing;
     if (m_plugin.fans()[i].autoControl && m_plugin.statusSeq() > r->seq) { it->releasing.reset(); return; }
@@ -165,7 +182,7 @@ void FanController::control()
         const FanPlugin::Fan &f = fans[i];
         // (r is not used after send() / checkRelease() in a round: a plugin answering at once could make a slot clear
         // m_fans - another config - and leave r dangling)
-        FanRuntime &r = m_fans[i];
+        FanRuntime &r = m_fans[keyOf(i)];
         // The driver went back to auto or holds another speed than the one sent (changed outside Solwind, an old one
         // restored): write it again. Judged only from a read started after the driver took the command; not in
         // critical mode, where the driver runs the fan at 100% by itself.
@@ -211,9 +228,10 @@ void FanController::control()
 void FanController::send(int i, int pct)
 {
     if (!canWrite()) return;
-    m_fans[i].inFlight = true;
-    m_plugin.setPercent(i, pct, [this, i, pct](bool ok, const QString &err) {
-        const auto it = m_fans.find(i);
+    const QString key = keyOf(i);
+    m_fans[key].inFlight = true;
+    m_plugin.setPercent(i, pct, [this, i, key, pct](bool ok, const QString &err) {
+        const auto it = m_fans.find(key);
         // Forgotten meanwhile (another config): the fan isn't ours any more, its answer doesn't count (a fan that was
         // ours is marked for handing back again by forgetFans, so its entry is there)
         if (it == m_fans.end()) return;
@@ -253,7 +271,7 @@ bool FanController::setBoost(qint64 minutes)
         m_boostUntil = 0;
         // Each fan back to its own setting: fans without one go to automatic, Fixed/Curve ones are worked out again
         for (int i = 0; i < m_plugin.fans().size(); ++i) {
-            FanRuntime &r = m_fans[i];
+            FanRuntime &r = m_fans[keyOf(i)];
             r.lastSent.reset();
             r.level.reset();
             if (!r.target) {
@@ -279,8 +297,11 @@ void FanController::checkBoost()
 
 void FanController::forgetFans()
 {
+    // (by position, as the fans were listed: a fan that isn't in the list any more can't be asked)
     QList<int> owned;
-    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it) if (it->target || it->releasing) owned << it.key();
+    for (auto it = m_fans.cbegin(); it != m_fans.cend(); ++it)
+        if (it->target || it->releasing) if (const int i = indexOf(it.key()); i >= 0) owned << i;
+    std::sort(owned.begin(), owned.end());
     m_fans.clear();
     for (int k : owned) markReleasing(k);
     if (m_plugin.running() && !boosting()) for (int k : owned) sendAuto(k);

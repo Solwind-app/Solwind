@@ -16,7 +16,7 @@ function(solwind_test name)
                                                PLUGINS_DIR="${CMAKE_BINARY_DIR}/plugins")
 endfunction()
 
-foreach(t jscompat settings cmd reader sensors control fanstate alerts catalog jsonplugin)
+foreach(t jscompat settings cmd reader sensors control fanstate alerts catalog jsonplugin fanid)
     solwind_test(tst_${t})
     add_test(NAME ${t} COMMAND tst_${t})
 endforeach()

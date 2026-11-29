@@ -29,6 +29,9 @@ public:
         bool critical = false;            // it runs the fan at 100% by itself (e.g. NBFC's critical mode)
         double current = 0;               // %
         double target = 0;                // %
+        // Stable id (FanId: the core sets its form and checks it); "" = known only by its position (the core then
+        // keys it "#<position>")
+        QString id = {};
     };
     // A command's result: ok, and the first line of what went wrong
     using Done = std::function<void(bool ok, const QString &error)>;
