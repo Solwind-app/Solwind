@@ -16,6 +16,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -132,6 +133,9 @@ JsonFan::JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *
     m_config = m_config.simplified();
     for (const JsonFanSpec::Fan &f : m_spec.fans) m_fans << Fan{ f.name };
     m_pct = QList<int>(m_spec.fans.size(), -1);
+    m_stillSince = QList<std::optional<qint64>>(m_spec.fans.size());
+    m_stillReads = QList<int>(m_spec.fans.size(), 0);
+    now = [] { return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); };
     m_mode = QList<int>(m_spec.sharedMode() ? 1 : m_spec.fans.size(), m_spec.autoValue);
     m_timer.setInterval(5000);
     connect(&m_timer, &QTimer::timeout, this, &JsonFan::poll);
@@ -218,8 +222,10 @@ void JsonFan::poll()
 
     const bool anySpeed = std::any_of(m_pct.begin(), m_pct.end(), [](int p) { return p >= 0; });
     QList<Fan> fans = m_fans;
+    QList<std::optional<qint64>> pwms;
     for (int i = 0; i < fans.size(); ++i) {
         const auto pwm = up ? sysfs::readInt(dir + u'/' + m_spec.fans[i].pwm) : std::nullopt;
+        pwms << pwm;
         Fan &f = fans[i];
         f.temp = m_temp;
         f.current = pwm ? std::clamp(double(*pwm) * 100.0 / m_spec.pwmMax, 0.0, 100.0) : 0;
@@ -233,6 +239,30 @@ void JsonFan::poll()
     m_writable = writable;
     m_up = up;
     m_fans = fans;
+    // A fan that doesn't turn although it is asked to (the driver may not take speeds on this laptop: a board where the
+    // command does nothing; or the fan is stuck): back to automatic, and said
+    QList<int> still = up && modesRead && m_writable ? notTurning(pwms, anySpeed) : QList<int>();
+    if (!still.isEmpty()) {
+        QStringList named;
+        for (int i : still) named << m_spec.fans[i].name;
+        const QString why = m_host.t(u"%1 didn't turn for 15 s although Solwind asked for half its speed or more: back on automatic. The driver may not take speeds on this laptop, or the fan is stuck."_s)
+                                .arg(named.join(u", "_s));
+        std::fprintf(stderr, "solwindd: %s\n", qPrintable(why));
+        // (one mode file: none can be handed back alone)
+        const bool all = m_spec.sharedMode() || still.size() == m_pct.size();
+        if (m_helperSha.isEmpty()) {
+            if (all) m_pct.fill(-1);
+            else for (int i : still) m_pct[i] = -1;
+            const QString e = apply();
+            if (!e.isEmpty()) std::fprintf(stderr, "solwindd: handing it back failed: %s\n", qPrintable(e));
+        } else if (all) {
+            helperChange(-1, -1, nullptr);
+        } else {
+            for (int i : still) helperChange(i, -1, nullptr);
+        }
+        if (all) emit handedBack(-1, why);
+        else for (int i : still) emit handedBack(i, why);
+    }
     if (!takenBack.isEmpty()) {
         const QString why = m_host.t(u"The firmware took the fans back; Solwind leaves them to it"_s);
         // (one mode file: all of them went back)
@@ -247,6 +277,31 @@ void JsonFan::poll()
         else claim();
     }
     if (changedNow) emit changed();
+}
+
+QList<int> JsonFan::notTurning(const QList<std::optional<qint64>> &pwm, bool anySpeed)
+{
+    QList<int> out;
+    const int top = *std::max_element(m_pct.begin(), m_pct.end());
+    const qint64 t = now();
+    for (int i = 0; i < m_pct.size(); ++i) {
+        const QString &rpmFile = m_spec.fans[i].rpm;
+        // What it runs at: its own speed, or with one mode file the highest one (a fan on Auto next to it)
+        const int asked = m_pct[i] >= 0 ? m_pct[i] : (m_spec.sharedMode() && anySpeed ? top : -1);
+        const bool manual = m_mode[m_spec.sharedMode() ? 0 : i] == m_spec.manual;
+        const auto rpm = rpmFile.isEmpty() ? std::nullopt : sysfs::readInt(m_drv.dir() + u'/' + rpmFile);
+        // (the speed file says it too: a command that didn't get there yet isn't the fan's fault)
+        const bool still = manual && asked >= 50 && pwm.value(i) && 2 * *pwm.value(i) >= m_spec.pwmMax && rpm && *rpm == 0;
+        if (!still) { m_stillSince[i].reset(); m_stillReads[i] = 0; continue; }
+        if (!m_stillSince[i] || t < *m_stillSince[i]) { m_stillSince[i] = t; m_stillReads[i] = 0; }
+        ++m_stillReads[i];
+        if (t - *m_stillSince[i] >= notTurningMs && m_stillReads[i] >= 3) {
+            out << i;
+            m_stillSince[i].reset();
+            m_stillReads[i] = 0;
+        }
+    }
+    return out;
 }
 
 QString JsonFan::blockedReason(bool withHolding) const

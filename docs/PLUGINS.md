@@ -124,7 +124,7 @@ Every field:
 | `fan.hwmon.files` | | more files the driver must have; the mode and pwm files are required anyway |
 | `fan.mode.file` | required | the file that switches between manual and automatic: `pwm<N>_enable`, or `pwm{n}_enable` if every fan has its own (`{n}` = 1, 2, ...); with a fixed number, one file switches all fans |
 | `fan.mode.manual`, `fan.mode.auto` | required | the values (0–9) for manual and automatic |
-| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the file with its speed: `pwm<N>` or `fan<N>_target`, the kernel's hwmon fan files; nothing else can be written) |
+| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the file with its speed: `pwm<N>` or `fan<N>_target`, the kernel's hwmon fan files; nothing else can be written), `rpm` (optional: its `fan<N>_input`. A fan asked for half its speed or more that reads 0 RPM for 15 s is put back on automatic and the user is told: the driver may not take speeds on that laptop, or the fan is stuck. Give it whenever the driver has one, after checking which fan it is) |
 | `fan.pwmMax` | | the speed file's top value (default 255) |
 | `fan.minPercent` | required | 0–100: a speed is never written below this. Find out the lowest speed your fans really run at; `0` only if 0 is safe on this driver |
 | `fan.temperature` | | `cpu` (coretemp / k10temp, the default) or a file in the driver's folder (millidegrees) |

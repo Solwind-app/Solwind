@@ -127,8 +127,12 @@ QList<probe::Draft> probe::drafts(const Paths &paths, QStringList *notes, const 
         for (int i = 1; i <= fans; ++i) {
             QString label = sysfs::readText(dir + u"/fan%1_label"_s.arg(i)).simplified().left(32);
             if (label.isEmpty()) label = u"Fan %1"_s.arg(i);
-            fanLines << u"            { \"name\": "_s + q(label) + u", \"pwm\": \"pwm"_s + QString::number(i) + u"\" }"_s;
             const auto rpm = sysfs::readInt(dir + u"/fan%1_input"_s.arg(i));
+            // (fan<N>_input next to pwm<N>: the usual pairing, not a rule of the kernel's: said to check)
+            fanLines << u"            { \"name\": "_s + q(label) + u", \"pwm\": \"pwm"_s + QString::number(i) + u"\""_s
+                            + (rpm ? u", \"rpm\": \"fan"_s + QString::number(i) + u"_input\""_s : QString()) + u" }"_s;
+            if (rpm)
+                d.verify << t(u"\"rpm\": fan%1_input is taken for the fan pwm%1 drives (a fan that doesn't turn at half its speed or more is handed back). Check it: set one fan faster than the others and watch which RPM follows"_s).arg(i);
             const auto now = sysfs::readInt(dir + u"/pwm%1"_s.arg(i));
             d.read << t(u"pwm%1 = %2 now%3"_s).arg(i).arg(now ? QString::number(*now) : u"?"_s)
                           .arg(rpm ? u", fan%1_input = %2 RPM"_s.arg(i).arg(*rpm) : t(u" (no fan%1_input: the RPM can't be watched)"_s).arg(i));
@@ -258,9 +262,10 @@ int probe::runCheck(const Paths &paths, const QString &file, const QString &help
                    .arg(s.manual).arg(s.autoValue) << Qt::endl;
     for (int i = 0; i < s.fans.size(); ++i) {
         const auto pwm = sysfs::readInt(dir + u'/' + s.fans[i].pwm);
-        const auto rpm = sysfs::readInt(dir + u"/fan%1_input"_s.arg(i + 1));
+        const auto rpm = s.fans[i].rpm.isEmpty() ? std::nullopt : sysfs::readInt(dir + u'/' + s.fans[i].rpm);
         out << u"  %1 (%2): %3%4"_s.arg(s.fans[i].name, s.fans[i].pwm, pwm ? QString::number(*pwm) : u"?"_s,
-                                        rpm ? u", %1 RPM"_s.arg(*rpm) : QString()) << Qt::endl;
+                                        rpm ? u", %1 RPM"_s.arg(*rpm)
+                                            : s.fans[i].rpm.isEmpty() ? t(u" (no \"rpm\" file: a fan that doesn't turn isn't noticed)"_s) : u", RPM ?"_s) << Qt::endl;
     }
     out << t(u"  lowest speed written: %1 % = %2 of %3"_s).arg(s.minPercent).arg(d.pwmOf(0)).arg(s.pwmMax) << Qt::endl;
     const auto trust = s.trustHere(paths);

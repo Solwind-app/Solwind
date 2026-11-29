@@ -83,6 +83,9 @@ private slots:
         QCOMPARE(fans.size(), 2);
         QCOMPARE(fans[0].toObject().value(u"name"_s).toString(), u"CPU %1 Fan"_s);
         QCOMPARE(fans[1].toObject().value(u"name"_s).toString(), u"Fan 2"_s);
+        QCOMPARE(fans[0].toObject().value(u"rpm"_s).toString(), u"fan1_input"_s);   // (it is there)
+        QVERIFY(!fans[1].toObject().contains(u"rpm"_s));                            // (it isn't)
+        QVERIFY(dr.verify.join(u"\n"_s).contains(u"fan1_input is taken for the fan pwm1 drives"_s));
         QVERIFY(dr.read.join(u"\n"_s).contains(u"one mode file for all 2 fans"_s));
         QVERIFY(dr.read.join(u"\n"_s).contains(u"no fan2_input"_s));
         QVERIFY(dr.verify.join(u"\n"_s).contains(u"\"minPercent\": 100"_s));

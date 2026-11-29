@@ -99,8 +99,12 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         if (!r.ok) break;
         const QJsonObject fo = x.toObject();
         if (!x.isObject()) { r.fail(u"fan.fans: every fan is an object"_s); break; }
-        r.only(fo, { u"name"_s, u"pwm"_s }, u"fan.fans"_s);
-        JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.file(r.str(fo, u"pwm"_s, u"fan.fans"_s, true), u"fan.fans.pwm"_s) };
+        r.only(fo, { u"name"_s, u"pwm"_s, u"rpm"_s }, u"fan.fans"_s);
+        JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.file(r.str(fo, u"pwm"_s, u"fan.fans"_s, true), u"fan.fans.pwm"_s),
+                              r.str(fo, u"rpm"_s, u"fan.fans"_s, false) };
+        static const QRegularExpression rpmRe(u"^fan[1-9][0-9]?_input$"_s);
+        if (r.ok && !one.rpm.isEmpty() && !rpmRe.match(one.rpm).hasMatch())
+            r.fail(u"fan.fans: \"%1\" is not a fan speed file (fan<N>_input)"_s.arg(one.rpm));
         if (r.ok && !speedRe.match(one.pwm).hasMatch())
             r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N> or fan<N>_target)"_s.arg(one.pwm));
         if (r.ok && (one.name.isEmpty() || one.name.size() > 32)) r.fail(u"fan.fans: a fan's \"name\" has 1 to 32 characters"_s);

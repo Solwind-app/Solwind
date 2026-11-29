@@ -31,7 +31,8 @@ struct JsonPluginFile {
 //   "mode": { "file": "pwm1_enable" | "pwm{n}_enable", "manual": 1, "auto": 2 } ({n}: the fan's number, 1.. -
 //     one file per fan; without {n} one file for all fans, and a fan set to Auto next to others with a speed runs at
 //     the highest of them, never by itself: some firmwares stop it),
-//   "fans": [ { "name": "CPU Fan", "pwm": "pwm1" }, ... ] (1-8), "pwmMax": 255, "minPercent": <0-100> (required:
+//   "fans": [ { "name": "CPU Fan", "pwm": "pwm1", "rpm": "fan1_input" }, ... ] (1-8; "rpm" optional: the file with this
+//     fan's speed, then a fan that doesn't turn at a speed is handed back), "pwmMax": 255, "minPercent": <0-100> (required:
 //     a speed is never written below it), "temperature": "cpu" (coretemp / k10temp) | "<file in the hwmon folder>",
 //   "configId": "<text>" (fan settings are saved per it; "{board_name}" etc. are DMI fields; default the id),
 //   "conflicts": ["nbfc"] (refuses speeds while the NBFC service runs), "firmwareTakesOver": false (true: a mode file
@@ -46,7 +47,7 @@ struct JsonFanSpec {
     QStringList hwmonFiles;
     QString modeFile;
     int manual = 1, autoValue = 2;
-    struct Fan { QString name, pwm; };
+    struct Fan { QString name, pwm, rpm = {}; };   // rpm: its fan<N>_input, "" if not given
     QList<Fan> fans;
     int pwmMax = 255;
     int minPercent = 0;

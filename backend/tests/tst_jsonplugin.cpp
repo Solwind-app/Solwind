@@ -254,6 +254,91 @@ private slots:
         QCOMPARE(back.count(), 1);                                 // once
         QCOMPARE(file(u"pwm1_enable"_s), 2);
     }
+    // A fan asked for half its speed or more whose rpm file reads 0 for 15 s (3 reads at least): handed back, said once.
+    // Not below half, not while it turns, not without enough reads, not without an rpm file.
+    void notTurningHandsBack()
+    {
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        put(hw + u"/fan2_input"_s, "0");
+        QByteArray withRpm = sharedFan;
+        withRpm.replace("\"pwm\": \"pwm1\" }", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\" }")
+               .replace("\"pwm\": \"pwm2\" }", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\" }");
+        load(withRpm, u"Test/shared"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 1'000'000;
+        jf->now = [&] { return t; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 60);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        for (int s = 0; s < 3; ++s) { jf->readNow(); t += 5000; }    // 0, 5, 10 s
+        QCOMPARE(back.count(), 0);
+        jf->readNow();                                               // 15 s, 4 reads
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(back[0][0].toInt(), -1);                            // (one mode file: all of them)
+        QVERIFY2(back[0][1].toString().startsWith(u"CPU Fan, GPU Fan didn't turn for 15 s"_s), qPrintable(back[0][1].toString()));
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // it turns: nothing
+        percent(0, 60);
+        put(hw + u"/fan1_input"_s, "2400");
+        put(hw + u"/fan2_input"_s, "2300");
+        for (int s = 0; s < 5; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        // below half: 0 RPM can be the fan's lowest speed
+        put(hw + u"/fan1_input"_s, "0");
+        put(hw + u"/fan2_input"_s, "0");
+        percent(0, 45);
+        for (int s = 0; s < 5; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        // a jump of 20 s with two reads isn't enough: the third is (the command reads once itself)
+        percent(0, 60);
+        QTest::qWait(20);                                            // (its read after it)
+        t += 20000;
+        jf->readNow();
+        QCOMPARE(back.count(), 1);
+        jf->readNow();
+        QCOMPARE(back.count(), 2);
+        // one mode file and only one fan still: both go back (one can't alone)
+        percent(0, 60);
+        put(hw + u"/fan2_input"_s, "2300");
+        for (int s = 0; s < 4; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 3);
+        QCOMPARE(back[2][0].toInt(), -1);
+        QVERIFY2(back[2][1].toString().startsWith(u"CPU Fan didn't turn"_s), qPrintable(back[2][1].toString()));
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // without an rpm file: never
+        load(sharedFan, u"Test/shared"_s);
+        jf = static_cast<JsonFan *>(p.get());
+        jf->now = [&] { return t; };
+        QSignalSpy back2(p.get(), &FanPlugin::handedBack);
+        percent(0, 80);
+        for (int s = 0; s < 5; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back2.count(), 0);
+        // an rpm file that isn't one
+        QByteArray bad = withRpm;
+        bad.replace("\"rpm\": \"fan1_input\"", "\"rpm\": \"pwm1\"");
+        QCOMPARE(refused(bad, u"Test/shared"_s), u"fan.fans: \"pwm1\" is not a fan speed file (fan<N>_input)"_s);
+    }
+    // One mode file per fan: only the fan that doesn't turn goes back
+    void notTurningPerFan()
+    {
+        world("it87");
+        put(hw + u"/fan2_input"_s, "0");
+        QByteArray withRpm = perFan;
+        withRpm.replace("\"pwm\": \"pwm2\" }", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\" }");
+        load(withRpm, u"Test/perfan"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 5'000'000;
+        jf->now = [&] { return t; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 70);
+        percent(1, 90);
+        for (int s = 0; s < 4; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(back[0][0].toInt(), 1);
+        QCOMPARE(file(u"pwm2_enable"_s), 2);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
     void dmiMatchAndDriverMoved()
     {
         world("hp", "9999");

@@ -10,7 +10,9 @@
 #include <QJsonObject>
 #include <QTimer>
 
+#include <functional>
 #include <limits>
+#include <optional>
 #include <memory>
 
 // Plugins written as a JSON file instead of C++ (docs/PLUGINS.md "JSON plugins"): <Brand>/<name>.plugin.json in a
@@ -94,6 +96,11 @@ public:
     static QString find(const JsonFanSpec &spec, const Paths &paths) { return FanDriver::find(spec, paths); }
     int pwmOf(int percent) const { return m_drv.pwmOf(percent); }
 
+    // A fan at half its speed or more whose rpm file reads 0 for this long (and 3 reads) is handed back (tests change it)
+    qint64 notTurningMs = 15000;
+    std::function<qint64()> now;           // ms, steady (tests)
+    void readNow() { poll(); }             // one status read now (tests)
+
     QString id() const override { return m_id; }
     Trust trust() const override;
     void start() override;
@@ -123,6 +130,8 @@ private:
     void helperChange(int fan, int pct, const Done &done);
     void claim();                          // the lease, if it isn't held or asked for
     QString helperReason() const;          // why the helper doesn't take speeds now
+    // Fans asked to turn that read 0 RPM for notTurningMs: their position (they are given back by the caller)
+    QList<int> notTurning(const QList<std::optional<qint64>> &pwm, bool anySpeed);
     void finish(const Done &done, const QString &error);
 
     const QString m_id;
@@ -140,4 +149,6 @@ private:
     HelperClient *m_helper = nullptr;
     QString m_helperCode, m_helperError, m_holder;   // the last claim's refusal (m_holder: who holds the fans)
     quint64 m_seq = 0;
+    QList<std::optional<qint64>> m_stillSince;   // per fan: since when it reads 0 RPM at a speed
+    QList<int> m_stillReads;
 };
