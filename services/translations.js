@@ -406,6 +406,7 @@ var dict = {
         "The fan plugin %1 only reads the fans": "%1 fan eklentisi fanları sadece okuyor",
         "Testing a fan plugin": "Bir fan eklentisi deneniyor",
         "%1 hasn't been tested on hardware and now drives your fans. Watch the temperatures and the fan speeds; to stop: solwind plugin test %1 off": "%1 donanımda test edilmedi ve şu an fanlarını sürüyor. Sıcaklıkları ve fan hızlarını izle; durdurmak için: solwind plugin test %1 off",
+        "%1 hasn't been tested on hardware and now drives your fans. Watch the temperatures and the fan speeds; to stop: solwind helper test %1 off": "%1 donanımda test edilmedi ve şu an fanlarını sürüyor. Sıcaklıkları ve fan hızlarını izle; durdurmak için: solwind helper test %1 off",
         "%1 isn't tested here any more: it only reads the fans again.": "%1 artık burada denenmiyor: fanları yine sadece okuyor.",
         "%1 isn't a fan plugin: only fan plugins are tested this way": "%1 bir fan eklentisi değil: bu yolla sadece fan eklentileri denenir",
         "%1 is tested already: it writes without this": "%1 zaten test edilmiş: bu olmadan da yazıyor",

@@ -199,6 +199,7 @@ void PluginLoader::loadJson(const QString &file, const QString &id, QStringList 
     p.file = file;
     p.format = u"json"_s;
     p.testing = testing;
+    p.viaHelper = viaHelper;
     if (testing) j->setTesting();
     p.instance = j.get();
     seen << p.id;

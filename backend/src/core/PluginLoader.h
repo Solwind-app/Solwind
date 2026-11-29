@@ -35,6 +35,7 @@ public:
         // `solwind plugin test` made a marker <plugin>.testing next to it: an Untested fan plugin may write (the user
         // tries it on this laptop and watches the fans)
         bool testing = false;
+        bool viaHelper = false;            // in the fan helper's folder: written through it, which hands the fans back
         SolwindPlugin *instance = nullptr;
     };
     struct Failure { QString file, why; };

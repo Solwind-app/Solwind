@@ -122,16 +122,18 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "solwindd: %s is marked for testing, but it isn't an untested plugin: the mark changes nothing\n", qPrintable(p.id));
             continue;
         }
-        // Writing needs a way to give the fans back after a crash; a plugin without one is never tested this way
-        if (fan.handBackCommand().isEmpty()) {
+        // Writing needs a way to give the fans back after a crash; a plugin without one is never tested this way (the
+        // fan helper's plugins have one: the helper itself, which hands back as soon as solwindd's connection closes)
+        if (fan.handBackCommand().isEmpty() && !p.viaHelper) {
             std::fprintf(stderr, "solwindd: %s is marked for testing, but it has no hand-back after a crash: it only reads\n", qPrintable(p.id));
             continue;
         }
         fans.setTesting(true);
         std::fprintf(stderr, "solwindd: TESTING the untested fan plugin %s: it writes to the fans. Watch the temperatures; "
-                             "solwind plugin test %s off ends it\n", qPrintable(p.id), qPrintable(p.id));
+                             "solwind %s test %s off ends it\n", qPrintable(p.id), p.viaHelper ? "helper" : "plugin", qPrintable(p.id));
         notifier.send(i18n.t(u"Testing a fan plugin"_s),
-                      i18n.t(u"%1 hasn't been tested on hardware and now drives your fans. Watch the temperatures and the fan speeds; to stop: solwind plugin test %1 off"_s).arg(p.id),
+                      (p.viaHelper ? i18n.t(u"%1 hasn't been tested on hardware and now drives your fans. Watch the temperatures and the fan speeds; to stop: solwind helper test %1 off"_s)
+                                   : i18n.t(u"%1 hasn't been tested on hardware and now drives your fans. Watch the temperatures and the fan speeds; to stop: solwind plugin test %1 off"_s)).arg(p.id),
                       Notifier::Normal, u"dialog-warning"_s, true);
     }
     FanState fanState(fan, fans, settings, i18n, notifier);

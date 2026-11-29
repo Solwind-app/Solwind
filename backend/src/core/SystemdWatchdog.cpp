@@ -1,5 +1,7 @@
 #include "SystemdWatchdog.h"
 
+#include <QCoreApplication>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
@@ -24,7 +26,7 @@ SystemdWatchdog::SystemdWatchdog(QObject *parent) : QObject(parent)
     if (path.size() >= qsizetype(sizeof(sockaddr_un::sun_path))) return;
     m_fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (m_fd < 0) {
-        std::fprintf(stderr, "solwindd: no socket for systemd's watchdog: %s\n", std::strerror(errno));
+        std::fprintf(stderr, "%s: no socket for systemd's watchdog: %s\n", qPrintable(QCoreApplication::applicationName()), std::strerror(errno));
         return;
     }
     m_address = path;
@@ -43,7 +45,7 @@ void SystemdWatchdog::start()
     if (!enabled()) return;
     ping();
     m_timer.start();
-    std::fprintf(stderr, "solwindd: systemd's watchdog on, a ping every %d ms\n", m_timer.interval());
+    std::fprintf(stderr, "%s: systemd's watchdog on, a ping every %d ms\n", qPrintable(QCoreApplication::applicationName()), m_timer.interval());
 }
 
 void SystemdWatchdog::ping()
@@ -56,7 +58,7 @@ void SystemdWatchdog::ping()
     static const char msg[] = "WATCHDOG=1";
     if (::sendto(m_fd, msg, sizeof msg - 1, MSG_NOSIGNAL, reinterpret_cast<const sockaddr *>(&a), len) < 0) {
         static bool told = false;                         // (once: every few seconds would flood the journal)
-        if (!told) std::fprintf(stderr, "solwindd: systemd's watchdog not reached: %s\n", std::strerror(errno));
+        if (!told) std::fprintf(stderr, "%s: systemd's watchdog not reached: %s\n", qPrintable(QCoreApplication::applicationName()), std::strerror(errno));
         told = true;
     }
 }
