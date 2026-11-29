@@ -39,7 +39,7 @@ class DaemonApi : public QObject, protected QDBusContext
 public:
     static constexpr const char *serviceName = "solwind.Daemon";
     static constexpr const char *objectPath = "/solwind";
-    static constexpr uint currentApiVersion = 2;          // 1: Solwind 1.0.0; 2: after it (docs/DBUS.md "Versions")
+    static constexpr uint currentApiVersion = 2;          // 1: Solwind 1.0.0; 2: 1.1.0 (docs/DBUS.md "Versions")
 
     DaemonApi(const Paths &paths, Settings &settings, const I18n &i18n, bool settingsLoaded,
               ClientHints *hints = nullptr, QObject *parent = nullptr);
