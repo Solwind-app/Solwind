@@ -229,6 +229,17 @@ double FanController::sourceTemp(int i, const QString &src) const
     return c;
 }
 
+QString FanController::follows(int i) const
+{
+    const auto it = m_fans.constFind(keyOf(i));
+    if (it == m_fans.cend() || !it->target || it->target->mode != 2) return QString();
+    const bool c = std::isfinite(tempOf(i)), g = gpuTemp && std::isfinite(gpuTemp());
+    const QString &src = it->target->src;
+    if (src == u"gpu"_s) return g ? u"gpu"_s : c ? u"cpu"_s : u"none"_s;
+    if (src == u"max"_s) return c && g ? u"max"_s : g ? u"gpu"_s : c ? u"cpu"_s : u"none"_s;
+    return c ? u"cpu"_s : u"none"_s;
+}
+
 // ---------- curves ----------
 
 double FanController::curveAt(const FanSt &st, double t)

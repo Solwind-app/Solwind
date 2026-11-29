@@ -58,7 +58,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `Running`, `ReadOnly` | b | The fan driver (or NBFC's service) answers; it takes no speeds now (NBFC's read-only mode, no write permission, ...) |
 | `WriteBlocked` | a{sv} | (API 2) Why Solwind can't write the fans now, and what fixes it: `code` (`""` = it can; see *Why it can't write* below), `reason` (in the user's language), `command` (one the user can run, `""` if none), `action` (a method of `solwind.Fans` a client may call itself, `""` if none). It says what `SetFan` & co. would be refused with |
 | `Temp` | d | The fan driver's own temperature (°C) |
-| `Fans` | aa{sv} | One per fan: `id` (API 2, see *Fan ids* below), `name`, `temp`, `auto`, `critical`, `current`, `target` (%), `rpm` |
+| `Fans` | aa{sv} | One per fan: `id` (API 2, see *Fan ids* below), `name`, `temp`, `auto`, `critical`, `current`, `target` (%), `rpm`; (API 2) `follows`: the temperature its Curve setting follows right now, `cpu`, `gpu`, `max` or `none` (nothing can be read: 100 % after 15 s), `""` without a Curve setting. A Curve on `gpu` while the GPU can't be read says `cpu`, because that is what it follows then. It is the curve's source only: max fan (`BoostUntil`) and the safety limit (`SafetyHeld`) override the curve, and while the fans can't be written (`WriteBlocked`) nothing is. `linked` (b): it is on automatic, but its driver has one mode for every fan and another fan has a speed, so it runs at the highest speed Solwind asks of the others (JSON fan plugins; always false for the others) |
 | `ConfigId`, `FileConfigId` | s | The config the fans belong to; *service:* the one selected in `/etc/nbfc/nbfc.json` |
 | `NoConfig`, `ConfigPending` | b | *service:* none selected yet; selected, but used only after NBFC restarts |
 | `Configs`, `Recommended` | as | *service:* known configs; the ones `Recommend` found |
@@ -181,9 +181,17 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 
 ## Versions
 
-`ApiVersion` goes up by one with every change to what clients can call or read; the list below says what came when. The interface only grows: nothing listed here is removed or changes its meaning under the same interface name. If that ever has to happen, it becomes a new interface (`solwind.Fans2`, ...) next to the old one. (One exception, before API 2 was released: the development-only observe mode went away, see below.)
+`ApiVersion` goes up by one with every change to what clients can call or read; the list below says what came when.
+
+**From API 2 on, the interface only grows:** nothing is removed or changes its meaning under the same interface name. If that ever has to happen, it becomes a new interface (`solwind.Fans2`, ...) next to the old one.
+
+**API 2 broke that once, for safety.** A client written for Solwind 1.0.0 (API 1) can meet three changes:
+
+- `SetSafety` takes 70–95 °C (was 70–100): a higher value is refused with `solwind.Error.Usage`, and a saved higher limit reads as 95.
+- While the fan plugin only reads (`Trust` `untested` or `readOnly`, or its fan ids can't be used: `WriteBlocked` `fan-ids`), `SetFan`, `SetGlobal`, `SetGlobalOn`, `ApplyProfile` and `SetBoost` are refused with `solwind.Error.Failed`. In API 1 they were taken and did nothing.
+- The observe mode is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` is always false.
 
 | ApiVersion | Solwind | Changes |
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
-| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id` in `Fans` and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
+| 2 | after 1.0.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id`, `follows` and `linked` in `Fans`, and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |

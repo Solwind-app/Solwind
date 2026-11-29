@@ -74,6 +74,8 @@ What a full UI shows, and where it comes from. Everything not listed here is in 
 |---|---|
 | each fan: speed %, RPM, automatic or driven | `Fans` (`id`, `name`, `current`, `target`, `rpm`, `auto`, `temp`) |
 | does the plugin write at all | `Trust`: `writeTested` or `testing` write; `untested`, `readOnly` only read |
+| what a Curve follows now | `Fans` `follows`: show it when it isn't the source the user chose (a `gpu` curve says `cpu` while the GPU can't be read). Max fan and `SafetyHeld` override the curve |
+| a fan on Auto that isn't free | `Fans` `linked`: on automatic, but it runs at the highest speed asked of the other fans (one mode for every fan). Show "runs with the other fans", not plain "Auto" |
 | temperatures | `Cpu`, `Gpu`, `Readings` on `/solwind/Sensors` |
 | each fan's setting: Auto / Fixed % / Curve | `FanSettings` (same order as `Fans`); change with `SetFanById(id, setting)` (the format is under *A fan setting* in DBUS.md) |
 | one setting for every fan | `Global`, `GlobalOn`; `SetGlobal`, `SetGlobalOn` |
@@ -139,5 +141,6 @@ report; nothing is sent anywhere).
 
 ## Stability
 
-The interface only grows: what an `ApiVersion` has stays, with the same meaning. A change that can't keep that
-becomes a new interface next to the old one. The "Versions" table in [DBUS.md](DBUS.md) lists every addition.
+From API 2 on, the interface only grows: what an `ApiVersion` has stays, with the same meaning. A change that can't keep
+that becomes a new interface next to the old one. API 2 itself changed three things for safety that a Solwind 1.0.0
+client can notice; [DBUS.md](DBUS.md) "Versions" lists them and every addition.

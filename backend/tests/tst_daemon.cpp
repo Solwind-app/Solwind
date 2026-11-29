@@ -294,6 +294,8 @@ private slots:
         QCOMPARE(list.size(), 2);
         QCOMPARE(list[0].value(u"id"_s).toString(), u"#0"_s);
         QCOMPARE(list[1].value(u"id"_s).toString(), u"#1"_s);
+        QVERIFY(list[0].contains(u"follows"_s) && list[0].contains(u"linked"_s));
+        QCOMPARE(list[0].value(u"linked"_s).toBool(), false);   // (NBFC: no shared mode file of Solwind's)
         QVERIFY(!setting(1).contains(u"id"_s));                      // (FanSettings go back to SetFan as they are)
         QDBusInterface api(service, fans, u"solwind.Fans"_s);
         QVariantMap st{ { u"mode"_s, 1 }, { u"fixed"_s, 0.55 } };
@@ -305,6 +307,12 @@ private slots:
         QCOMPARE(r.errorMessage(), u"no fan json:x:y:pwm1"_s);
         r = api.call(u"SetFanById"_s, u"#1"_s, QVariantMap{ { u"mode"_s, 1 }, { u"fixed"_s, 1.5 } });
         QCOMPARE(r.errorName(), u"solwind.Error.Usage"_s);          // (SetFan's checks)
+        auto follows = [&](int i) {
+            return getProperty(fans, u"solwind.Fans"_s, u"Fans"_s).value<VariantMapList>().value(i).value(u"follows"_s).toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(follows(1), QString(), 3000);     // Fixed follows no temperature
+        QCOMPARE(api.call(u"SetFanById"_s, u"#1"_s, QVariantMap{ { u"mode"_s, 2 } }).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE_WITH_TIMEOUT(follows(1), u"cpu"_s, 5000);      // a Curve on the CPU (the default source)
         QCOMPARE(api.call(u"SetFanById"_s, u"#1"_s, QVariantMap{ { u"mode"_s, 0 } }).type(), QDBusMessage::ReplyMessage);
         QTRY_COMPARE_WITH_TIMEOUT(setting(1).value(u"mode"_s).toInt(), 0, 3000);
         QVERIFY(signalProcess(*p, SIGTERM));

@@ -254,7 +254,10 @@ void JsonFan::poll()
         f.current = pwm ? std::clamp(double(*pwm) * 100.0 / m_spec.pwmMax, 0.0, 100.0) : 0;
         // What the driver really does; with one mode file, a fan asked to be automatic next to one with a speed runs
         // with that one (it counts as handed back)
-        f.autoControl = !manualAt(i) || (m_spec.sharedMode() && m_pct[i] < 0 && anySpeed);
+        const bool linked = manualAt(i) && m_spec.sharedMode() && m_pct[i] < 0 && anySpeed;
+        f.autoControl = !manualAt(i) || linked;
+        if (m_linked.size() != fans.size()) m_linked = QList<bool>(fans.size(), false);
+        m_linked[i] = linked;
         f.target = f.autoControl ? f.current : m_pct[i];
     }
     const bool changedNow = moved || nbfc != m_nbfc || writable != m_writable || up != m_up;

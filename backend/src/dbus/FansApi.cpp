@@ -6,6 +6,7 @@
 #include "core/FanState.h"
 #include "core/History.h"
 #include "core/I18n.h"
+#include "core/JsonPlugin.h"
 #include "core/Sensors.h"
 #include "plugins/FanPlugin.h"
 #include "plugins/FanService.h"
@@ -132,11 +133,13 @@ VariantMapList FansApi::fans() const
 {
     VariantMapList out;
     const auto &fans = m_fan.fans();
+    const auto *json = qobject_cast<const JsonFan *>(&m_fan);
     for (int i = 0; i < fans.size(); ++i) {
         const FanPlugin::Fan &f = fans[i];
         out.append({ { u"id"_s, m_control.fanId(i) }, { u"name"_s, f.name }, { u"temp"_s, f.temp }, { u"auto"_s, f.autoControl },
                      { u"critical"_s, f.critical }, { u"current"_s, f.current }, { u"target"_s, f.target },
-                     { u"rpm"_s, m_sensors.state().rpm(i, int(fans.size())) } });
+                     { u"rpm"_s, m_sensors.state().rpm(i, int(fans.size())) },
+                     { u"follows"_s, m_control.follows(i) }, { u"linked"_s, json && json->linked(i) } });
     }
     return out;
 }

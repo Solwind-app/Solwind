@@ -271,6 +271,32 @@ private slots:
         QVERIFY(std::isnan(r.c.sourceTemp(0, u"cpu"_s)));
     }
 
+    // Fans "follows": what a Curve follows right now, so a client can say "GPU can't be read, following the CPU"
+    void followsWhatTheCurveUses()
+    {
+        Rig r(2);
+        r.temp(55);
+        QCOMPARE(r.c.follows(0), QString());                   // no setting of Solwind's
+        r.c.applyTarget(0, fixedSt(0.5));
+        QCOMPARE(r.c.follows(0), QString());                   // Fixed follows no temperature
+        r.c.applyTarget(0, curveSt({ { 40, 20 }, { 80, 100 } }, true, 3, u"gpu"_s));
+        QCOMPARE(r.c.follows(0), u"cpu"_s);                    // the GPU can't be read: the CPU
+        r.gpu = 70;
+        QCOMPARE(r.c.follows(0), u"gpu"_s);
+        r.c.applyTarget(1, curveSt({ { 40, 20 }, { 80, 100 } }, true, 3, u"max"_s));
+        QCOMPARE(r.c.follows(1), u"max"_s);
+        r.temp(NaN);
+        QCOMPARE(r.c.follows(1), u"gpu"_s);
+        r.gpu = NaN;
+        QCOMPARE(r.c.follows(1), u"none"_s);
+        r.c.applyTarget(1, curveSt({ { 40, 20 }, { 80, 100 } }));
+        QCOMPARE(r.c.follows(1), u"none"_s);
+        r.temp(50);
+        QCOMPARE(r.c.follows(1), u"cpu"_s);
+        r.c.applyTarget(1, autoSt());
+        QCOMPARE(r.c.follows(1), QString());
+    }
+
     // ---------- fans with ids ----------
     // A plugin that gives ids may list its fans in another order: each fan's setting and the loop's state for it (the
     // speed sent, the safety hold, a curve's level) go with the fan, not with the position

@@ -83,7 +83,11 @@ public:
     static double curveAt(const FanSt &st, double t);
     // Speed up at once; slow down only when the temperature is st.hyst °C below the curve, by at most rampDown
     double curveLevel(int fan, const FanSt &st, double t) const;
-    double sourceTemp(int fan, const QString &src) const;   // cpu (the driver's) | gpu | max; no GPU: the CPU
+    double sourceTemp(int fan, const QString &src) const;
+    // What a fan's Curve follows right now (Fans.Fans "follows"): "cpu", "gpu", "max" (the hotter of both), "none" (no
+    // temperature can be read: after 15 s the safety rule runs it at 100 %), or "" (no Curve setting of Solwind's drives it).
+    // "gpu" asked while the GPU can't be read says "cpu": that is what the curve follows then
+    QString follows(int fan) const;   // cpu (the driver's) | gpu | max; no GPU: the CPU
     double hottest(int fan) const { return sourceTemp(fan, QStringLiteral("max")); }
     double level(int fan) const;
     void setLevel(int fan, double v) { m_fans[keyOf(fan)].level = v; }   // (tests)

@@ -24,6 +24,12 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
 6. **Trust:** a `writeTested` plugin writes only on a board in its `testedBoards`; anything else only with a test mark
    (`solwind helper test`), which ends after 2 hours and at reboot.
 
+**The trust boundary is the user, not the program.** Any program of an allowed user can claim the lease while nobody
+holds it (for example while solwindd restarts); while solwindd holds it, others get `busy` (and while another program holds it, solwindd does: `WriteBlocked` `helper-busy` names it). What such a program can do
+is what solwindd can: speeds between the plugin's `minPercent` and 100 %, on that plugin's files only, under the
+helper's temperature limit, and the fans go back to automatic when it goes. Allow only users whose programs you trust
+with that.
+
 Anything wrong with `helper.conf` or the plugin file (missing, invalid, a link, not owned by root, writable by others):
 nobody writes and the fans go back to automatic. At most one write a second (newer speeds wait and replace older
 ones; 100 % and automatic go at once).

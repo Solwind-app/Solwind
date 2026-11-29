@@ -223,11 +223,21 @@ private slots:
         QCOMPARE(file(u"pwm1_enable"_s), 1);
         QCOMPARE(file(u"pwm1"_s), 108);
         QCOMPARE(file(u"pwm2"_s), 108);                            // on automatic next to a fixed one: follows it
+        auto *json = qobject_cast<JsonFan *>(p.get());
+        QVERIFY(json);
+        json->readNow();
+        QVERIFY(!json->linked(0));
+        QVERIFY(json->linked(1));                                  // (Fans "linked": automatic, at fan 0's speed)
+        QVERIFY(p->fans()[1].autoControl);
         percent(1, 100);
+        json->readNow();
+        QVERIFY(!json->linked(0) && !json->linked(1));
         QCOMPARE(file(u"pwm1"_s), 108);
         QCOMPARE(file(u"pwm2"_s), 255);
         QCOMPARE(wait([&](FanPlugin::Done dn) { p->setAuto(-1, dn); }), QString());
         QCOMPARE(file(u"pwm1_enable"_s), 2);
+        json->readNow();
+        QVERIFY(!json->linked(0) && !json->linked(1));             // (nobody has a speed)
         QCOMPARE(p->handBackCommand(), (QStringList{ u"sh"_s, u"-c"_s, u"for f; do echo 2 > \"$f\"; done"_s, u"sh"_s,
                                                      hw + u"/pwm1_enable"_s }));
     }

@@ -104,6 +104,9 @@ public:
     bool viaHelper() const { return !m_helperSha.isEmpty(); }
     QString helperCode() const { return m_helperCode; }
     bool nbfcBlocks() const { return m_nbfc; }
+    // A fan asked to be automatic that runs at another fan's speed: one mode file for all fans, and another one has a
+    // speed (Fans.Fans "linked"; as of the last read)
+    bool linked(int fan) const { return m_linked.value(fan, false); }
 
     QString id() const override { return m_id; }
     Trust trust() const override;
@@ -146,6 +149,7 @@ private:
     QTimer m_timer;
     QList<Fan> m_fans;
     QList<int> m_pct;                      // what was asked, per fan: -1 automatic
+    QList<bool> m_linked;                  // (linked(), per fan)
     QList<int> m_mode;                     // the mode files as last read (one, or one per fan)
     double m_temp = std::numeric_limits<double>::quiet_NaN();
     bool m_writable = false, m_nbfc = false, m_up = false;
