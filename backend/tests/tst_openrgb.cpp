@@ -2,8 +2,8 @@
 // data of protocols 3 to 5, which device is the keyboard, what is sent. Then the way the core uses it: the light comes
 // through KbdIo's detection and KeyboardParse, its writes through KbdIo. MSI/msi-ec-keyboard's light too.
 #include "TestEnv.h"
+#include "JsonPluginFile.h"
 #include "OpenRgbKeyboard.h"
-#include "MsiEcKeyboard.h"
 #include "core/KbdIo.h"
 #include "core/KeyboardParse.h"
 
@@ -289,7 +289,8 @@ private slots:
     {
         FakeServer s;
         OpenRgbKeyboard k(s.port);
-        MsiEcKeyboard msi;
+        const std::unique_ptr<JsonPlugin> msiFile = jsonPluginFile(u"MSI/msi-ec-keyboard"_s);
+        const KeyboardPlugin &msi = *msiFile->keyboardPlugins().constFirst();
         QTemporaryDir root;
         FakeWorld::writeAt(root.path() + u"/sys/class/leds/msiacpi::kbd_backlight/brightness"_s, "2\n");
         FakeWorld::writeAt(root.path() + u"/sys/class/leds/msiacpi::kbd_backlight/max_brightness"_s, "3\n");

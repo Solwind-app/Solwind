@@ -2,9 +2,10 @@
     "solwind": 1,
     "id": "MSI/msi-ec-keyboard",
     "kind": "keyboard",
-    "version": "1.0.0",
-    "module": "msi-ec",
-    "description": "MSI single-color keyboard light (msiacpi::kbd_backlight), brightness only",
+    "version": "1.1.0",
+    "module": "msi-ec (BeardOverflow/msi-ec)",
+    "priority": 40,
+    "description": "MSI single-color keyboard light (msiacpi::kbd_backlight of the msi-ec module), brightness only",
     "keyboard": {
         "backend": "led-mono",
         "lights": "named",

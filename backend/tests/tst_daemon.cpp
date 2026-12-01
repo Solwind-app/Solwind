@@ -475,6 +475,13 @@ private slots:
         QCOMPARE(list[4].value(u"brand"_s).toString(), u"NBFC"_s);
         QCOMPARE(list[4].value(u"file"_s).toString(), QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.so"_s);
         QCOMPARE(list[0].value(u"kind"_s).toString(), u"keyboard"_s);
+        // (the keyboard plugins of the kernel's LED lights are JSON files, copied into this build)
+        for (const int i : { 0, 2, 3 }) {
+            QCOMPARE(list[i].value(u"format"_s).toString(), u"json"_s);
+            QCOMPARE(list[i].value(u"file"_s).toString(), QStringLiteral(PLUGINS_DIR) + u'/' + ids[i] + u".plugin.json"_s);
+        }
+        QCOMPARE(list[2].value(u"version"_s).toString(), u"1.1.0"_s);
+        QCOMPARE(list[1].value(u"format"_s).toString(), u"so"_s);
         // (only one fan plugin drives the fans: NBFC's priority comes first)
         for (const QVariantMap &m : list)
             QCOMPARE(m.value(u"used"_s).toBool(), m.value(u"id"_s).toString() != u"HP/hp-wmi-fan"_s && m.value(u"id"_s).toString() != u"MSI/msi-fan"_s);
@@ -558,9 +565,9 @@ private slots:
         for (const QString &t : { u"oldsdk"_s, u"nokind"_s, u"emptyfan"_s, u"throwfan"_s })
             QVERIFY(QFile::copy(QStringLiteral(TEST_PLUGINS) + u'/' + t + u".so"_s, root + u"/Test/"_s + t + u".so"_s));
         QDir().mkpath(root + u"/Links"_s);
-        QVERIFY(QFile::link(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard-zones.so"_s, root + u"/Links/zones.so"_s));
+        QVERIFY(QFile::link(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-rgb-zones.so"_s, root + u"/Links/zones.so"_s));
         QDir().mkpath(root + u"/GW"_s);
-        QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard-zones.so"_s, root + u"/GW/zones.so"_s));
+        QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-rgb-zones.so"_s, root + u"/GW/zones.so"_s));
         QVERIFY(QFile::setPermissions(root + u"/GW/zones.so"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::WriteGroup));
         QDir().mkpath(root + u"/Open"_s);
         QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.so"_s, root + u"/Open/nbfc.so"_s));
@@ -573,7 +580,7 @@ private slots:
                                                            | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther));
         for (const QString &sub : { u"A"_s, u"B"_s }) {
             QDir().mkpath(root + u'/' + sub);
-            QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard.so"_s, root + u'/' + sub + u"/hp-wmi-keyboard.so"_s));
+            QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-rgb-zones.so"_s, root + u'/' + sub + u"/hp-wmi-rgb-zones.so"_s));
         }
         // JSON plugins: one that is fine, one that says another id than its place, one with a typo, one others can change
         FakeWorld::writeAt(root + u"/Json/kbd.plugin.json"_s, R"({"solwind": 1, "id": "Json/kbd", "kind": "keyboard",
@@ -597,8 +604,8 @@ private slots:
         QCOMPARE(list[0].value(u"used"_s).toBool(), false);
         QCOMPARE(list[1].value(u"id"_s).toString(), u"Test/empty-fan"_s);       // (priority 1)
         QCOMPARE(list[1].value(u"used"_s).toBool(), false);
-        QCOMPARE(list[2].value(u"id"_s).toString(), u"HP/hp-wmi-keyboard"_s);
-        QCOMPARE(list[2].value(u"file"_s).toString(), root + u"/A/hp-wmi-keyboard.so"_s);
+        QCOMPARE(list[2].value(u"id"_s).toString(), u"HP/hp-wmi-rgb-zones"_s);
+        QCOMPARE(list[2].value(u"file"_s).toString(), root + u"/A/hp-wmi-rgb-zones.so"_s);
         QCOMPARE(list[2].value(u"used"_s).toBool(), true);
         QMap<QString, QString> why;
         for (const QVariantMap &m : qvariant_cast<VariantMapList>(getProperty(path, service, u"PluginFailures"_s)))
@@ -608,7 +615,7 @@ private slots:
         QVERIFY(QStringLiteral(SOLWIND_SDK_ID).startsWith(QStringLiteral(SOLWIND_VERSION) + u'+'));
         QCOMPARE(why.value(u"Test/nokind.so"_s), u"no id or kind in its metadata"_s);
         QCOMPARE(why.value(u"Open/nbfc.so"_s), u"others can change its folder "_s + root + u"/Open"_s);
-        QCOMPARE(why.value(u"B/hp-wmi-keyboard.so"_s), u"HP/hp-wmi-keyboard is loaded already from another folder"_s);
+        QCOMPARE(why.value(u"B/hp-wmi-rgb-zones.so"_s), u"HP/hp-wmi-rgb-zones is loaded already from another folder"_s);
         QCOMPARE(why.value(u"Shared/HP/hp-wmi-rgb-zones.so"_s), u"others can change its folder "_s + root + u"/Shared"_s);
         QCOMPARE(why.value(u"Links/zones.so"_s), u"a link (install the file itself)"_s);
         QCOMPARE(why.value(u"GW/zones.so"_s), u"others can change it"_s);

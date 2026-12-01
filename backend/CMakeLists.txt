@@ -168,7 +168,7 @@ add_subdirectory(qml)
 
 # No plugin is part of Solwind (they are in the Solwind-plugins repository). For development and the tests a checkout
 # of it can be built here: -DSOLWIND_PLUGINS_DIR=<checkout> builds every <Brand>/<name> in it into <build>/plugins
-# (their CMake files in <build>/plugin-build, so that folder holds only the plugin files)
+# (their CMake files in <build>/plugin-build, so that folder holds only the plugin files) and copies its JSON plugins there
 set(SOLWIND_PLUGINS_DIR "" CACHE PATH "A checkout of Solwind-plugins, built here too (development, tests)")
 if(SOLWIND_PLUGINS_DIR)
     file(GLOB _plugin_lists RELATIVE "${SOLWIND_PLUGINS_DIR}" "${SOLWIND_PLUGINS_DIR}/*/*/CMakeLists.txt")
@@ -177,8 +177,27 @@ if(SOLWIND_PLUGINS_DIR)
         get_filename_component(d "${f}" DIRECTORY)
         add_subdirectory("${SOLWIND_PLUGINS_DIR}/${d}" "plugin-build/${d}")
     endforeach()
-    if(NOT _plugin_lists)
-        message(FATAL_ERROR "SOLWIND_PLUGINS_DIR: no <Brand>/<name>/CMakeLists.txt in ${SOLWIND_PLUGINS_DIR}")
+    # JSON plugins (<Brand>/<name>/<name>.plugin.json, no CMakeLists.txt, as solwind plugin install takes them): copied
+    # to <build>/plugins/<Brand>/<name>.plugin.json, next to the built ones (copied again when they change; like them,
+    # not writable for group and others, nor their folders: solwindd refuses them otherwise)
+    file(GLOB _plugin_jsons RELATIVE "${SOLWIND_PLUGINS_DIR}" "${SOLWIND_PLUGINS_DIR}/*/*/*.plugin.json")
+    list(SORT _plugin_jsons)
+    foreach(f IN LISTS _plugin_jsons)
+        get_filename_component(d "${f}" DIRECTORY)
+        get_filename_component(n "${d}" NAME)
+        get_filename_component(brand "${d}" DIRECTORY)
+        if(EXISTS "${SOLWIND_PLUGINS_DIR}/${d}/CMakeLists.txt" OR NOT f STREQUAL "${d}/${n}.plugin.json")
+            continue()
+        endif()
+        configure_file("${SOLWIND_PLUGINS_DIR}/${f}" "${CMAKE_BINARY_DIR}/plugins/${d}.plugin.json" COPYONLY
+                       FILE_PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ)
+        file(CHMOD "${CMAKE_BINARY_DIR}/plugins" "${CMAKE_BINARY_DIR}/plugins/${brand}"
+             PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+        list(APPEND _plugin_json_ids "${d}")
+    endforeach()
+    set_property(GLOBAL PROPERTY SOLWIND_JSON_PLUGINS ${_plugin_json_ids})
+    if(NOT _plugin_lists AND NOT _plugin_json_ids)
+        message(FATAL_ERROR "SOLWIND_PLUGINS_DIR: no <Brand>/<name>/CMakeLists.txt or <Brand>/<name>/<name>.plugin.json in ${SOLWIND_PLUGINS_DIR}")
     endif()
 endif()
 
