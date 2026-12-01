@@ -437,6 +437,38 @@ void Runner::restartHint()
     out << t(u"solwindd loads plugins when it starts: solwind restart"_s) << Qt::endl;
 }
 
+// The fan helper's plugins (PluginLoader::helperFolder(), /etc/solwind/plugins): JSON fan plugins the administrator
+// installed (solwind helper install). solwindd asks them first for the fans (PluginLoader::createFan), so a fan plugin
+// in the user's folder only drives the fans when none of these finds its hardware. Only read here; what solwindd
+// doesn't load (not JSON, not a fan plugin, not valid, turned off, file rights) is left out as it leaves it out.
+struct HelperPlugin { QString id, description; int priority = 100; };
+static QList<HelperPlugin> helperPlugins()
+{
+    QList<HelperPlugin> out;
+    const QString dir = QDir(PluginLoader::helperFolder()).absolutePath();
+    QDirIterator it(dir, { u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
+    QStringList files;
+    while (it.hasNext()) files << it.next();
+    files.sort();
+    for (const QString &f : files) {
+        const QString id = QDir(dir).relativeFilePath(f).chopped(12);
+        if (QFileInfo::exists(dir + u'/' + id + u".disabled"_s) || !PluginLoader::refusal(f, dir).isEmpty()) continue;
+        QFile r(f);
+        if (!r.open(QIODevice::ReadOnly)) continue;
+        const QByteArray text = r.read(256 * 1024 + 1);
+        if (text.size() > 256 * 1024) continue;
+        QString why;
+        const std::unique_ptr<JsonPlugin> j = JsonPlugin::parse(text, id, &why);
+        if (!j || j->meta().kind != u"fan"_s) continue;
+        out.append({ j->meta().id, j->meta().description, j->meta().priority });
+    }
+    // in the order solwindd asks them (PluginLoader: by priority, then id)
+    std::stable_sort(out.begin(), out.end(), [](const HelperPlugin &a, const HelperPlugin &b) {
+        return a.priority != b.priority ? a.priority < b.priority : a.id < b.id;
+    });
+    return out;
+}
+
 // The state of a catalog plugin here: none | current | update (another commit in the catalog) | sdk (built for another
 // Solwind) | hand (no record) | local (from a local folder)
 static QString stateOf(const std::optional<Installed> &i, const Entry &e)
@@ -453,19 +485,27 @@ int Runner::list(bool json)
         for (const Installed &i : have) if (i.id == id) return i;
         return std::nullopt;
     };
+    const QList<HelperPlugin> helper = helperPlugins();
+    // An installed fan plugin of the user's folder while the fan helper has one: that one comes first for the fans
+    const QString helperFirst = helper.isEmpty() ? QString() : helper.first().id;
+    auto behindHelper = [&](const Entry &e) { return !helperFirst.isEmpty() && e.kind == u"fan"_s && mine(e.id); };
     if (json) {
-        // For the window's Plugins page: { plugins: [{ id, kind, description, tested, state, enabled, fits: yes|no|"" }],
-        // others: [ids installed but not in the catalog] }
-        QJsonArray list, others;
+        // For the window's Plugins page: { plugins: [{ id, kind, description, tested, state, enabled, fits: yes|no|"",
+        // helperFirst: the fan helper's plugin that comes first for the fans, "" if none }], others: [ids installed but
+        // not in the catalog], helper: [{ id, description }: the fan helper's plugins] }
+        QJsonArray list, others, helperList;
         for (const Entry &e : catalog.plugins) {
             const Fit f = fits(e.fits, o.sysRoot);
             list.append(QJsonObject{ { u"id"_s, e.id }, { u"kind"_s, e.kind }, { u"description"_s, e.description },
                                      { u"tested"_s, e.tested }, { u"state"_s, stateOf(mine(e.id), e) },
                                      { u"enabled"_s, !mine(e.id) || mine(e.id)->enabled },
-                                     { u"fits"_s, f == Fit::Yes ? u"yes"_s : f == Fit::No ? u"no"_s : QString() } });
+                                     { u"fits"_s, f == Fit::Yes ? u"yes"_s : f == Fit::No ? u"no"_s : QString() },
+                                     { u"helperFirst"_s, behindHelper(e) ? helperFirst : QString() } });
         }
         for (const Installed &i : have) if (!catalog.find(i.id)) others.append(i.id);
-        out << QJsonDocument(QJsonObject{ { u"plugins"_s, list }, { u"others"_s, others } }).toJson(QJsonDocument::Compact) << Qt::endl;
+        for (const HelperPlugin &h : helper) helperList.append(QJsonObject{ { u"id"_s, h.id }, { u"description"_s, h.description } });
+        out << QJsonDocument(QJsonObject{ { u"plugins"_s, list }, { u"others"_s, others }, { u"helper"_s, helperList } })
+                   .toJson(QJsonDocument::Compact) << Qt::endl;
         return 0;
     }
     for (const Entry &e : catalog.plugins) {
@@ -482,10 +522,18 @@ int Runner::list(bool json)
             << u"    "_s << e.description << u'\n'
             << u"    "_s << state << (i && !i->enabled ? u" · "_s + t(u"turned off"_s) : QString()) << (fit.isEmpty() ? QString() : u" · "_s + fit)
             << (e.tested.isEmpty() ? QString() : u" · "_s + t(u"tested on: %1"_s).arg(e.tested)) << Qt::endl;
+        if (behindHelper(e))
+            out << u"    "_s << t(u"Not used for the fans while the fan helper's %1 finds its fans (it comes first)"_s).arg(helperFirst) << Qt::endl;
     }
     for (const Installed &i : have)
         if (!catalog.find(i.id))
             out << i.id << u"\n    "_s << t(u"installed, not in the catalog (solwind plugin remove %1)"_s).arg(i.id) << Qt::endl;
+    if (!helper.isEmpty()) {
+        out << Qt::endl << t(u"The fan helper's plugins (%1), asked first for the fans:"_s).arg(PluginLoader::helperFolder()) << Qt::endl;
+        for (const HelperPlugin &h : helper)
+            out << h.id << u"  ("_s << t(u"fans"_s) << u")\n    "_s << h.description << u"\n    "_s
+                << t(u"Installed for the fan helper; solwind helper remove %1 takes it out"_s).arg(h.id) << Qt::endl;
+    }
     out << Qt::endl << t(u"Install one: solwind plugin install <name>"_s) << Qt::endl;
     return 0;
 }

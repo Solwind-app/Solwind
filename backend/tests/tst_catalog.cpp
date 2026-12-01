@@ -5,6 +5,10 @@
 #include "cli/PluginTool.h"
 #include "core/I18n.h"
 
+#include <QJsonArray>
+#include <QScopeGuard>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 
 #include <QProcess>
@@ -188,6 +192,70 @@ private slots:
         QVERIFY(!installed(plugins)[0].enabled);
         QCOMPARE(run({ u"remove"_s, u"Test/kbd"_s }, o, i18n, out, err), 0);
         QVERIFY(installed(plugins).isEmpty());
+    }
+    // solwind plugins (and --json, the window's Plugins page) shows the fan helper's plugins, and that an installed fan
+    // plugin of the user's folder comes after them for the fans (turning it on doesn't make it drive the fans)
+    void listShowsTheFanHelper()
+    {
+        QTemporaryDir d;
+        const QString plugins = d.path() + u"/plugins"_s, helper = d.path() + u"/helper"_s;
+        FakeWorld::writeAt(d.path() + u"/catalog.json"_s,
+                           catalogWith(entry({}, "NBFC/nbfc").replace("keyboard", "fan") + ", " + entry({}, "HP/k")));
+        FakeWorld::writeAt(plugins + u"/NBFC/nbfc.so"_s, "x");
+        FakeWorld::writeAt(plugins + u"/NBFC/nbfc.disabled"_s, "");
+        FakeWorld::writeAt(plugins + u"/HP/k.so"_s, "x");
+        FakeWorld::writeAt(helper + u"/HP/hp-wmi-fan.plugin.json"_s, R"({"solwind": 1, "id": "HP/hp-wmi-fan", "kind": "fan",
+            "version": "1", "description": "helper fans",
+            "fan": {"trust": "untested", "hwmon": {"name": "hp"}, "mode": {"file": "pwm1_enable", "manual": 1, "auto": 2},
+                    "fans": [{"name": "CPU", "pwm": "pwm1"}], "minPercent": 42}})");
+        FakeWorld::writeAt(helper + u"/HP/kbd.plugin.json"_s, R"({"solwind": 1, "id": "HP/kbd", "kind": "keyboard",
+            "version": "1", "keyboard": {"backend": "led-mono", "lights": "named", "name": "x::kbd_backlight"}})");
+        // a second one, asked before it (priority 10, though its file comes after), and one others could change (not
+        // loaded by solwindd, so not listed)
+        const QByteArray other = R"({"solwind": 1, "id": "ID", "kind": "fan", "version": "1", "description": "DESC", PRIO
+            "fan": {"trust": "untested", "hwmon": {"name": "x"}, "mode": {"file": "pwm1_enable", "manual": 1, "auto": 2},
+                    "fans": [{"name": "CPU", "pwm": "pwm1"}], "minPercent": 42}})";
+        FakeWorld::writeAt(helper + u"/HP/zz.plugin.json"_s, QByteArray(other).replace("ID", "HP/zz").replace("DESC", "zz fans")
+                                                                  .replace("PRIO", "\"priority\": 10,"));
+        FakeWorld::writeAt(helper + u"/HP/open.plugin.json"_s, QByteArray(other).replace("ID", "HP/open").replace("DESC", "o").replace("PRIO", ""));
+        QFile::setPermissions(helper + u"/HP/open.plugin.json"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::WriteGroup);
+        Options o;
+        o.catalog = d.path() + u"/catalog.json"_s;
+        o.pluginDir = plugins;
+        o.cacheDir = d.path() + u"/cache"_s;
+        o.lang = u"en"_s;
+        I18n i18n;
+        const auto list = [&](const QStringList &args) {
+            QString outText, errText;
+            QTextStream out(&outText), err(&errText);
+            const int rc = run(args, o, i18n, out, err);
+            out.flush();
+            return rc == 0 ? outText : u"<failed: "_s + errText + u'>';
+        };
+        qputenv("SOLWIND_HELPER_PLUGINS", QFile::encodeName(helper));
+        const auto unset = qScopeGuard([] { qunsetenv("SOLWIND_HELPER_PLUGINS"); });
+        const QString text = list({ u"list"_s });
+        QVERIFY2(text.contains(u"The fan helper's plugins (%1), asked first for the fans:\nHP/zz  (fans)\n    zz fans\n"_s.arg(helper)),
+                 qPrintable(text));
+        QVERIFY2(text.contains(u"\nHP/hp-wmi-fan  (fans)\n    helper fans\n"_s), qPrintable(text));
+        QCOMPARE(text.count(u"Not used for the fans while the fan helper's HP/zz finds its fans"_s), 1);   // (NBFC's only)
+        QVERIFY(!text.contains(u"HP/kbd"_s));
+        QVERIFY(!text.contains(u"HP/open"_s));
+        const QJsonObject j = QJsonDocument::fromJson(list({ u"list"_s, u"--json"_s }).toUtf8()).object();
+        const QJsonArray hs = j.value(u"helper"_s).toArray();
+        QCOMPARE(hs.size(), 2);
+        QCOMPARE(hs[0].toObject().value(u"id"_s).toString(), u"HP/zz"_s);
+        QCOMPARE(hs[1].toObject().value(u"id"_s).toString(), u"HP/hp-wmi-fan"_s);
+        const QJsonArray ps = j.value(u"plugins"_s).toArray();
+        QCOMPARE(ps.size(), 2);
+        QCOMPARE(ps[0].toObject().value(u"helperFirst"_s).toString(), u"HP/zz"_s);   // NBFC/nbfc
+        QCOMPARE(ps[1].toObject().value(u"helperFirst"_s).toString(), QString());             // HP/k, a keyboard plugin
+        // Without a plugin of the fan helper: nothing of it
+        qputenv("SOLWIND_HELPER_PLUGINS", QFile::encodeName(d.path() + u"/none"_s));
+        QVERIFY(!list({ u"list"_s }).contains(u"fan helper"_s));
+        const QJsonObject n = QJsonDocument::fromJson(list({ u"list"_s, u"--json"_s }).toUtf8()).object();
+        QVERIFY(n.value(u"helper"_s).toArray().isEmpty());
+        QCOMPARE(n.value(u"plugins"_s).toArray()[0].toObject().value(u"helperFirst"_s).toString(), QString());
     }
     // solwind plugin test: only an untested fan plugin, asked first (--yes outside a terminal)
     void testingAPlugin()

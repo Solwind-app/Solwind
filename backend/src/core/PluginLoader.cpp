@@ -82,6 +82,17 @@ QString PluginLoader::helperTestingFolder()
     return qEnvironmentVariable("SOLWIND_HELPER_TESTING", u"/run/solwind/testing"_s);
 }
 
+QString PluginLoader::refusal(const QString &file, const QString &root)
+{
+    // the file, its folder and every folder above it up to the plugin folder
+    QString why = isLink(file) ? u"a link (install the file itself)"_s : unsafe(file, u"it"_s);
+    for (QString dir = QFileInfo(file).absolutePath(); why.isEmpty() && (dir == root || dir.startsWith(root + u'/')); dir = QFileInfo(dir).path()) {
+        why = unsafe(dir, u"its folder "_s + dir);
+        if (dir == root) break;
+    }
+    return why;
+}
+
 PluginLoader::PluginLoader() = default;
 PluginLoader::~PluginLoader() = default;   // (the loaders are never unloaded: the plugins' objects live until exit)
 
@@ -106,12 +117,7 @@ void PluginLoader::load(const QStringList &folders)
                 seen << QDir(root).relativeFilePath(base);       // (its id: not from another folder either)
                 continue;
             }
-            // the file, its folder and every folder above it up to the plugin folder
-            QString why = isLink(file) ? u"a link (install the file itself)"_s : unsafe(file, u"it"_s);
-            for (QString dir = QFileInfo(file).absolutePath(); why.isEmpty() && (dir == root || dir.startsWith(root + u'/')); dir = QFileInfo(dir).path()) {
-                why = unsafe(dir, u"its folder "_s + dir);
-                if (dir == root) break;
-            }
+            const QString why = refusal(file, root);
             if (!why.isEmpty()) { m_failures.append({ file, why }); continue; }
             const QString id = QDir(root).relativeFilePath(base);
             if (viaHelper && !json) { m_failures.append({ file, u"the fan helper uses JSON plugins only"_s }); continue; }
@@ -221,17 +227,23 @@ QList<const KeyboardPlugin *> PluginLoader::keyboardPlugins()
     return out;
 }
 
+// The fan helper's plugins are asked first, whatever their priority: the administrator installed one for this laptop,
+// and it is the one that can write. A fan plugin in the user's folder with a lower number (NBFC's 50 under the HP
+// plugin's 60) turned on again must not take the fans from it. Only when none of the helper's finds its hardware are
+// the others asked, by priority.
 FanPlugin *PluginLoader::createFan(const PluginHost &host, QObject *parent, QString *id)
 {
-    for (Plugin &p : m_plugins) {
-        if (p.kind != u"fan"_s) continue;
-        QString threw;
-        FanPlugin *f = guarded(&threw, [&] { return p.instance->createFan(host, parent); });
-        if (!threw.isEmpty()) { m_failures.append({ p.file, threw }); continue; }
-        if (f) {
-            p.used = true;
-            if (id) *id = p.id;
-            return f;
+    for (const bool helperPass : { true, false }) {
+        for (Plugin &p : m_plugins) {
+            if (p.kind != u"fan"_s || p.viaHelper != helperPass) continue;
+            QString threw;
+            FanPlugin *f = guarded(&threw, [&] { return p.instance->createFan(host, parent); });
+            if (!threw.isEmpty()) { m_failures.append({ p.file, threw }); continue; }
+            if (f) {
+                p.used = true;
+                if (id) *id = p.id;
+                return f;
+            }
         }
     }
     return nullptr;

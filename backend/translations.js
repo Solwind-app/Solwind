@@ -286,6 +286,9 @@ var dict = {
         "OpenRGB's server doesn't answer": "OpenRGB sunucusu yanıt vermiyor",
         "not a brightness": "geçersiz parlaklık",
         "not a color": "geçersiz renk",
-        "Global": "Global"
+        "Global": "Global",
+        "Not used for the fans while the fan helper's %1 finds its fans (it comes first)": "Fan yardımcısının %1 eklentisi fanlarını bulduğu sürece fanlar için kullanılmaz (önce o gelir)",
+        "The fan helper's plugins (%1), asked first for the fans:": "Fan yardımcısının eklentileri (%1), fanlar için önce bunlara bakılır:",
+        "Installed for the fan helper; solwind helper remove %1 takes it out": "Fan yardımcısı için kurulu; solwind helper remove %1 ile kaldırılır"
     }
 }

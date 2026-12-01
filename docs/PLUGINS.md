@@ -85,7 +85,7 @@ Victus / Omen fans:
 | `kind` | required | `fan` or `keyboard` |
 | `version` | required | the plugin's own version |
 | `description`, `module` | | one line; the driver it is for |
-| `priority` | | lower is asked first (default 100); the first fan plugin that finds its hardware drives the fans |
+| `priority` | | lower is asked first (default 100); the first fan plugin that finds its hardware drives the fans. The fan helper's plugins are asked before all others, whatever their number |
 | `fan.trust` | required | `readOnly`, `untested` or `writeTested` (see *Trust* below) |
 | `fan.testedBoards` | with `writeTested` | the boards (`/sys/class/dmi/id/board_name`) it was tested on; on any other board it is `untested` |
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only where `/sys/class/dmi/id/<field>` is one of the values; every field listed must match |
@@ -272,6 +272,10 @@ Start from `HP/hp-wmi-keyboard` (~20 lines) and `NBFC/nbfc`.
 At start, by brand (`HP/hp-wmi-fan.so`, `ASUS/asus-fan.plugin.json`; the id is the path without its ending), in this
 order: `/etc/solwind/plugins` (the fan helper's, JSON only), `<prefix>/lib/solwind/plugins`,
 `~/.local/share/solwind/plugins`. The first copy of an id wins; a later one is reported as loaded already.
+For the fans, the fan helper's plugins are asked first, whatever their `priority`: a fan plugin of your folder (NBFC's,
+turned on again) only drives the fans when none of the helper's finds its hardware, even while the helper's can't
+write yet (not allowed, untested: the fans stay with the firmware and `Fans.WriteBlocked` says what to do). To use
+another fan plugin, take the helper's out: `solwind helper remove <Brand>/<name>`. `solwind plugins` says so.
 
 A file is **not loaded** (and `PluginFailures` says why) if it is a link, if another user could change it or a
 folder above it, if a C++ plugin was built for another Solwind (`solwind plugin update` builds it again), or if a JSON

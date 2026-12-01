@@ -45,6 +45,9 @@ public:
     // only; they write through the helper, and their test mode is the helper's mark in helperTestingFolder()
     static QString helperFolder();
     static QString helperTestingFolder();  // $SOLWIND_HELPER_TESTING, else /run/solwind/testing
+    // Why a plugin file under the plugin folder `root` isn't loaded for its file system rights ("" = it may be): a
+    // link, or the file or a folder up to `root` that another user could change. solwind-plugin's list asks the same.
+    static QString refusal(const QString &file, const QString &root);
     PluginLoader();
     ~PluginLoader();
     void load(const QStringList &folders);
@@ -54,7 +57,8 @@ public:
     const QStringList &turnedOff() const { return m_turnedOff; }  // their files
     // The keyboard plugins of every file, in the order they are asked (priority)
     QList<const KeyboardPlugin *> keyboardPlugins();
-    // The fan plugin of the first fan plugin file (priority) that makes one; nullptr if none. `id` gets its plugin id.
+    // The fan plugin of the first fan plugin file that makes one: the fan helper's first, then by priority; nullptr if
+    // none. `id` gets its plugin id.
     // Owned by the caller (parent, or none).
     FanPlugin *createFan(const PluginHost &host, QObject *parent, QString *id);
 

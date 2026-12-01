@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QLocalSocket>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -299,6 +300,38 @@ private slots:
         QVERIFY(sawTested && sawUntested);
         qunsetenv("SOLWIND_HELPER_PLUGINS");
         qunsetenv("SOLWIND_HELPER_TESTING");
+    }
+    // The fan helper's fan plugin drives the fans even when a fan plugin of the user's folder has a lower priority
+    // number (NBFC's 50 under the HP plugin's 60, turned on again from the Plugins page); the others only when none of
+    // the helper's finds its hardware, by priority as before
+    void helperFanPluginFirst()
+    {
+        world();
+        const QString other = root() + u"/sys/class/hwmon/hwmon6"_s;
+        put(other + u"/name"_s, "userfan\n");
+        put(other + u"/pwm1_enable"_s, "2\n");
+        put(other + u"/pwm1"_s, "0\n");
+        put(other + u"/pwm2"_s, "0\n");
+        QByteArray user = hpJson;
+        user.replace("HP/hp-wmi-fan", "Test/user-fan").replace("\"kind\": \"fan\"", "\"kind\": \"fan\", \"priority\": 10")
+            .replace("\"name\": \"hp\"", "\"name\": \"userfan\"");
+        const QString userDir = root() + u"/home/plugins"_s;
+        put(userDir + u"/Test/user-fan.plugin.json"_s, user);
+        qputenv("SOLWIND_HELPER_PLUGINS", QFile::encodeName(plugins()));
+        const auto unset = qScopeGuard([] { qunsetenv("SOLWIND_HELPER_PLUGINS"); });
+        const auto drives = [&](const QStringList &folders) {
+            PluginLoader l;
+            l.load(folders);
+            QString id;
+            std::unique_ptr<FanPlugin> f(l.createFan(*host, nullptr, &id));
+            bool used = false;
+            for (const auto &pl : l.plugins()) if (pl.id == id) used = pl.used;
+            return f && used ? id : QString();
+        };
+        QCOMPARE(drives({ plugins(), userDir }), u"HP/hp-wmi-fan"_s);
+        QCOMPARE(drives({ userDir }), u"Test/user-fan"_s);                 // (no helper folder: priority)
+        put(hw + u"/name"_s, "gone\n");                                    // the helper's finds no hardware
+        QCOMPARE(drives({ plugins(), userDir }), u"Test/user-fan"_s);
     }
 };
 
