@@ -1,8 +1,8 @@
 # Writing your own Solwind client
 
 solwindd is Solwind's background service: it drives a laptop's fans and keyboard light. It has no UI of its own;
-everything happens over D-Bus. Solwind's window, the `solwind` command and your program are all clients of the
-same interface, with the same rights. This page is how to write one; [DBUS.md](DBUS.md) lists every property, method
+everything happens over D-Bus. Solwind's window ([Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell),
+a separate app), the `solwind` command and your program are all clients of the same interface, with the same rights. This page is how to write one; [DBUS.md](DBUS.md) lists every property, method
 and signal.
 
 ```
@@ -23,7 +23,7 @@ solwind command ──┘                                     │          (or N
 
 ```sh
 git clone https://github.com/Solwind-app/Solwind && cd Solwind
-make && sudo make install        # Qt 6 base and CMake; Quickshell isn't needed for the backend
+make && sudo make install        # Qt 6 base and CMake
 solwind plugins                  # which plugins fit this laptop
 solwind plugin install <name>
 solwind start                    # or at every login: systemctl --user enable --now solwind.service
@@ -50,6 +50,8 @@ Examples that do all of this (they only read):
 | [`examples/watch_fans.py`](examples/watch_fans.py) | Python, PyGObject's Gio |
 | [`examples/qt-client/`](examples/qt-client/) | C++ with QtDBus (CMake) |
 | [`examples/fans.qml`](examples/fans.qml) | QML with Solwind's QML module (`import Solwind`, installed in `<prefix>/lib/solwind/qml`): every object as bindable properties, `Solwind.call(...)` for methods, follows solwindd coming and going by itself |
+
+A whole window built on that QML module: [Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell).
 
 [`dbus/*.xml`](dbus/) is the introspection XML for code generators (`qdbusxml2cpp`, `gdbus-codegen` and the like).
 A test keeps it equal to what solwindd offers.

@@ -143,9 +143,8 @@ add_library(solwind_core STATIC
     src/dbus/KeyboardApi.cpp
     src/dbus/SensorsApi.cpp
 )
-# The UI's translations, built in (one file for the QML app and the daemon): services/translations.js -> :/translations.js
-set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../services/translations.js" PROPERTIES QT_RESOURCE_ALIAS translations.js)
-qt_add_resources(solwind_core translations PREFIX "/" FILES "${CMAKE_CURRENT_SOURCE_DIR}/../services/translations.js")
+# The translations, built in: translations.js -> :/translations.js
+qt_add_resources(solwind_core translations PREFIX "/" FILES translations.js)
 target_include_directories(solwind_core PUBLIC src)
 target_link_libraries(solwind_core PUBLIC solwind_fan solwind_sdk Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network)
 target_compile_definitions(solwind_core PUBLIC SOLWIND_VERSION="${SOLWIND_VERSION}"

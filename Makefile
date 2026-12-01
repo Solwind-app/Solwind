@@ -1,19 +1,20 @@
 # Solwind is built and installed with make, for the whole system (the only way to install it):
-#   make                       builds the background service solwindd and the window's QML module (CMake, Qt 6;
+#   make                       builds the background service solwindd and its QML module for clients (CMake, Qt 6;
 #                              without sudo, into build/)
 #   sudo make install          installs under /usr/local (somewhere else: PREFIX=...)
 #   sudo make uninstall        removes it, and the keyboard permission (your settings in ~/.config/solwind stay)
-#   sudo make udev             keyboard light permission for you (optional; the app's "Grant permission" does the same)
+#   sudo make udev             keyboard light permission for you (optional; a window's "Grant permission" does the same)
 #   sudo make uninstall-udev   removes that permission
 #                              No plugin comes with Solwind (without one it only reads the sensors): solwind plugins
 #                              lists them, solwind plugin install <name> downloads, builds and installs one (no sudo)
 # Updating: git pull, make, solwind quit, sudo make install, solwind plugin update (a plugin is loaded only by the
 # Solwind it was built for), then start it again (make install says how).
 # Packaging: make DESTDIR=/package/root PREFIX=/usr install   (the checks against the running system are skipped)
+# The window (menu entry, tray icon) is a separate app: https://github.com/Solwind-app/Solwind-quickshell
 
 PREFIX  ?= /usr/local
 DESTDIR ?=
-# A trailing slash would end up in the paths written into the menu entry and the service ("DESTDIR=/" = none)
+# A trailing slash would end up in the paths written into the services ("DESTDIR=/" = none)
 override PREFIX  := $(patsubst %/,%,$(PREFIX))
 override DESTDIR := $(patsubst %/,%,$(DESTDIR))
 # The recipes use the paths unquoted, so only plain absolute ones are accepted: a space would make "rm -rf" remove
@@ -43,7 +44,7 @@ UNITDIR = $(DESTDIR)$(PREFIX)/lib/systemd/user
 SYSUNITDIR = $(DESTDIR)$(PREFIX)/lib/systemd/system
 HELPERETC  = $(DESTDIR)/etc/solwind
 LICDIR  = $(DESTDIR)$(PREFIX)/share/licenses/solwind
-# The keyboard rule has one place, whatever the prefix: the app's grant/remove buttons use the same file
+# The keyboard rule has one place, whatever the prefix: solwindd's grant/remove (D-Bus) use the same file
 UDEVDIR = $(DESTDIR)/etc/udev/rules.d
 # Keyboard lights (their files go back to root when the permission is removed)
 KBD_LEDS = /sys/class/leds/*:kbd_backlight /sys/class/leds/*:kbd_backlight_* /sys/class/leds/*:kbd_zoned_backlight-*
@@ -52,20 +53,18 @@ KBD_ZONES = /sys/devices/platform/hp-wmi/rgb_zones/zone*
 # The rule gives access to one user: the one running "sudo make udev" (SUDO_UID), or UDEV_UID=<id>
 UDEV_UID ?= $(SUDO_UID)
 
-# /usr and /usr/local are on every PATH and XDG_DATA_DIRS: the menu entry uses the short command and the theme icon;
-# anywhere else full paths
-STD          = $(filter /usr /usr/local,$(PREFIX))
-DESKTOP_EXEC = $(if $(STD),solwind,$(PREFIX)/bin/solwind)
-DESKTOP_ICON = $(if $(STD),solwind,$(PREFIX)/share/icons/hicolor/scalable/apps/solwind.svg)
+# Files needed at runtime (README, dist etc. are not installed; the license goes to share/licenses)
+APP_FILES = VERSION plugin-catalog.json
+APP_DIRS  = scripts
 
-# Did the menu folder exist before this install? (read when make starts, before any recipe runs) A launcher that was
-# already running doesn't look at a folder that appeared after it started (Quickshell's, which Caelestia uses: checked in
-# its source, and seen here), so the message after the install says when Solwind shows up in the menu.
-APPS_NEW := $(if $(wildcard $(APPSDIR)),,1)
-
-# Files the app needs at runtime (README, dist etc. are not installed; the license goes to share/licenses)
-APP_FILES = shell.qml VERSION plugin-catalog.json
-APP_DIRS  = components modules services utils scripts assets
+# Solwind 1.1.0 and older installed the window's menu entry, icon and tray icon unit; they are Solwind-quickshell's
+# now (same file names). Removed only while they are still those old ones (they run solwind, not solwind-quickshell):
+# the tray unit would run "solwind --background" for nothing at every start of the service
+OLD_UI_CLEANUP = if grep -q '^Exec=\(.*/\)\?solwind$$' $(APPSDIR)/solwind.desktop 2>/dev/null; then \
+		rm -f $(APPSDIR)/solwind.desktop $(ICONDIR)/solwind.svg; fi; \
+	if grep -q '^ExecStart=.*/solwind --background$$' $(UNITDIR)/solwind-tray.service 2>/dev/null; then \
+		rm -f $(UNITDIR)/solwind-tray.service $(UNITDIR)/solwind.service.wants/solwind-tray.service; fi; \
+	rmdir $(UNITDIR)/solwind.service.wants 2>/dev/null || true
 
 # The HP and MSI fan permission of older versions (solwind fan-permission, now solwind-helper), if it was given: the fans
 # on automatic, the files back to root
@@ -117,7 +116,7 @@ install:
 	@[ -x $(BUILD)/solwindd ] && [ -f $(BUILD)/libsolwind-sdk.so ] && [ -x $(BUILD)/solwind-plugin ] && [ -x $(BUILD)/solwind-helper ] && [ -f $(BUILD)/sdk-install/SolwindSdkConfig.cmake ] \
 		&& [ -f $(BUILD)/qml/Solwind/qmldir ] && [ -f $(BUILD)/qml/Solwind/libsolwindqml.so ] \
 		|| { echo "Not built yet: run make first (without sudo), then sudo make install" >&2; exit 1; }
-	@# a build older than this tree (git pull without make) would put an old solwindd next to the new window app
+	@# a build older than this tree (git pull without make) would put an old solwindd next to the new files
 	@v=$$($(BUILD)/solwindd --version 2>/dev/null); [ "$$v" = "solwindd $$(cat VERSION)" ] \
 		|| { echo "The build is of another version ($$v; this tree: $$(cat VERSION)): run make first (without sudo)" >&2; exit 1; }
 	@[ -f $(BUILD)/.solwind-built ] || { echo "Not built with make yet: run make first (without sudo)" >&2; exit 1; }
@@ -135,7 +134,7 @@ install:
 	cp -r --no-preserve=ownership,mode docs/examples/plugins $(APPDIR).new/docs/examples/
 	find $(APPDIR).new -type d -exec chmod 755 {} +
 	find $(APPDIR).new -type f -exec chmod 644 {} +
-	chmod 755 $(APPDIR).new/scripts/*.sh $(APPDIR).new/scripts/*.py
+	chmod 755 $(APPDIR).new/scripts/*.sh
 	if [ -e $(APPDIR) ]; then mv $(APPDIR) $(APPDIR).old; fi
 	mv $(APPDIR).new $(APPDIR)
 	rm -rf $(APPDIR).old
@@ -156,15 +155,11 @@ install:
 	while read -r h; do install -Dm 644 backend/$$h $(INCDIR)/$${h#src/} || exit 1; done < $(BUILD)/sdk-install/headers.txt
 	install -Dm 644 -t $(SDKDIR) $(BUILD)/sdk-install/SolwindSdkConfig.cmake $(BUILD)/sdk-install/SolwindPlugin.cmake
 	install -Dm 755 bin/solwind $(BINDIR)/solwind
-	install -d $(APPSDIR)
-	sed -e 's|@BINDIR@/solwind|$(DESKTOP_EXEC)|g' -e 's|^Icon=solwind$$|Icon=$(DESKTOP_ICON)|' dist/solwind.desktop > $(APPSDIR)/solwind.desktop
-	chmod 644 $(APPSDIR)/solwind.desktop
-	install -Dm 644 assets/solwind.svg $(ICONDIR)/solwind.svg
+	@$(OLD_UI_CLEANUP)
 	install -d $(UNITDIR)
 	sed -e 's|@BINDIR@|$(PREFIX)/bin|g' -e 's|@LIBDIR@|$(PREFIX)/lib/solwind|g' -e 's|@APPDIR@|$(PREFIX)/share/solwind|g' \
 		dist/solwind.service > $(UNITDIR)/solwind.service
-	sed 's|@BINDIR@|$(PREFIX)/bin|g' dist/solwind-tray.service > $(UNITDIR)/solwind-tray.service
-	chmod 644 $(UNITDIR)/solwind.service $(UNITDIR)/solwind-tray.service
+	chmod 644 $(UNITDIR)/solwind.service
 	@# the fan helper: its units (not enabled: sudo systemctl enable --now solwind-helper.socket), its plugin folder and
 	@# an empty helper.conf (nobody may write until solwind helper allow); an existing helper.conf stays. System-wide
 	@# only: as root or into a package (DESTDIR); an install as your user (PREFIX=~/.local) has no fan helper
@@ -177,11 +172,8 @@ install:
 		{ [ -e $(HELPERETC)/helper.conf ] || { printf '{\n    "allow": []\n}\n' > $(HELPERETC)/helper.conf && chmod 644 $(HELPERETC)/helper.conf; }; } \
 		|| exit 1; \
 	else echo "(not root: the fan helper's units and /etc/solwind are not installed; fans are only read then)"; fi
-	@# the tray icon starts with the service (whoever starts it: login, solwind); it ends by itself when it's off
-	install -d $(UNITDIR)/solwind.service.wants
-	ln -sfn ../solwind-tray.service $(UNITDIR)/solwind.service.wants/solwind-tray.service
 	install -Dm 644 LICENSE $(LICDIR)/LICENSE
-	@[ -n "$(DESTDIR)" ] || sh dist/install-check.sh installed "$(PREFIX)" "$(APPS_NEW)"
+	@[ -n "$(DESTDIR)" ] || sh dist/install-check.sh installed "$(PREFIX)"
 
 uninstall:
 	@$(CHECK_PATHS)
@@ -189,18 +181,18 @@ uninstall:
 	rm -rf $(APPDIR) $(APPDIR).new $(APPDIR).old $(LIBDIR) $(LIBDIR).new $(LIBDIR).old $(LICDIR) $(INCDIR) $(SDKDIR)
 	@# the command only if it is Solwind's launcher (a 'solwind' of another program stays)
 	if [ -f $(BINDIR)/solwind ] && head -n 2 $(BINDIR)/solwind | grep -q '^# Solwind launcher'; then rm -f $(BINDIR)/solwind; fi
-	rm -f $(APPSDIR)/solwind.desktop $(ICONDIR)/solwind.svg $(UNITDIR)/solwind.service $(UNITDIR)/solwind-tray.service
-	rm -f $(UNITDIR)/solwind.service.wants/solwind-tray.service $(SYSUNITDIR)/solwind-helper.service $(SYSUNITDIR)/solwind-helper.socket
+	rm -f $(UNITDIR)/solwind.service $(SYSUNITDIR)/solwind-helper.service $(SYSUNITDIR)/solwind-helper.socket
+	@# (Solwind-quickshell's menu entry and tray unit stay; Solwind 1.1.0's own go)
+	@$(OLD_UI_CLEANUP)
 	@# the fan helper's helper.conf and plugin folder: a package's go (only what install put there, by name; the folder
 	@# only if empty), a system's stay (the administrator's)
 	@if [ -n "$(DESTDIR)" ]; then rm -f $(HELPERETC)/helper.conf; rmdir $(HELPERETC)/plugins $(HELPERETC) 2>/dev/null || true; \
 	elif [ -d $(HELPERETC) ]; then echo "(/etc/solwind - the fan helper's plugins and helper.conf - stays: sudo rm -r /etc/solwind removes it)"; fi
-	rmdir $(UNITDIR)/solwind.service.wants 2>/dev/null || true
 	@# the keyboard permission (one rule in /etc for every install): only as root, and not while another Solwind
 	@# install is left that uses it
 	@if [ -n "$(DESTDIR)" ]; then $(MAKE) --no-print-directory uninstall-udev; \
 	elif [ "$$(id -u)" != 0 ]; then echo "(not root: the keyboard permission in $(UDEVDIR) is not touched)"; \
-	elif [ -f /usr/share/solwind/shell.qml ] || [ -f /usr/local/share/solwind/shell.qml ]; then \
+	elif [ -f /usr/share/solwind/plugin-catalog.json ] || [ -f /usr/local/share/solwind/plugin-catalog.json ]; then \
 		echo "(the keyboard permission stays: another Solwind install uses it)"; \
 	else $(MAKE) --no-print-directory uninstall-udev; fi
 	@[ -n "$(DESTDIR)" ] || sh dist/install-check.sh removed "$(PREFIX)"

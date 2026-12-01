@@ -4,7 +4,7 @@
 #include "Paths.h"
 #include "plugins/PluginHost.h"
 
-// solwindd's side of PluginHost: its I18n (the UI language, translations.js) and its Paths
+// solwindd's side of PluginHost: its I18n (the UI language, backend/translations.js) and its Paths
 class CoreHost : public PluginHost
 {
 public:

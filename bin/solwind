@@ -1,8 +1,8 @@
 #!/bin/sh
 # Solwind launcher and terminal commands.
 # solwindd, the background service, drives the fans and the keyboard light (installed: the systemd user service
-# solwind.service); the window (Quickshell) only shows and changes what it does. The terminal commands talk to
-# solwindd over D-Bus (solwindd --call), with or without the window.
+# solwind.service). The terminal commands talk to it over D-Bus (solwindd --call), like any other client. Solwind's
+# window is a separate app, Solwind-quickshell (https://github.com/Solwind-app/Solwind-quickshell).
 # Folders, in order: SOLWIND_DIR (and SOLWIND_LIB for solwindd and the QML module, default $SOLWIND_DIR/build);
 # <this script's folder>/.. (a source checkout, built with `make` into <checkout>/build); <prefix>/share/solwind and
 # <prefix>/lib/solwind (make install: /usr/local/bin -> /usr/local/share/solwind, /usr/local/lib/solwind);
@@ -30,21 +30,21 @@ self=$(readlink -f "$0")
 base=${self%/bin/*}                               # the folder that holds bin/ (works whatever the command is called)
 if [ -n "${SOLWIND_DIR:-}" ]; then
     dir=$SOLWIND_DIR; lib=${SOLWIND_LIB:-$SOLWIND_DIR/build}
-elif [ -f "$base/shell.qml" ]; then
+elif [ -f "$base/plugin-catalog.json" ]; then
     dir=$base; lib=${SOLWIND_LIB:-$base/build}    # source checkout (<checkout>/bin/solwind), built by `make`
-elif [ -f "$base/share/solwind/shell.qml" ]; then
+elif [ -f "$base/share/solwind/plugin-catalog.json" ]; then
     dir=$base/share/solwind; lib=$base/lib/solwind   # make install (<prefix>/bin/solwind)
 else
     dir=/usr/share/solwind; lib=/usr/lib/solwind
 fi
 daemon=$lib/solwindd
 
-if [ ! -f "$dir/shell.qml" ]; then
+if [ ! -f "$dir/plugin-catalog.json" ]; then
     err "solwind: app files not found ($dir)" "solwind: uygulama dosyaları bulunamadı ($dir)"
     exit 1
 fi
-# (the help, the version and the report work without the build)
-case "${1:-}" in -h|--help|help|-V|--version|report) ;; *)
+# (the help, the version, the report and the window's note work without the build)
+case "${1:-}" in ""|-h|--help|help|-V|--version|report|open|-d|--detach|hide|toggle|--background) ;; *)
     if [ ! -x "$daemon" ]; then
         if [ "$dir" = "$base" ]; then
             err "solwind: not built yet: run make in $base" "solwind: henüz derlenmedi: $base içinde make çalıştır"
@@ -59,10 +59,8 @@ usage() {
     if [ "$lang" = tr ]; then cat <<EOF
 Kullanım: solwind [komut]
 
-  (komutsuz) | open  Pencereyi aç; Solwind çalışmıyorsa önce arka plan servisini (solwindd) başlatır
-  start              Sadece arka plan servisini başlat (pencere yok; Quickshell gerekmez)
-  restart            Arka plan servisini yeniden başlat (eklenti kurduktan ya da değiştirdikten sonra; pencere kapanır)
-  hide | toggle      Pencereyi gizle / aç-kapat
+  start              Arka plan servisini (solwindd) başlat
+  restart            Arka plan servisini yeniden başlat (eklenti kurduktan ya da değiştirdikten sonra)
   log [-f]           Arka plan servisinin günlüğü; -f canlı izler
   status             Fanlar, sıcaklıklar, aktif profil
   profiles           Profilleri listele (* = aktif)
@@ -102,22 +100,20 @@ Kullanım: solwind [komut]
   helper test <ad> [off]
                      Fan yardımcısının test edilmemiş eklentisini 2 saat dene (fanlara yazar); off bitirir
   report             Hata bildirmek için tanı raporu oluştur (ev klasörüne bir metin dosyası)
-  quit               Tamamen kapat: pencere ve arka plan servisi (Solwind'in kontrol ettiği fanlar otomatiğe döner,
-                     klavye ışığı seçilen renginde kalır); çalışmıyorsa bir şey yapmaz
+  quit               Arka plan servisini kapat (Solwind'in kontrol ettiği fanlar otomatiğe döner, klavye ışığı
+                     seçilen renginde kalır); çalışmıyorsa bir şey yapmaz
   help [komut]       Bu yardım ya da tek bir komutun yardımı (solwind <komut> --help da olur)
   --version
 
-Komutlar pencere olmadan da çalışır (arka plan servisiyle konuşurlar).
+Komutlar arka plan servisiyle konuşur. Pencere ayrı bir uygulama: Solwind-quickshell (solwind-quickshell).
 Çıkış kodları: 0 tamam, 1 hata, 2 yanlış kullanım, 3 başlatılmadı (zaten çalışıyor), 4 Solwind çalışmıyor.
 Hatalar stderr'e yazılır.
 EOF
     else cat <<EOF
 Usage: solwind [command]
 
-  (no command) | open Open the window; if Solwind isn't running, its background service (solwindd) is started first
-  start              Start only the background service (no window; Quickshell isn't needed)
-  restart            Restart the background service (after installing or changing a plugin; the window closes)
-  hide | toggle      Hide / show-or-hide the window
+  start              Start the background service (solwindd)
+  restart            Restart the background service (after installing or changing a plugin)
   log [-f]           The background service's log; -f follows it
   status             Fans, temperatures, active profile
   profiles           List profiles (* = active)
@@ -162,21 +158,21 @@ Usage: solwind [command]
   helper test <name> [off]
                      Try an untested plugin of the fan helper for 2 hours (it writes to the fans); off ends it
   report             Create a diagnostic report for bug reports (a text file in your home folder)
-  quit               Quit completely: the window and the background service (fans driven by Solwind go back to
-                     automatic, the keyboard light stays on its chosen color); does nothing if it isn't running
+  quit               Quit the background service (fans driven by Solwind go back to automatic, the keyboard light
+                     stays on its chosen color); does nothing if it isn't running
   help [command]     This help, or the help of one command (solwind <command> --help works too)
   --version
 
-The commands work without the window (they talk to the background service).
+The commands talk to the background service. The window is a separate app: Solwind-quickshell (solwind-quickshell).
 Exit codes: 0 done, 1 error, 2 wrong usage, 3 not started (it already runs), 4 Solwind isn't running.
 Errors go to stderr.
 EOF
     fi
 }
-# Help of one command: its lines of the full help (open/hide/toggle share their lines)
+# Help of one command: its lines of the full help
 usage_for() {
     usage | awk -v c="$1" 'NR == 1 { head = $0; next }
-        $1 == c || (c == "open" && /^  \(.*\| open /) || (c ~ /^(hide|toggle)$/ && $1 == "hide") { lines = lines $0 "\n"; more = 1; next }
+        $1 == c { lines = lines $0 "\n"; more = 1; next }
         more && /^                     / { lines = lines $0 "\n"; next }
         { more = 0 }
         END { if (lines == "") exit 1; printf "%s\n\n%s", head, lines }' \
@@ -188,13 +184,8 @@ is_int() { case "$1" in ""|-|*[!0-9-]*|?*-*) return 1 ;; esac; }
 # ---------- the background service (solwindd) ----------
 # (only "nobody holds the name" (4) is down: a busy or refusing solwindd still runs, and starting another would fail)
 up() { "$daemon" --get daemon Version >/dev/null 2>&1; [ $? != 4 ]; }
-# (without Quickshell there is no window: then `solwind start`)
 not_running() {
-    if [ -n "${qs_missing:-}" ]; then
-        err "solwind: Solwind isn't running (to start it: solwind start)" "solwind: Solwind çalışmıyor (başlatmak için: solwind start)"
-    else
-        err "solwind: Solwind isn't running (to start it: solwind)" "solwind: Solwind çalışmıyor (başlatmak için: solwind)"
-    fi
+    err "solwind: Solwind isn't running (to start it: solwind start)" "solwind: Solwind çalışmıyor (başlatmak için: solwind start)"
 }
 need_up() {
     up || { not_running; exit 4; }
@@ -222,8 +213,7 @@ wait_up() {
     return 1
 }
 # Why it didn't start: exit 3 = another solwindd already holds the D-Bus name, else its log.
-# Sets start_failed to the exit code this command ends with (the window still opens: it says the service isn't running,
-# which matters when Solwind was started from the menu, with no terminal to show this)
+# Sets start_failed to the exit code this command ends with
 start_failed=""
 not_started() {    # $1: the unit (or "" without systemd), $2: its exit code if known
     if [ "${2:-}" = 3 ]; then
@@ -277,56 +267,17 @@ start_daemon() {
     fi
 }
 
-# ---------- the window (Quickshell) ----------
-command -v qs >/dev/null 2>&1 || qs_missing=1
-# The window app's instance is found by its folder on any display, so this also works from a TTY or over SSH
-ui_ipc() { qs ipc --any-display -p "$dir" "$@"; }
-ui_running() { [ -z "${qs_missing:-}" ] && ui_ipc show >/dev/null 2>&1; }
-# The window app: the QML module Solwind from $lib/qml; SOLWIND_LIB tells it which solwindd it belongs to (the
-# autostart toggle)
-ui_env() { env QML_IMPORT_PATH="$lib/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" SOLWIND_LIB="$lib" SOLWIND_SELF="$self" "$@"; }
-need_qs() {
-    [ -z "${qs_missing:-}" ] || { err "solwind: quickshell (qs) is not installed" "solwind: quickshell (qs) kurulu değil"; exit 1; }
-}
-# Opens the window (started in the background, away from this terminal, if it isn't running)
-open_window() {
-    need_qs
-    # The service has just started the tray icon's instance (solwind-tray.service): that one gets the window
-    if ! ui_running && unit_ours && [ "$(systemctl --user is-active solwind-tray.service 2>/dev/null)" != inactive ]; then
-        n=0
-        while [ "$n" -lt 25 ] && ! ui_running; do sleep 0.2; n=$((n + 1)); done
-    fi
-    command -v setsid >/dev/null 2>&1 || { err "solwind: setsid (util-linux) is needed" "solwind: setsid (util-linux) gerekli"; exit 1; }
-    # An instance without a window ends by itself when the tray is off (shell.qml): one found just then can be gone
-    # before it takes "open". So "open" counts once it was taken and the instance still answers a moment later.
-    tries=0
-    while [ "$tries" -lt 3 ]; do
-        tries=$((tries + 1))
-        if ! ui_running; then
-            ui_env setsid -f qs -p "$dir" -n </dev/null >/dev/null 2>&1
-            n=0
-            while [ "$n" -lt 50 ] && ! ui_running; do sleep 0.2; n=$((n + 1)); done
-        fi
-        ui_running && ui_ipc call cc open >/dev/null 2>&1 && sleep 0.5 && ui_running && return 0
-        sleep 0.5
-    done
-    err "solwind: the window didn't open. Its log: qs log -p $dir" "solwind: pencere açılmadı. Günlüğü: qs log -p $dir"
-    exit 1
-}
-
-# quit: the window (if it runs) and solwindd quit; waits (at most ~30 s) until solwindd is gone, so the fans have
-# been handed back when it returns
+# quit: solwindd quits; waits (at most ~30 s) until it is gone, so the fans have been handed back when it returns. A
+# window that runs (Solwind-quickshell) stays and says the service isn't running; its tray icon's unit stops with the
+# service (PartOf)
 quit_all() {
-    ui=0; ui_running && ui=1
-    if ! up && [ $ui = 0 ]; then
+    if ! up; then
         err "solwind: Solwind isn't running" "solwind: Solwind çalışmıyor"
         exit 0
     fi
-    # The window quits solwindd itself and goes once it has; without it, solwindd is asked directly
-    if [ $ui = 1 ]; then ui_ipc call cc quit >/dev/null 2>&1; fi
-    up && "$daemon" --call daemon Quit >/dev/null 2>&1
+    "$daemon" --call daemon Quit >/dev/null 2>&1
     n=0
-    while [ "$n" -lt 150 ] && { up || ui_running; }; do sleep 0.2; n=$((n + 1)); done
+    while [ "$n" -lt 150 ] && up; do sleep 0.2; n=$((n + 1)); done
     up && { err "solwind: the background service hasn't quit yet" "solwind: arka plan servisi henüz kapanmadı"; exit 1; }
     exit 0
 }
@@ -335,27 +286,17 @@ quit_all() {
 case "${2:-}" in -h|--help) case "${1:-}" in ""|-*) ;; *) usage_for "$1"; exit 0 ;; esac ;; esac
 
 case "${1:-}" in
-    ""|open|-d|--detach)
-        need_qs
-        start_daemon
-        open_window
-        exit ${start_failed:-0} ;;
-    --background)
-        # The tray icon (solwind-tray.service): the window app without a window; it ends by itself when the tray is
-        # off. Already running (a window opened before): nothing to do. No Quickshell: no tray icon, and nothing to
-        # restart (exit 0: the unit isn't left failed, its log not filled every 3 s)
-        if [ -n "${qs_missing:-}" ]; then
-            err "solwind: no tray icon: quickshell (qs) is not installed" "solwind: tepsi simgesi yok: quickshell (qs) kurulu değil"
-            exit 0
-        fi
-        if ui_running; then
-            err "solwind: the window app is already running" "solwind: pencere uygulaması zaten çalışıyor"
-            exit 3
-        fi
-        exec env SOLWIND_BACKGROUND=1 QML_IMPORT_PATH="$lib/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}" SOLWIND_LIB="$lib" SOLWIND_SELF="$self" \
-            qs -p "$dir" -n ;;
+    "")
+        usage ;;
+    open|-d|--detach|hide|toggle|--background)
+        # The window is Solwind-quickshell's now. --background was the tray icon's unit (solwind-tray.service) of an
+        # older install: it ends without an error, so systemd doesn't start it again and again
+        err "solwind: the window is a separate app: solwind-quickshell (https://github.com/Solwind-app/Solwind-quickshell)" \
+            "solwind: pencere ayrı bir uygulama: solwind-quickshell (https://github.com/Solwind-app/Solwind-quickshell)"
+        [ "$1" = --background ] && exit 0
+        exit 2 ;;
     start)
-        # The background service alone (a backend for another program, or no Quickshell). Already running: said, exit 3
+        # The background service. Already running: said, exit 3
         # (as the help says); started: said
         if up; then
             err "solwind: Solwind is already running" "solwind: Solwind zaten çalışıyor"
@@ -367,29 +308,19 @@ case "${1:-}" in
     restart)
         # (after installing or changing a plugin: they are loaded when solwindd starts.) Not running yet (the first
         # time): it just starts, without "isn't running" first
-        if up || ui_running; then
+        if up; then
             "$self" quit || exit $?
         fi
         start_daemon
         [ -n "${start_failed:-}" ] || t "Solwind started" "Solwind başladı"
-        exit ${start_failed:-0} ;;
-    hide|toggle)
-        need_qs
-        if ui_running; then ui_ipc call cc "$1" >/dev/null; exit 0; fi
-        if [ "$1" = hide ]; then
-            err "solwind: the window app isn't running" "solwind: pencere uygulaması çalışmıyor"
-            exit 4
-        fi
-        start_daemon
-        open_window
         exit ${start_failed:-0} ;;
     log)
         # solwindd's log (the service's journal; a source checkout's transient service too). Ctrl+C only stops it.
         shift
         command -v journalctl >/dev/null 2>&1 || { err "solwind: journalctl (systemd) is needed" "solwind: journalctl (systemd) gerekli"; exit 1; }
         case "${1:-}" in
-            "") exec journalctl --user -u solwind.service -u solwind-dev.service -u solwind-tray.service -n 100 --no-pager ;;
-            *) exec journalctl --user -u solwind.service -u solwind-dev.service -u solwind-tray.service -n 100 "$@" ;;
+            "") exec journalctl --user -u solwind.service -u solwind-dev.service -n 100 --no-pager ;;
+            *) exec journalctl --user -u solwind.service -u solwind-dev.service -n 100 "$@" ;;
         esac ;;
     status)
         need_up; dcall fans StatusText ;;
@@ -549,7 +480,6 @@ case "${1:-}" in
         case "${2:-}" in ""|tr|en) ;; *) usage_error "tr | en" "tr | en" ;; esac
         need_up
         if [ $# -ge 2 ]; then dcall daemon SetLanguage s "$2" || exit $?; l=$2; else l=$("$daemon" --get daemon Language) || exit 1; fi
-        # (in that language, as the window answered)
         if [ "$l" = tr ]; then echo "Dil: Türkçe"; else echo "Language: English"; fi ;;
     -h|--help)
         usage ;;

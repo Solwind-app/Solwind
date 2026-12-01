@@ -6,11 +6,7 @@ Solwind is a background service, **solwindd**, that drives your laptop's fans an
 
 - **a D-Bus API** anyone can build a UI on;
 - **plugins** for each kind of hardware, most of them a single JSON file;
-- **its own window**, made with [Quickshell](https://quickshell.org) for [Caelestia dots](https://github.com/caelestia-dots). You don't need it: the service and the `solwind` command work without it.
-
-| Fan control | Keyboard | Plugins |
-|---|---|---|
-| ![Fan control](docs/screenshots/fan.png) | ![Keyboard lighting](docs/screenshots/keyboard.png) | ![Plugins](docs/screenshots/plugins.png) |
+- **a window**, [Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell), made with [Quickshell](https://quickshell.org) for [Caelestia dots](https://github.com/caelestia-dots), in its own repository (screenshots there). You don't need it: the service and the `solwind` command work without it.
 
 > [!WARNING]
 > **This is an early project, and by using it you accept the risks below.**
@@ -41,7 +37,7 @@ Solwind is a background service, **solwindd**, that drives your laptop's fans an
 - **Fans:** Auto, Fixed or Curve for each fan, following the CPU, the GPU or the hotter one, plus profiles, max fan and a 10-minute graph.
 - **Safety:** every fan Solwind drives runs at 100% above the limit you set (70–95 °C, 90 by default). It does the same when no temperature can be read for 15 seconds. When Solwind quits, crashes or hangs, the fans go back to automatic. Fans driven through a JSON plugin are written only by a small root helper with rules of its own; NBFC writes through its own service.
 - **Keyboard:** color, brightness and effects. It only shows what your keyboard can do.
-- **The rest:** temperatures and usage, notifications, a tray icon, terminal commands, English and Turkish.
+- **The rest:** temperatures and usage, notifications, terminal commands, English and Turkish. The window adds a tray icon.
 
 ## Developers
 
@@ -81,8 +77,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. "Tested" 
 |---|---|---|
 | CMake, Qt 6.5 or newer, a C++20 compiler, git, libsystemd headers | building it | `cmake`, `qt6-base`, `qt6-declarative`, `base-devel`, `git` (`systemd` has the headers) |
 | systemd, a polkit agent | the service, password dialogs | `systemd`, e.g. `hyprpolkitagent` |
-| [Quickshell](https://quickshell.org) 0.3.x, [Caelestia shell](https://github.com/caelestia-dots/shell), Material Symbols | the window only | `quickshell`, `caelestia-shell` (AUR), `ttf-material-symbols-variable` |
-| Optional | tray icon, NVIDIA readings, GPU names | `python-gobject`, `nvidia-utils`, `pciutils` |
+| Optional | NVIDIA readings, GPU names | `nvidia-utils`, `pciutils` |
 
 ```sh
 git clone https://github.com/Solwind-app/Solwind.git
@@ -99,14 +94,12 @@ solwind plugin install NBFC/nbfc
 ```
 
 ```sh
-solwind                           # open the window (starts the service)
+solwind start                     # start the service
 ```
 
-```sh
-solwind start                     # or only the service, without the window
-```
+To start it at every login, run `systemctl --user enable solwind.service`. Then follow the part for your laptop below.
 
-To start it at every login, turn on **Start in the background on login** in Settings, or run `systemctl --user enable solwind.service`. Then follow the part for your laptop below.
+**The window:** install [Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell) after Solwind. It needs Quickshell and Caelestia shell.
 
 ## Setup for your laptop
 
@@ -141,7 +134,7 @@ cd hp-wmi-fan-and-backlight-control
 make install-arch                 # other distros: make && sudo make install-dkms
 ```
 
-After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp-wmi-keyboard`, then use **Grant permission** on the Keyboard page, or run `sudo make udev`.
+After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp-wmi-keyboard`, then run `sudo make udev` (or use **Grant permission** on the window's Keyboard page).
 
 ### HP fans without NBFC
 
@@ -198,7 +191,7 @@ Install [OpenRGB](https://openrgb.org) and check that it sees the keyboard: `ope
 
 ## Usage
 
-Closing the window doesn't stop the service: it keeps controlling the fans. `solwind quit` stops it, and the fans go back to automatic.
+The service keeps controlling the fans until `solwind quit` stops it; then the fans go back to automatic.
 
 ```sh
 solwind status                    # fans, temperatures, active profile
@@ -210,7 +203,7 @@ solwind log -f                    # the service's log
 solwind --help                    # everything
 ```
 
-Exit codes: 0 done, 1 error, 2 wrong usage, 3 already running, 4 not running. To bind a key in Hyprland, run `solwind profile performance` from it. The window class is `solwind`.
+Exit codes: 0 done, 1 error, 2 wrong usage, 3 already running, 4 not running. To bind a key in Hyprland, run `solwind profile performance` from it.
 
 Fans back to automatic by hand: `solwind quit`; with NBFC also `nbfc set -a`.
 
@@ -226,7 +219,9 @@ solwind start
 
 `solwind plugin update` doesn't update a plugin installed from a local folder: install that one again from its folder.
 
-**Uninstall:** turn **Start in the background on login** off, then run `solwind quit`, `sudo systemctl disable --now solwind-helper.socket` (if you enabled it) and `sudo make uninstall`. It removes the keyboard permission and asks whether to delete your settings and plugins; the answer is no unless you say yes. `/etc/solwind` (the fan helper's list and plugins) stays: `sudo rm -r /etc/solwind` removes it.
+**From Solwind 1.1.0:** the window isn't part of Solwind any more. `sudo make install` removes the window files, menu entry and tray icon unit 1.1.0 installed; to keep the window, install [Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell) after it.
+
+**Uninstall:** run `systemctl --user disable solwind.service`, `solwind quit`, `sudo systemctl disable --now solwind-helper.socket` (if you enabled it) and `sudo make uninstall`. It removes the keyboard permission and asks whether to delete your settings and plugins; the answer is no unless you say yes. `/etc/solwind` (the fan helper's list and plugins) stays: `sudo rm -r /etc/solwind` removes it.
 
 **Packaging:** `make DESTDIR=/package/root PREFIX=/usr install`.
 
@@ -239,13 +234,13 @@ solwind start
 - **Fans** of JSON plugins are written only by `solwind-helper` ([docs/HELPER.md](docs/HELPER.md)); NBFC writes through its own service.
   - It writes only through root-owned JSON plugins, for a user you allowed, one program at a time.
   - It never writes below a plugin's lowest speed, and runs the fans at 100% at 95 °C.
-- **The keyboard permission** is a udev rule for your user only. **Remove permission** undoes it.
+- **The keyboard permission** is a udev rule for your user only. `sudo make uninstall-udev` (or **Remove permission** in the window) undoes it.
 - **Passwords:** NBFC actions and `solwind helper` commands ask for your password every time. Solwind never sees it.
 - **Other projects' files:** Solwind never edits NBFC's config files or Caelestia's files.
 
 ## Reporting a problem
 
-Run `solwind report` (or **Create report** in Settings) and attach the file to a [GitHub issue](https://github.com/Solwind-app/Solwind/issues).
+Run `solwind report` (or **Create report** in the window's Settings) and attach the file to a [GitHub issue](https://github.com/Solwind-app/Solwind/issues).
 
 - It has versions, your laptop model (no serial numbers), what Solwind detected and recent logs.
 - Your user and computer names are replaced, and nothing is sent anywhere.
@@ -262,9 +257,10 @@ The code is laid out like this:
 
 - `backend/`: solwindd, `solwind-helper` and `solwind-plugin` (C++/Qt).
 - `backend/src/plugins/`: the plugin SDK.
-- `shell.qml`, `services/`, `modules/`: the window, which is only a client. Its Turkish texts are in `services/translations.js`.
+- `backend/translations.js`: the Turkish texts of solwindd, `solwind-plugin` and the plugins.
+- `bin/solwind`: the terminal commands.
 
-To run from the cloned folder, run `make`, then `./bin/solwind`; quit the installed copy first.
+To run from the cloned folder, run `make`, then `./bin/solwind start`; quit the installed copy first.
 
 ## Thanks
 
@@ -276,7 +272,7 @@ Solwind only asks; these projects do the hard part of talking to the hardware:
 - Armin Wolf and Antheas Kapenekakis, for the `msi-wmi-platform` fan curve patches.
 - [OpenRGB](https://openrgb.org).
 
-And [Caelestia](https://github.com/caelestia-dots), [Quickshell](https://quickshell.org), [Qt](https://www.qt.io) and [Material Symbols](https://fonts.google.com/icons), for the window.
+And [Qt](https://www.qt.io).
 
 ## License
 
@@ -284,6 +280,6 @@ Copyright (C) 2026 Kerim Özgür Tükenmez
 
 Solwind is free software under the **GNU General Public License version 3**, without any warranty; see [`LICENSE`](LICENSE).
 
-The transparency math in `services/Colours.qml` is adapted from [Caelestia shell](https://github.com/caelestia-dots/shell) (GPL-3.0), whose QML plugin Solwind uses at runtime (not included). Quickshell (LGPL-3.0), Qt (LGPL-3.0), NBFC-Linux (GPL-3.0), Material Symbols (Apache-2.0), OpenRGB, msi-ec and the HP module are separate and not included.
+Qt (LGPL-3.0), NBFC-Linux (GPL-3.0), OpenRGB, msi-ec and the HP module are separate and not included.
 
 Solwind is an independent project, not made or supported by the developers of any project named here, or by any laptop maker.

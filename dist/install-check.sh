@@ -3,13 +3,12 @@
 # next to another copy or over another program's files, and the messages after them. Only reads, except that after
 # an uninstall it offers to delete the user's own Solwind folders (only if asked, in a terminal). Not run for packaging
 # (DESTDIR).
-# Usage: sh dist/install-check.sh install|uninstall|installed|removed <prefix> [1 = the menu folder is new]
+# Usage: sh dist/install-check.sh install|uninstall|installed|removed <prefix>
 # As root the user is the one who asked for it (sudo: SUDO_USER, doas: DOAS_USER, pkexec: PKEXEC_UID): only their
 # home folder is looked at.
 set -u
 mode=$1
 prefix=$2
-apps_new=${3:-}
 nl='
 '
 std=""; case "$prefix" in /usr|/usr/local) std=1 ;; esac
@@ -28,7 +27,7 @@ else
     data=${XDG_DATA_HOME:-$HOME/.local/share} config=${XDG_CONFIG_HOME:-$HOME/.config}
 fi
 
-# Message language: SOLWIND_LANG, else the language chosen in the app, else the system locale
+# Message language: SOLWIND_LANG, else the language chosen (settings.json), else the system locale
 lang=${SOLWIND_LANG:-}
 settings=$config/solwind/settings.json
 if [ -z "$lang" ]; then
@@ -57,8 +56,9 @@ need_rights() {
     t "This changes files under $prefix: run it with sudo ($again)." "Bu, $prefix altındaki dosyaları değiştirir: sudo ile çalıştır ($again)."
     exit 1
 }
-# Is the installed app running (for any user)? Its solwindd (the background service: by the program's path), or its
-# window app (the folders qs was started with, -p). Without pgrep it can't tell.
+# Is the installed app running (for any user)? Its solwindd (the background service: by the program's path), or the
+# window of Solwind 1.1.0 and older, which ran from share/solwind (the folders qs was started with, -p): this install
+# replaces that folder. Without pgrep it can't tell. (Solwind-quickshell runs from its own folder; it isn't checked)
 running() {
     if ! command -v pgrep >/dev/null 2>&1; then echo "?"; return 0; fi
     _dwant=$(real_path "$prefix/lib/solwind/solwindd")
@@ -84,8 +84,8 @@ not_running() {
           "Solwind'in çalışmadığını denetlemek için pgrep (procps) gerekli; kur, sonra $again komutunu yeniden çalıştır."
     else
         _r=$(printf '%s\n' "$_r" | head -n 1)
-        t "Solwind is running from $_r. Quit it first (solwind quit, or 'Quit' in the app), then run $again again." \
-          "Solwind şu an $_r klasöründen çalışıyor. Önce kapat (solwind quit ya da uygulamada 'Tamamen kapat'), sonra $again komutunu yeniden çalıştır."
+        t "Solwind is running from $_r. Quit it first (solwind quit), then run $again again." \
+          "Solwind şu an $_r klasöründen çalışıyor. Önce kapat (solwind quit), sonra $again komutunu yeniden çalıştır."
     fi
     exit 1
 }
@@ -109,14 +109,6 @@ install)
     need_rights
     [ "$(id -u)" != 0 ] || need_home
     not_running
-    # What the window needs (solwindd, the solwind command and other programs' use of its D-Bus API don't): only said
-    _miss=""
-    command -v qs >/dev/null 2>&1 || _miss="$_miss quickshell"
-    [ -d /usr/lib/qt6/qml/Caelestia ] || _miss="$_miss caelestia-shell"
-    if [ -n "$_miss" ]; then
-        t "Note: missing:$_miss. The window needs it; the background service and the solwind command work without it." \
-          "Not: eksik:$_miss. Pencere bunsuz açılmaz; arka plan servisi ve solwind komutu onsuz da çalışır."
-    fi
     # Files of a distro package are not overwritten
     _pkg=$(package_of "$prefix/bin/solwind")
     if [ -n "$_pkg" ]; then
@@ -133,7 +125,7 @@ install)
     # Another system-wide Solwind under the other standard prefix: two 'solwind' commands on PATH
     if [ -n "$std" ]; then
         for _p in /usr /usr/local; do
-            [ "$_p" != "$prefix" ] && [ -f "$_p/share/solwind/shell.qml" ] || continue
+            [ "$_p" != "$prefix" ] && [ -f "$_p/share/solwind/plugin-catalog.json" ] || continue
             _pkg=$(package_of "$_p/bin/solwind")
             if [ -n "$_pkg" ]; then
                 t "Solwind is also installed under $_p, from the package $_pkg. Remove that package first." \
@@ -159,8 +151,8 @@ uninstall)
     not_running
     # Without its file, a turned-on service can't be turned off cleanly any more (systemctl --user is yours, not root's)
     if service_on; then
-        t "Your background service is on. Turn it off first: systemctl --user disable solwind.service (or in the app), then run $again again." \
-          "Arka plan servisin açık. Önce kapat: systemctl --user disable solwind.service (ya da uygulamadan), sonra $again komutunu yeniden çalıştır."
+        t "Your background service is on. Turn it off first: systemctl --user disable solwind.service, then run $again again." \
+          "Arka plan servisin açık. Önce kapat: systemctl --user disable solwind.service, sonra $again komutunu yeniden çalıştır."
         exit 1
     fi
     ;;
@@ -168,18 +160,13 @@ installed)
     echo
     t "Solwind is installed under $prefix." "Solwind $prefix altına kuruldu."
     if [ -n "$std" ]; then
-        t "  Start: solwind   (or 'Solwind' in the app menu)" "  Başlatmak: solwind   (ya da uygulama menüsünden 'Solwind')"
-        if [ -n "$apps_new" ]; then
-            # (Quickshell's desktop entry monitor skips folders that don't exist when it starts: desktopentrymonitor.cpp)
-            t "  $prefix/share/applications is new: the app menu shows Solwind after you log in again (or restart the shell)." \
-              "  $prefix/share/applications yeni oluştu: uygulama menüsü Solwind'i yeniden oturum açınca (ya da kabuğu yeniden başlatınca) gösterir."
-        fi
+        t "  Start: solwind start   (every command: solwind help)" "  Başlatmak: solwind start   (bütün komutlar: solwind help)"
     else
         # (on the machine this was written on, systemd's user unit path, PATH and XDG_DATA_DIRS held /usr and
         # /usr/local but no other prefix; other systems may differ, hence "may not")
-        t "  Start: $prefix/bin/solwind" "  Başlatmak: $prefix/bin/solwind"
-        t "  $prefix isn't a standard place: the command may not be on PATH, the menu entry may not show, and the" \
-          "  $prefix standart bir yer değil: komut PATH'te olmayabilir, menü kaydı görünmeyebilir ve"
+        t "  Start: $prefix/bin/solwind start" "  Başlatmak: $prefix/bin/solwind start"
+        t "  $prefix isn't a standard place: the command may not be on PATH, and the" \
+          "  $prefix standart bir yer değil: komut PATH'te olmayabilir ve"
         t "  background service can't be turned on (systemd doesn't look for services under $prefix)." \
           "  arka plan servisi açılamaz (systemd $prefix altında servis aramaz)."
     fi
@@ -196,12 +183,14 @@ installed)
           "  Arka plan servisin açık; sonraki oturum açılışında başlar. Şimdi başlatmak için:"
         echo "    systemctl --user daemon-reload && systemctl --user start solwind.service"
     elif [ -n "$std" ]; then
-        t "  Start in the background on login (optional): in the app, Fan control > Background" \
-          "  Oturum açılınca arka planda başlatmak (isteğe bağlı): uygulamada Fan Kontrol > Arka plan"
+        t "  Start it on login (optional): systemctl --user enable --now solwind.service" \
+          "  Oturum açılınca başlatmak (isteğe bağlı): systemctl --user enable --now solwind.service"
     fi
+    t "  The window is a separate app: https://github.com/Solwind-app/Solwind-quickshell" \
+      "  Pencere ayrı bir uygulama: https://github.com/Solwind-app/Solwind-quickshell"
     if [ ! -f /etc/udev/rules.d/90-solwind.rules ] && ls -d /sys/class/leds/*kbd_backlight* /sys/class/leds/*kbd_zoned_backlight* >/dev/null 2>&1; then
-        t "  Keyboard light permission (optional): in the app, Keyboard > Grant permission, or: sudo make udev" \
-          "  Klavye ışığı izni (isteğe bağlı): uygulamada Klavye > İzin ver, ya da: sudo make udev"
+        t "  Keyboard light permission (optional): sudo make udev (or Grant permission in Solwind-quickshell)" \
+          "  Klavye ışığı izni (isteğe bağlı): sudo make udev (ya da Solwind-quickshell'de İzin ver)"
     fi
     ;;
 removed)
@@ -217,7 +206,7 @@ removed)
         t "These stay in your home folder (settings, plugins, plugin build cache):" \
           "Bunlar ev klasöründe duruyor (ayarlar, eklentiler, eklenti derleme önbelleği):"
         printf '%s' "$_left"
-        if [ -t 0 ] && [ ! -f /usr/share/solwind/shell.qml ] && [ ! -f /usr/local/share/solwind/shell.qml ]; then
+        if [ -t 0 ] && [ ! -f /usr/share/solwind/plugin-catalog.json ] && [ ! -f /usr/local/share/solwind/plugin-catalog.json ]; then
             t "Delete them too? This can't be undone. [y/N]" "Bunlar da silinsin mi? Geri alınamaz. [e/H]"
             read -r _a || _a=""
             case "$_a" in

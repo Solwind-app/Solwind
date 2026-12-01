@@ -1,9 +1,8 @@
 # Solwind's background service (systemd user service): solwindd, which drives the fans and the keyboard light.
 # make install puts it into <prefix>/lib/systemd/user (/usr/local/lib/systemd/user) and fills in the @...@ paths.
-# Started by `solwind` when it isn't running; "Start in the background on login" in the app enables it.
-# Manually: systemctl --user enable --now solwind.service   |   off: systemctl --user disable --now solwind.service
-# It pulls in solwind-tray.service (the window app in the background, for the tray icon; it ends at once when the
-# tray is turned off): make install links it into solwind.service.wants.
+# Started by `solwind start` (and Solwind-quickshell) when it isn't running.
+# On login: systemctl --user enable --now solwind.service   |   off: systemctl --user disable --now solwind.service
+# Solwind-quickshell's make install links its tray icon's solwind-tray.service into solwind.service.wants.
 [Unit]
 Description=Solwind - fan and keyboard light control (solwindd)
 PartOf=graphical-session.target
@@ -18,7 +17,7 @@ StartLimitBurst=5
 Type=dbus
 BusName=solwind.Daemon
 ExecStart=@LIBDIR@/solwindd
-# The keyboard permission's rule template and checker (the app's "Grant permission")
+# The keyboard permission's rule template and checker (GrantPermission over D-Bus)
 Environment=SOLWIND_APP_DIR=@APPDIR@
 # A stop (systemctl stop, solwind quit, logging out) is a SIGTERM: it hands the fans back and leaves the keyboard
 # light on its static colour itself, within 20 s. In any case (a crash, a timeout) the fans are handed back afterwards

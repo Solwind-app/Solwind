@@ -257,7 +257,7 @@ found=""
 if have qs && [ -d "$rt" ]; then
     for d in $(ls -dt "$rt"/* 2>/dev/null); do
         [ -f "$d/log.qslog" ] || continue
-        tr -d '\000' < "$d/instance.lock" 2>/dev/null | grep -qiE 'solwind/shell\.qml' || continue
+        tr -d '\000' < "$d/instance.lock" 2>/dev/null | grep -qiE 'solwind(-quickshell)?/shell\.qml' || continue
         found=1
         run "Window log ($(date -r "$d/log.qslog" '+%Y-%m-%d %H:%M'), last 80 lines)" qs log -t 80 "$d/log.qslog"
         break
