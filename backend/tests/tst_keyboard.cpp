@@ -3,8 +3,9 @@
 // a write error stopping the effect and the recovery after it, the fix after waking up, quitting, a read-only
 // controller, the permission actions (never run: the fake pkexec only logs), one read at a time, the theme's colours
 // following Caelestia's scheme, a light no plugin takes.
+#include "HpWmiKeyboard.h"
+#include "HpWmiKeyboardZones.h"
 #include "HpWmiRgbZones.h"
-#include "JsonPluginFile.h"
 #include "TestEnv.h"
 #include "core/I18n.h"
 #include "core/KeyboardController.h"
@@ -53,11 +54,8 @@ class TstKeyboard : public QObject
 {
     Q_OBJECT
 
-    // (HP's single light and its zone lights: the JSON plugins of Solwind-plugins)
-    const std::unique_ptr<JsonPlugin> hpSingleFile = jsonPluginFile(u"HP/hp-wmi-keyboard"_s);
-    const std::unique_ptr<JsonPlugin> hpZonesFile = jsonPluginFile(u"HP/hp-wmi-keyboard-zones"_s);
-    const KeyboardPlugin &hpSingle = *hpSingleFile->keyboardPlugins().constFirst();
-    const KeyboardPlugin &hpZones = *hpZonesFile->keyboardPlugins().constFirst();
+    const HpWmiKeyboard hpSingle;
+    const HpWmiKeyboardZones hpZones;
     const HpWmiRgbZones hpRgbZones;
     const WriteOnlyColour writeOnly;
 

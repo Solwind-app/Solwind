@@ -58,7 +58,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. "Tested" 
 
 | Laptop | Fans | Keyboard | Tested |
 |---|---|---|---|
-| HP Victus 16-r0xxx (board 8BBD) | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard`: color, brightness, effects | Tested |
+| HP Victus 16-r0xxx (board 8BBD) | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` (or `HP/hp-wmi-keyboard-json`, nothing to build): color, brightness, effects | Tested |
 | Acer Aspire E5-573G | `NBFC/nbfc` with the `Acer Aspire E5-575G` config | | Tested |
 | Other laptops with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Driver only |
 | Other HP Victus / OMEN boards the [module](https://github.com/TUXOV/hp-wmi-fan-and-backlight-control) supports, single-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` | Driver only |
@@ -134,7 +134,7 @@ cd hp-wmi-fan-and-backlight-control
 make install-arch                 # other distros: make && sudo make install-dkms
 ```
 
-After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp-wmi-keyboard`, then run `sudo make udev` (or use **Grant permission** on the window's Keyboard page).
+After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp-wmi-keyboard` (or its JSON form `HP/hp-wmi-keyboard-json`, which needs no build; not both), then run `sudo make udev` (or use **Grant permission** on the window's Keyboard page).
 
 ### HP fans without NBFC
 

@@ -129,8 +129,7 @@ asked.
 | `keyboard.tested`, `keyboard.effectsTested` | | the drivers it was tested with; software effects (they write many times a second) run only where `effectsTested` lists the driver |
 | `keyboard.atStart` | | when the saved colour is written again at start: `never` (default), `whenStaticAndOn`, `always` |
 
-More in [`examples/plugins/`](examples/plugins/) (a test keeps them valid). The keyboard plugins of Solwind-plugins
-for the kernel's LED lights are JSON files too: `HP/hp-wmi-keyboard`, `HP/hp-wmi-keyboard-zones`, `MSI/msi-ec-keyboard`.
+More in [`examples/plugins/`](examples/plugins/) (a test keeps them valid).
 
 ### Trust
 
@@ -225,19 +224,19 @@ crash, an error halfway) leaves the fans on automatic, and that `trust` matches 
 A folder `<Brand>/<name>/` in Solwind-plugins, its own CMake project:
 
 ```
-HP/hp-wmi-rgb-zones/
-    CMakeLists.txt       solwind_plugin(HP/hp-wmi-rgb-zones SOURCES HpWmiRgbZones.h HpWmiRgbZones.cpp)
+HP/hp-wmi-keyboard/
+    CMakeLists.txt       solwind_plugin(HP/hp-wmi-keyboard SOURCES HpWmiKeyboard.h HpWmiKeyboard.cpp)
     plugin.json.in       { "id", "brand", "module", "kind", "version", "priority", "description", "sdk": "@SOLWIND_SDK_ID@" }
     Plugin.cpp           the class solwindd loads (QObject + SolwindPlugin, Q_PLUGIN_METADATA)
-    HpWmiRgbZones.h/.cpp the plugin itself
+    HpWmiKeyboard.h/.cpp the plugin itself
 ```
 
 The SDK comes with Solwind: headers in `<prefix>/include/solwind`, the CMake package `SolwindSdk` (gives
 `solwind_plugin()`), `libsolwind-sdk.so`.
 
 ```sh
-cmake -S HP/hp-wmi-rgb-zones -B build -DCMAKE_PREFIX_PATH=/usr/local && cmake --build build
-solwind plugin install --source . HP/hp-wmi-rgb-zones
+cmake -S HP/hp-wmi-keyboard -B build -DCMAKE_PREFIX_PATH=/usr/local && cmake --build build
+solwind plugin install --source . HP/hp-wmi-keyboard
 ```
 
 The interfaces (each header explains every function):
@@ -266,7 +265,7 @@ The rules:
 - **Don't throw.**
 - A comment at the top of the main file: what it writes and why that is safe.
 
-Start from `HP/hp-wmi-rgb-zones` (~50 lines) and `NBFC/nbfc`.
+Start from `HP/hp-wmi-keyboard` (~20 lines) and `NBFC/nbfc`.
 
 ## Where plugins are loaded from
 
