@@ -14,7 +14,8 @@
 
 #include <optional>
 
-// A plugin's name, <Brand>/<name>: each part 1-64 letters, digits, _ . + -, starting with a letter or a digit, no "..".
+// A plugin's name, <Brand>/<name>: each part 1-64 letters, digits, _ . + -, starting with a letter or a digit, no ".."; not
+// ending in .plugin or .plugin.json (<name>.json next to it would be, or look like, another plugin's file).
 // The one rule for all of them (the catalog, solwind plugin check, the fan helper): it is also a place in a folder
 bool validPluginId(const QString &id);
 

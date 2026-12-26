@@ -39,7 +39,7 @@ private slots:
     {
         for (const char *ok : { "HP/hp-wmi-keyboard", "NBFC/nbfc", "A1/b_c.d+e-f" }) QVERIFY2(validPluginId(QString::fromLatin1(ok)), ok);
         for (const char *bad : { "", "HP", "HP/", "/x", "HP/a/b", "../x", "HP/..", "HP/.x", "-a/b", "a/-b", "HP/a b", "HP/a;b",
-                                 "HP/a..b", "HP\\a", "HP/ä", "HP/a\n" })
+                                 "HP/a..b", "HP\\a", "HP/ä", "HP/a\n", "HP/a.plugin", "HP/a.plugin.json" })
             QVERIFY2(!validPluginId(QString::fromUtf8(bad)), bad);
     }
     void commits()
