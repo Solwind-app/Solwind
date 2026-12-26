@@ -21,12 +21,17 @@ struct Fits {
 
 struct Entry {
     QString id, kind, description, tested, commit;
+    QString needs;                        // the oldest Solwind it works with ("" = any)
     Fits fits;
+    bool forThisSolwind() const;
 };
 
 struct Catalog {
     QString repository;                   // https:// (file:// in tests)
+    qint64 serial = 0;                    // counts up with every published one (0: never published)
+    QString date;                         // when it was published, yyyy-MM-dd ("" if not said)
     QList<Entry> plugins;
+    QStringList skipped;                  // entries for a newer Solwind (a kind this one doesn't know): "<id>: <why>"
     const Entry *find(const QString &id) const;
 };
 

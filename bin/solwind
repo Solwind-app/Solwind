@@ -83,10 +83,11 @@ Kullanım: solwind [komut]
   kbd themecount <n> Caelestia kaynağında renk sayısı (3-6)
   kbd allow | deny   Klavye ışığını yazma izni: kullanıcına ver / geri al (udev kuralı; yönetici şifresi ister)
   lang [tr|en]       Arayüz dili; boşsa: şu anki dili göster
-  plugins            Eklentiler: katalogdakiler, kurulu olanlar ve bu bilgisayara uyanlar
+  plugins            Eklentiler: katalogdakiler, kurulu olanlar ve bu bilgisayara uyanlar. En çok saatte bir
+                     daha yeni katalog sorar; sadece imzalı olanı kullanır
   plugin install <ad>
                      Eklentiyi indir, derle, kur (ev klasörüne, sudo'suz); --source <klasör> <ad>: yerel kopyadan
-  plugin update [ad] Kurulu eklentileri katalogdaki commit'e ve bu Solwind'e göre yeniden kur
+  plugin update [ad] En yeni katalogu al, kurulu eklentileri ondaki commit'e ve bu Solwind'e göre yeniden kur
   plugin remove <ad> Eklentiyi kaldır
   plugin disable <ad> Eklentiyi kapat (silinmez; solwindd yeniden başlayınca yüklemez), enable ile açılır
   plugin test <ad> [off]
@@ -141,12 +142,13 @@ Usage: solwind [command]
   kbd allow | deny   Permission to write the keyboard light: give it to your user / take it back (a udev rule; asks
                      for the admin password)
   lang [tr|en]       UI language; without one: show the current language
-  plugins            Plugins: the catalog's, the installed ones and the ones that fit this computer
+  plugins            Plugins: the catalog's, the installed ones and the ones that fit this computer. Asks for a
+                     newer catalog at most once an hour; only a signed one is used
   plugin install <name>
                      Download, build and install a plugin (into your home folder, no sudo); --source <folder> <name>:
                      from a local copy
   plugin update [name]
-                     Install the installed plugins again for the catalog's commit and this Solwind
+                     Get the newest catalog, then install the installed plugins again for its commits and this Solwind
   plugin remove <name>
                      Remove a plugin
   plugin disable <name>

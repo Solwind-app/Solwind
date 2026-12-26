@@ -79,7 +79,7 @@ private slots:
             catalogWith(entry(), "ext::sh -c x"), catalogWith(entry(), "ssh://git@github.com/a/b"),
             "{\"version\": 1, \"repository\": \"https://a/b\"}",
             catalogWith(entry({}, "HP/../x")), catalogWith(entry() + ", " + entry()),
-            catalogWith(entry().replace("keyboard", "printer")), catalogWith(entry().replace(commit.toLatin1(), "8615713")),
+            catalogWith(entry().replace("\"keyboard\"", "\"\"")), catalogWith(entry().replace(commit.toLatin1(), "8615713")),
             catalogWith(entry().replace("\"d\"", "\" \"")),
             catalogWith(entry(", \"fits\": []")), catalogWith(entry(", \"fits\": {\"programs\": []}")),
             catalogWith(entry(", \"fits\": {\"programs\": [\"/bin/sh\"]}")), catalogWith(entry(", \"fits\": {\"paths\": [\"/etc/passwd\"]}")),
@@ -94,6 +94,28 @@ private slots:
             QVERIFY2(!parseCatalog(b, &x, &why), b.constData());
             QVERIFY(!why.isEmpty());
         }
+    }
+    // What a published catalog has that Solwind's own doesn't need: its number and date, the oldest Solwind for a
+    // plugin, and kinds of plugins a later Solwind has (left out, the others stay)
+    void publishedCatalogs()
+    {
+        auto with = [](const QByteArray &head, const QByteArray &entries) { return catalogWith(entries).replace("{\"version\": 1,", "{\"version\": 1, " + head); };
+        Catalog c;
+        QString why;
+        QVERIFY2(parseCatalog(with("\"serial\": 7, \"date\": \"2026-12-26\",", entry(", \"needs\": \"999.0.0\"") + ", "
+                                       + entry({}, "HP/p").replace("keyboard", "printer") + ", " + entry(", \"needs\": \"1.0.0\"", "HP/y")),
+                              &c, &why), qPrintable(why));
+        QCOMPARE(c.serial, 7);
+        QCOMPARE(c.date, u"2026-12-26"_s);
+        QCOMPARE(c.plugins.size(), 2);
+        QCOMPARE(c.skipped.size(), 1);
+        QVERIFY(!c.find(u"HP/x"_s)->forThisSolwind());
+        QVERIFY(c.find(u"HP/y"_s)->forThisSolwind());
+        QVERIFY(parseCatalog(catalogWith(entry()), &c, &why) && c.serial == 0 && c.plugins[0].forThisSolwind());
+        for (const char *head : { "\"serial\": -1,", "\"serial\": 1.5,", "\"serial\": \"7\",", "\"serial\": 1e300,", "\"date\": \"soon\"," })
+            QVERIFY2(!parseCatalog(with(head, entry()), &c, &why), head);
+        for (const char *needs : { "\"\"", "\"new\"", "2", "\"1.2.0; x\"" })
+            QVERIFY2(!parseCatalog(catalogWith(entry(", \"needs\": " + QByteArray(needs))), &c, &why), needs);
     }
     // Solwind's own catalog: valid, every plugin says when it fits
     void solwindsCatalog()

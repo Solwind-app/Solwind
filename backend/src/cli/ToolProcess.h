@@ -1,8 +1,11 @@
 #pragma once
 
 #include <QProcessEnvironment>
+#include <QByteArray>
 #include <QString>
 #include <QStringList>
+
+#include <optional>
 
 // Running git, cmake and the like for solwind-plugin.
 namespace PluginTool {
@@ -12,4 +15,7 @@ namespace PluginTool {
 QProcessEnvironment toolEnvironment();
 // Runs a program, its output into the log file; the exit code, -1 if it didn't start or took too long
 int runLogged(const QString &program, const QStringList &args, const QString &dir, int timeoutMs, const QString &log);
+// Runs a program and gives what it printed; nullopt if it failed (*error: its error message, or why it didn't run)
+std::optional<QByteArray> toolOutput(const QString &program, const QStringList &args, int timeoutMs, QString *error,
+                                     const QByteArray &input = {});
 }

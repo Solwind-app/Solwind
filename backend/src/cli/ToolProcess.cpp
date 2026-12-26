@@ -2,6 +2,7 @@
 
 #include <QFile>
 #include <QProcess>
+#include <QRegularExpression>
 
 #include <csignal>
 #include <unistd.h>
@@ -43,5 +44,30 @@ int runLogged(const QString &program, const QStringList &args, const QString &di
         return -1;
     }
     return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
+}
+
+std::optional<QByteArray> toolOutput(const QString &program, const QStringList &args, int timeoutMs, QString *error, const QByteArray &input)
+{
+    QProcess p;
+    p.setProcessEnvironment(toolEnvironment());
+    p.setChildProcessModifier([] { ::setpgid(0, 0); });
+    p.start(program, args);
+    if (!p.waitForStarted(10000)) { *error = u"%1: %2"_s.arg(program, p.errorString()); return std::nullopt; }
+    if (!input.isEmpty()) p.write(input);
+    p.closeWriteChannel();
+    if (!p.waitForFinished(timeoutMs)) {
+        if (p.processId() > 0) ::kill(-pid_t(p.processId()), SIGKILL);
+        p.waitForFinished(5000);
+        *error = u"no answer in %1 s"_s.arg(timeoutMs / 1000);
+        return std::nullopt;
+    }
+    if (p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) return p.readAllStandardOutput();
+    // (git says why on its "fatal:" line and goes on after it)
+    QByteArray text = p.readAllStandardError().trimmed();
+    if (text.isEmpty()) text = p.readAllStandardOutput().trimmed();   // (ssh-keygen, about a key it doesn't know)
+    const QStringList said = QString::fromUtf8(text).split(u'\n');
+    const QStringList fatal = said.filter(QRegularExpression(u"\\A(fatal|error): "_s));
+    *error = !fatal.isEmpty() ? fatal.first() : !said.last().isEmpty() ? said.last() : u"%1 failed"_s.arg(program);
+    return std::nullopt;
 }
 }

@@ -9,8 +9,8 @@
 class I18n;
 class QTextStream;
 
-// solwind-plugin: the plugins of Solwind's catalog (plugin-catalog.json, in Solwind's repository: each plugin with a
-// pinned commit of the Solwind-plugins repository). Lists them, and installs one as the user: git fetches exactly
+// solwind-plugin: the plugins of the catalog (CatalogStore: the one that came with Solwind or a newer signed one; each
+// plugin with a pinned commit of the Solwind-plugins repository). Lists them, and installs one as the user: git fetches exactly
 // that commit, only the plugin's folder (partial + sparse; the commit id is checked), CMake builds it against the
 // installed SDK, the file goes into ~/.local/share/solwind/plugins. solwindd never downloads or builds anything.
 namespace PluginTool {
@@ -23,7 +23,9 @@ struct Installed {
 QList<Installed> installed(const QString &pluginDir);
 
 struct Options {
-    QString catalog;                      // plugin-catalog.json
+    QString catalog;                      // plugin-catalog.json, the one that came with Solwind
+    QString signers;                      // the keys a newer one may be signed with (CatalogStore)
+    QString keptCatalog;                  // where a newer one is kept
     QString sdk;                          // the folder with SolwindSdkConfig.cmake
     QString pluginDir;                    // where plugins go (solwindd's folder in your home)
     QString cacheDir;                     // where they are downloaded and built

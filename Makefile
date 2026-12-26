@@ -56,7 +56,7 @@ KBD_ZONES = /sys/devices/platform/hp-wmi/rgb_zones/zone*
 UDEV_UID ?= $(SUDO_UID)
 
 # Files needed at runtime (README, dist etc. are not installed; the license goes to share/licenses)
-APP_FILES = VERSION plugin-catalog.json
+APP_FILES = VERSION plugin-catalog.json catalog-signers
 APP_DIRS  = scripts
 
 # Solwind 1.1.0 and older installed the window's menu entry, icon and tray icon unit; they are Solwind-quickshell's

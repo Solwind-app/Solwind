@@ -1,5 +1,6 @@
 #include "Catalog.h"
 
+#include <QDate>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -9,8 +10,10 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QVersionNumber>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 
 using namespace Qt::StringLiterals;
@@ -21,6 +24,11 @@ const Entry *Catalog::find(const QString &id) const
 {
     for (const Entry &e : plugins) if (e.id == id) return &e;
     return nullptr;
+}
+
+bool Entry::forThisSolwind() const
+{
+    return needs.isEmpty() || QVersionNumber::fromString(QStringLiteral(SOLWIND_VERSION)) >= QVersionNumber::fromString(needs);
 }
 
 bool validId(const QString &id)
@@ -95,6 +103,14 @@ bool parseCatalog(const QByteArray &json, Catalog *out, QString *why)
     Catalog c;
     c.repository = root.value(u"repository"_s).toString();
     if (!validRepository(c.repository)) { *why = u"the repository isn't an https:// address"_s; return false; }
+    const double serial = root.value(u"serial"_s).toDouble(0);
+    if ((root.contains(u"serial"_s) && !root.value(u"serial"_s).isDouble()) || serial < 0 || serial > 1e15 || serial != std::floor(serial)) {
+        *why = u"serial isn't a whole number"_s;
+        return false;
+    }
+    c.serial = qint64(serial);
+    c.date = root.value(u"date"_s).toString();
+    if (root.contains(u"date"_s) && !QDate::fromString(c.date, Qt::ISODate).isValid()) { *why = u"date isn't a date (yyyy-MM-dd)"_s; return false; }
     if (!root.value(u"plugins"_s).isArray()) { *why = u"no plugin list"_s; return false; }
     for (const QJsonValue &v : root.value(u"plugins"_s).toArray()) {
         const QJsonObject o = v.toObject();
@@ -107,11 +123,19 @@ bool parseCatalog(const QByteArray &json, Catalog *out, QString *why)
         auto bad = [&](const QString &what) { *why = u"%1: %2"_s.arg(en.id.isEmpty() ? u"a plugin"_s : en.id, what); return false; };
         if (!v.isObject() || !validId(en.id)) return bad(u"not a plugin id"_s);
         if (c.find(en.id)) return bad(u"listed twice"_s);
-        if (en.kind != u"fan"_s && en.kind != u"keyboard"_s) return bad(u"kind is fan or keyboard"_s);
         if (!validCommit(en.commit)) return bad(u"the commit isn't a full commit id"_s);
         if (en.description.trimmed().isEmpty()) return bad(u"no description"_s);
         if (o.contains(u"fits"_s) && (!o.value(u"fits"_s).isObject() || !parseFits(o.value(u"fits"_s).toObject(), &en.fits, why)))
             return bad(why->isEmpty() ? u"fits isn't an object"_s : *why);
+        en.needs = o.value(u"needs"_s).toString();
+        static const QRegularExpression version(u"\\A[0-9]{1,4}(\\.[0-9]{1,4}){1,2}\\z"_s);
+        if (o.contains(u"needs"_s) && !version.match(en.needs).hasMatch()) return bad(u"needs isn't a version (1.2.0)"_s);
+        // (a published catalog is read by every Solwind there is: one kind of plugin more must not take the others away)
+        if (en.kind != u"fan"_s && en.kind != u"keyboard"_s) {
+            if (en.kind.isEmpty()) return bad(u"no kind"_s);
+            c.skipped << u"%1: kind %2"_s.arg(en.id, en.kind);
+            continue;
+        }
         c.plugins << en;
     }
     *out = c;

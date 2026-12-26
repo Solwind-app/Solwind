@@ -1,5 +1,6 @@
 #include "PluginTool.h"
 
+#include "CatalogStore.h"
 #include "ToolProcess.h"
 #include "core/I18n.h"
 #include "Probe.h"
@@ -27,6 +28,7 @@
 #include <cstdio>
 #include <functional>
 #include <optional>
+#include <utility>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -63,6 +65,11 @@ QList<Installed> installed(const QString &pluginDir)
 // ---------- the commands ----------
 
 namespace {
+// How long a catalog is good before the server is asked for a newer one again, and how long it may take to answer
+// (a window waits for the list)
+constexpr qint64 kAskAgainS = 3600;
+constexpr int kAskMs = 15000;
+
 class Runner
 {
 public:
@@ -82,12 +89,16 @@ private:
     const Options &o;
     const I18n &i18n;
     QTextStream &out, &err;
-    Catalog catalog;
+    std::optional<Catalog> catalog;
+    QString note;                         // why it may not be the newest one ("" = it is, as far as the server says)
     QString log;                          // the build log of the plugin being installed
 
     QString t(const QString &s) const { return i18n.tIn(o.lang, s); }
     int fail(const QString &msg) { err << msg << Qt::endl; return 1; }
-    bool loadCatalog();
+    // Reads the catalog, after asking for a newer one if the last time was longer than maxAgeS ago
+    bool loadCatalog(qint64 maxAgeS);
+    // The catalog's entry of a plugin somebody named; nullptr: said why, *code is the exit code
+    const Entry *entry(const QString &id, int *code);
     bool notRoot();
     int exec(const QString &program, const QStringList &args, const QString &dir, int timeoutMs)
     {
@@ -110,15 +121,40 @@ private:
     int install(const QString &id, const QString &sourceDir, bool hint);
 };
 
-bool Runner::loadCatalog()
+bool Runner::loadCatalog(qint64 maxAgeS)
 {
-    QFile f(o.catalog);
+    const CatalogStore store({ o.catalog, o.signers, o.keptCatalog });
+    const CatalogStore::Asked asked = store.refresh(maxAgeS, kAskMs);
     QString why;
-    if (!f.open(QIODevice::ReadOnly)) why = f.errorString();
-    else if (!parseCatalog(f.readAll(), &catalog, &why)) {}
-    else return true;
-    err << t(u"The plugin catalog can't be read (%1): %2"_s).arg(o.catalog, why) << Qt::endl;
-    return false;
+    const auto here = store.load(&why);
+    if (!here) {
+        fail(t(u"The plugin catalog can't be read (%1): %2"_s).arg(o.catalog, why));
+        return false;
+    }
+    catalog = here->catalog;
+    const QString before = std::exchange(note, QString());
+    if (asked.what == CatalogStore::Refresh::Failed)
+        note = t(u"Couldn't ask for a newer plugin list, using the one here: %1"_s).arg(asked.why);
+    else if (asked.what == CatalogStore::Refresh::Refused)
+        note = t(u"The plugin list on the server isn't trusted and isn't used, the last good one stays: %1"_s).arg(asked.why);
+    if (!note.isEmpty() && note != before) err << note << Qt::endl;
+    return true;
+}
+
+const Entry *Runner::entry(const QString &id, int *code)
+{
+    *code = 1;
+    if (!catalog && !loadCatalog(kAskAgainS)) return nullptr;
+    if (!catalog->find(id) && !loadCatalog(0)) return nullptr;     // (it may have been published a moment ago)
+    const Entry *e = catalog->find(id);
+    if (!e) {
+        *code = 2;
+        err << t(u"%1 isn't in the catalog (solwind plugins lists them)"_s).arg(id) << Qt::endl;
+    } else if (!e->forThisSolwind()) {
+        fail(t(u"%1 needs Solwind %2 or newer (this is %3)"_s).arg(id, e->needs, QStringLiteral(SOLWIND_VERSION)));
+        return nullptr;
+    }
+    return e;
 }
 
 bool Runner::notRoot()
@@ -143,10 +179,10 @@ QString Runner::fetch(const Entry &e, const QString &work)
     const QString git = QStandardPaths::findExecutable(u"git"_s);
     if (git.isEmpty()) { fail(t(u"git is needed to download plugins"_s)); return QString(); }
     const QString src = work + u"/src"_s;
-    out << t(u"Downloading %1 (commit %2) from %3"_s).arg(e.id, e.commit.left(12), catalog.repository) << Qt::endl;
+    out << t(u"Downloading %1 (commit %2) from %3"_s).arg(e.id, e.commit.left(12), catalog->repository) << Qt::endl;
     const QStringList g{ u"-c"_s, u"core.hooksPath=/dev/null"_s, u"-C"_s, src };
     if (exec(git, { u"init"_s, u"-q"_s, src }, work, 30000) != 0
-        || exec(git, g + QStringList{ u"remote"_s, u"add"_s, u"origin"_s, catalog.repository }, work, 30000) != 0
+        || exec(git, g + QStringList{ u"remote"_s, u"add"_s, u"origin"_s, catalog->repository }, work, 30000) != 0
         // only that commit, without the file contents (they come with the checkout: only this folder's)
         || exec(git, g + QStringList{ u"-c"_s, u"fetch.fsckObjects=true"_s, u"fetch"_s, u"-q"_s, u"--depth=1"_s,
                                       u"--filter=blob:none"_s, u"origin"_s, e.commit }, work, 300000) != 0
@@ -296,17 +332,17 @@ static QList<HelperPlugin> helperPlugins()
     return out;
 }
 
-// The state of a catalog plugin here: none | current | update (another commit in the catalog) | sdk (built for another
-// Solwind) | hand (no record) | local (from a local folder)
+// The state of a catalog plugin here: none | current | update (another commit in the catalog, for this Solwind) | sdk
+// (built for another Solwind) | hand (no record) | local (from a local folder)
 static QString stateOf(const std::optional<Installed> &i, const Entry &e)
 {
     return !i ? u"none"_s : i->source.isEmpty() ? u"hand"_s : i->sdk != QLatin1String(SOLWIND_SDK_ID) ? u"sdk"_s
-         : i->source == u"local"_s ? u"local"_s : i->commit != e.commit ? u"update"_s : u"current"_s;
+         : i->source == u"local"_s ? u"local"_s : i->commit != e.commit && e.forThisSolwind() ? u"update"_s : u"current"_s;
 }
 
 int Runner::list(bool json)
 {
-    if (!loadCatalog()) return 1;
+    if (!loadCatalog(kAskAgainS)) return 1;
     const QList<Installed> have = installed(o.pluginDir);
     auto mine = [&](const QString &id) -> std::optional<Installed> {
         for (const Installed &i : have) if (i.id == id) return i;
@@ -318,29 +354,34 @@ int Runner::list(bool json)
     auto behindHelper = [&](const Entry &e) { return !helperFirst.isEmpty() && e.kind == u"fan"_s && mine(e.id); };
     if (json) {
         // For the window's Plugins page: { plugins: [{ id, kind, description, tested, state, enabled, fits: yes|no|"",
-        // helperFirst: the fan helper's plugin that comes first for the fans, "" if none }], others: [ids installed but
-        // not in the catalog], helper: [{ id, description }: the fan helper's plugins] }
+        // helperFirst: the fan helper's plugin that comes first for the fans, "" if none, needs: the Solwind it needs if
+        // this one is too old, else "" }], others: [ids installed but not in the catalog], helper: [{ id, description }:
+        // the fan helper's plugins], catalog: { date: "" if it was never published, note: why it may be old, "" if not } }
         QJsonArray list, others, helperList;
-        for (const Entry &e : catalog.plugins) {
+        for (const Entry &e : catalog->plugins) {
             const Fit f = fits(e.fits, o.sysRoot);
             list.append(QJsonObject{ { u"id"_s, e.id }, { u"kind"_s, e.kind }, { u"description"_s, e.description },
                                      { u"tested"_s, e.tested }, { u"state"_s, stateOf(mine(e.id), e) },
                                      { u"enabled"_s, !mine(e.id) || mine(e.id)->enabled },
                                      { u"fits"_s, f == Fit::Yes ? u"yes"_s : f == Fit::No ? u"no"_s : QString() },
-                                     { u"helperFirst"_s, behindHelper(e) ? helperFirst : QString() } });
+                                     { u"helperFirst"_s, behindHelper(e) ? helperFirst : QString() },
+                                     { u"needs"_s, e.forThisSolwind() ? QString() : e.needs } });
         }
-        for (const Installed &i : have) if (!catalog.find(i.id)) others.append(i.id);
+        for (const Installed &i : have) if (!catalog->find(i.id)) others.append(i.id);
         for (const HelperPlugin &h : helper) helperList.append(QJsonObject{ { u"id"_s, h.id }, { u"description"_s, h.description } });
-        out << QJsonDocument(QJsonObject{ { u"plugins"_s, list }, { u"others"_s, others }, { u"helper"_s, helperList } })
+        out << QJsonDocument(QJsonObject{ { u"plugins"_s, list }, { u"others"_s, others }, { u"helper"_s, helperList },
+                                          { u"catalog"_s, QJsonObject{ { u"date"_s, catalog->date }, { u"note"_s, note } } } })
                    .toJson(QJsonDocument::Compact) << Qt::endl;
         return 0;
     }
-    for (const Entry &e : catalog.plugins) {
+    for (const Entry &e : catalog->plugins) {
         const auto i = mine(e.id);
-        QString state = !i ? t(u"not installed"_s)
+        QString state = !i && !e.forThisSolwind() ? t(u"needs Solwind %1 or newer"_s).arg(e.needs)
+                      : !i ? t(u"not installed"_s)
                       : i->source.isEmpty() ? t(u"installed by hand (solwind plugin install %1 puts the catalog's in)"_s).arg(e.id)
                       : i->sdk != QLatin1String(SOLWIND_SDK_ID) ? t(u"installed, built for another Solwind: solwind plugin update"_s)
                       : i->source == u"local"_s ? t(u"installed from a local folder"_s)
+                      : i->commit != e.commit && !e.forThisSolwind() ? t(u"installed, the newest one needs Solwind %1"_s).arg(e.needs)
                       : i->commit != e.commit ? t(u"installed, an update is in the catalog: solwind plugin update"_s)
                       : t(u"installed, up to date"_s);
         const Fit f = fits(e.fits, o.sysRoot);
@@ -353,7 +394,7 @@ int Runner::list(bool json)
             out << u"    "_s << t(u"Not used for the fans while the fan helper's %1 finds its fans (it comes first)"_s).arg(helperFirst) << Qt::endl;
     }
     for (const Installed &i : have)
-        if (!catalog.find(i.id))
+        if (!catalog->find(i.id))
             out << i.id << u"\n    "_s << t(u"installed, not in the catalog (solwind plugin remove %1)"_s).arg(i.id) << Qt::endl;
     if (!helper.isEmpty()) {
         out << Qt::endl << t(u"The fan helper's plugins (%1), asked first for the fans:"_s).arg(PluginLoader::helperFolder()) << Qt::endl;
@@ -361,7 +402,11 @@ int Runner::list(bool json)
             out << h.id << u"  ("_s << t(u"fans"_s) << u")\n    "_s << h.description << u"\n    "_s
                 << t(u"Installed for the fan helper; solwind helper remove %1 takes it out"_s).arg(h.id) << Qt::endl;
     }
-    out << Qt::endl << t(u"Install one: solwind plugin install <name>"_s) << Qt::endl;
+    out << Qt::endl;
+    if (!catalog->skipped.isEmpty())
+        out << t(u"%1 more in the list are for a newer Solwind"_s).arg(catalog->skipped.size()) << Qt::endl;
+    if (!catalog->date.isEmpty()) out << t(u"The plugin list is of %1"_s).arg(catalog->date) << Qt::endl;
+    out << t(u"Install one: solwind plugin install <name>"_s) << Qt::endl;
     return 0;
 }
 
@@ -382,11 +427,7 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
     if (!notRoot()) return 1;
     if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     const Entry *e = nullptr;
-    if (sourceDir.isEmpty()) {
-        if (!loadCatalog()) return 1;
-        e = catalog.find(id);
-        if (!e) { err << t(u"%1 isn't in the catalog (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
-    }
+    if (int code; sourceDir.isEmpty() && !(e = entry(id, &code))) return code;
     // One at a time; everything of it under the cache folder, only yours
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
@@ -404,7 +445,7 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
     if (e) {
         src = fetch(*e, work);
         if (src.isEmpty()) return 1;
-        record = { { u"source"_s, u"catalog"_s }, { u"commit"_s, e->commit }, { u"repository"_s, catalog.repository } };
+        record = { { u"source"_s, u"catalog"_s }, { u"commit"_s, e->commit }, { u"repository"_s, catalog->repository } };
     } else {
         src = QDir(sourceDir).absoluteFilePath(id);
         out << t(u"From a local folder, not checked against the catalog: %1"_s).arg(src) << Qt::endl;
@@ -420,9 +461,9 @@ int Runner::fetchJson(const QString &id, QTextStream &to)
 {
     if (!notRoot()) return 1;
     if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
-    if (!loadCatalog()) return 1;
-    const Entry *e = catalog.find(id);
-    if (!e) { err << t(u"%1 isn't in the catalog (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    int code;
+    const Entry *e = entry(id, &code);
+    if (!e) return code;
     if (e->kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
@@ -455,13 +496,13 @@ int Runner::fetchJson(const QString &id, QTextStream &to)
 
 int Runner::update(const QStringList &ids)
 {
-    if (!notRoot() || !loadCatalog()) return 1;
+    if (!notRoot() || !loadCatalog(0)) return 1;
     for (const QString &id : ids)
         if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     int done = 0, failed = 0;
     for (const Installed &i : installed(o.pluginDir)) {
         if (!ids.isEmpty() && !ids.contains(i.id)) continue;
-        const Entry *e = catalog.find(i.id);
+        const Entry *e = catalog->find(i.id);
         if (!e) { out << t(u"%1: not in the catalog, left as it is"_s).arg(i.id) << Qt::endl; continue; }
         if (i.source == u"local"_s && !ids.contains(i.id)) {
             out << t(i.sdk == QLatin1String(SOLWIND_SDK_ID)
@@ -470,9 +511,14 @@ int Runner::update(const QStringList &ids)
             continue;
         }
         if (i.source == u"catalog"_s && i.commit == e->commit && i.sdk == QLatin1String(SOLWIND_SDK_ID)) continue;
+        if (!e->forThisSolwind()) {
+            out << t(u"%1: the newest one needs Solwind %2 or newer, left as it is"_s).arg(i.id, e->needs) << Qt::endl;
+            continue;
+        }
         // a new commit, another Solwind, or not installed by this tool: the catalog's, built for this Solwind
         if (i.source.isEmpty()) out << t(u"%1: installed by hand, replaced by the catalog's"_s).arg(i.id) << Qt::endl;
         Runner one(o, i18n, out, err);
+        one.catalog = catalog;
         if (one.install(i.id, QString(), false) == 0) ++done; else ++failed;
     }
     for (const QString &id : ids)

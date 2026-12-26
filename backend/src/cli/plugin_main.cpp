@@ -30,8 +30,12 @@ int main(int argc, char **argv)
         (args[0] == u"--catalog"_s ? o.catalog : o.sdk) = args[1];
         args = args.mid(2);
     }
+    // (the keys lie next to the catalog they came with: another catalog has none)
+    o.signers = QFileInfo(o.catalog).path() + u"/catalog-signers"_s;
     // Where solwindd looks (its own folder in your home: PluginLoader) and where plugins are built
-    o.pluginDir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/solwind/plugins"_s;
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + u"/solwind"_s;
+    o.pluginDir = data + u"/plugins"_s;
+    o.keptCatalog = data + u"/catalog.signed"_s;
     o.cacheDir = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + u"/solwind/plugin-build"_s;
     o.sysRoot = qEnvironmentVariable("SOLWIND_SYS");
     const QString lang = qEnvironmentVariable("SOLWIND_LANG");
