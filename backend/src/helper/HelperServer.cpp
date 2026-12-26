@@ -18,7 +18,6 @@
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
-#include <QRegularExpression>
 #include <QSocketNotifier>
 
 #include <algorithm>
@@ -41,13 +40,6 @@ QJsonObject ok(QJsonObject o = {}) { o.insert(u"ok"_s, true); return o; }
 QJsonObject fail(const QString &code, const QString &error)
 {
     return { { u"ok"_s, false }, { u"code"_s, code }, { u"error"_s, error } };
-}
-
-// <Brand>/<name>: the plugin's place in the folder, nothing that could leave it
-bool validId(const QString &id)
-{
-    static const QRegularExpression re(u"^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_.-]{1,64}$"_s);
-    return re.match(id).hasMatch() && !id.contains(u".."_s);
 }
 }
 
@@ -326,7 +318,7 @@ bool HelperServer::testingMark(const QString &id, qint64 *endsInMs) const
 
 std::optional<JsonFanSpec> HelperServer::loadPlugin(const QString &id, QByteArray *sha256, QString *code, QString *error) const
 {
-    if (!validId(id)) { *code = u"not-found"_s; *error = u"no such plugin"_s; return std::nullopt; }
+    if (!validPluginId(id)) { *code = u"not-found"_s; *error = u"no such plugin"_s; return std::nullopt; }
     const QString path = m_opt.pluginDir + u'/' + id + u".plugin.json"_s;
     if (!QFileInfo::exists(path)) { *code = u"not-found"_s; *error = u"%1 isn't installed for the helper"_s.arg(id); return std::nullopt; }
     if (const QString why = rootfiles::unsafeFile(path, m_opt.owner, m_opt.pluginDir); !why.isEmpty()) {

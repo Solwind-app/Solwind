@@ -14,6 +14,10 @@
 
 #include <optional>
 
+// A plugin's name, <Brand>/<name>: each part 1-64 letters, digits, _ . + -, starting with a letter or a digit, no "..".
+// The one rule for all of them (the catalog, solwind plugin check, the fan helper): it is also a place in a folder
+bool validPluginId(const QString &id);
+
 // The common fields of a .plugin.json file and its kind's part ("fan" or "keyboard"), checked
 struct JsonPluginFile {
     QString id, brand, module, kind, version, description;

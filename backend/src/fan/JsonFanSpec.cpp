@@ -6,11 +6,18 @@
 #include "plugins/Sysfs.h"
 
 #include <QJsonDocument>
+#include <QRegularExpression>
 
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
 using jsonread::Reader;
+
+bool validPluginId(const QString &id)
+{
+    static const QRegularExpression re(u"\\A[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}/[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}\\z"_s);
+    return re.match(id).hasMatch() && !id.contains(u".."_s);
+}
 
 std::optional<JsonPluginFile> JsonPluginFile::parse(const QByteArray &json, const QString &id, QString *error)
 {

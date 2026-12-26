@@ -16,7 +16,6 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRegularExpression>
 #include <QTextStream>
 
 #include <functional>
@@ -149,8 +148,7 @@ int probe::runCheck(const Paths &paths, const QString &file, const QString &help
     const QByteArray text = f.read(256 * 1024 + 1);
     if (text.size() > 256 * 1024) { err << t(u"%1 is bigger than 256 KiB"_s).arg(file) << Qt::endl; return 1; }
     const QString id = QJsonDocument::fromJson(text).object().value(u"id"_s).toString();
-    static const QRegularExpression idRe(u"\\A[A-Za-z0-9][A-Za-z0-9_.+-]*/[A-Za-z0-9][A-Za-z0-9_.+-]*\\z"_s);
-    if (!idRe.match(id).hasMatch() || id.contains(u".."_s)) {
+    if (!validPluginId(id)) {
         err << t(u"Not valid: its \"id\" must be <Brand>/<name>"_s) << Qt::endl;
         return 1;
     }

@@ -88,7 +88,7 @@ the one that drives HP Victus / Omen fans:
 | Field | | |
 |---|---|---|
 | `solwind` | required | `1`, the schema version |
-| `id` | required | `<Brand>/<name>`, the same as its place in the plugin folder |
+| `id` | required | `<Brand>/<name>`, the same as its place in the plugin folder: each part up to 64 letters, digits, `_`, `.`, `+` and `-`, starting with a letter or a digit |
 | `kind` | required | `fan` or `keyboard` |
 | `version` | required | the plugin's own version |
 | `description`, `module` | | one line; the driver it is for |

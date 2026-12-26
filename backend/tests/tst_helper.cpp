@@ -953,6 +953,31 @@ private slots:
         QCOMPARE(admin({ u"--remove"_s, u"../x"_s }), 2);
         QCOMPARE(admin({ u"--nonsense"_s }), 2);
     }
+    // What solwind plugin check and the catalog call a plugin name, the helper installs and uses too
+    void theSameNamesAsTheCatalog()
+    {
+        world();
+        for (const char *name : { "TUXEDO.x/fan", "HP/fan+x", "HP/a_b-c.d" }) {
+            const QString id = QString::fromLatin1(name);
+            QByteArray json = hpPlugin();
+            json.replace("HP/hp-wmi-fan", name);
+            QString said;
+            QVERIFY2(admin({ u"--install"_s }, json, &said) == 0, qPrintable(said));
+            Client c;
+            QVERIFY(c.open(sock));
+            QVERIFY(c.hello().value(u"ok"_s).toBool());
+            const QString sum = QString::fromLatin1(QCryptographicHash::hash(json, QCryptographicHash::Sha256).toHex());
+            const QJsonObject a = c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, id }, { u"sha256"_s, sum } });
+            QVERIFY2(a.value(u"ok"_s).toBool(), qPrintable(a.value(u"error"_s).toString()));
+            QCOMPARE(admin({ u"--test"_s, id }), 0);
+            QCOMPARE(admin({ u"--remove"_s, id }), 0);
+        }
+        for (const char *name : { "HP/..", "HP/.x", "-HP/x", "HP/-x", "HP/a..b", "HP/x\\n", "HP/a b", "HP/a/b" }) {
+            QByteArray json = hpPlugin();
+            json.replace("HP/hp-wmi-fan", name);
+            QCOMPARE(admin({ u"--install"_s }, json), 1);
+        }
+    }
     // The program itself, as the service and the launcher run it (environment instead of the real folders)
     void theProgram()
     {

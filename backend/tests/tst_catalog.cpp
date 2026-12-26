@@ -4,6 +4,7 @@
 #include "TestEnv.h"
 #include "cli/PluginTool.h"
 #include "core/I18n.h"
+#include "fan/JsonFanSpec.h"
 
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -36,10 +37,10 @@ class TstCatalog : public QObject
 private slots:
     void ids()
     {
-        for (const char *ok : { "HP/hp-wmi-keyboard", "NBFC/nbfc", "A1/b_c.d+e-f" }) QVERIFY2(validId(QString::fromLatin1(ok)), ok);
+        for (const char *ok : { "HP/hp-wmi-keyboard", "NBFC/nbfc", "A1/b_c.d+e-f" }) QVERIFY2(validPluginId(QString::fromLatin1(ok)), ok);
         for (const char *bad : { "", "HP", "HP/", "/x", "HP/a/b", "../x", "HP/..", "HP/.x", "-a/b", "a/-b", "HP/a b", "HP/a;b",
-                                 "HP/a..b", "HP\\a", "HP/ä" })
-            QVERIFY2(!validId(QString::fromUtf8(bad)), bad);
+                                 "HP/a..b", "HP\\a", "HP/ä", "HP/a\n" })
+            QVERIFY2(!validPluginId(QString::fromUtf8(bad)), bad);
     }
     void commits()
     {

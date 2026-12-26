@@ -20,7 +20,6 @@
 #include <QLockFile>
 #include <QPluginLoader>
 #include <QProcess>
-#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextStream>
@@ -46,7 +45,7 @@ QList<Installed> installed(const QString &pluginDir)
     for (const QString &f : files) {
         Installed i;
         i.id = QDir(pluginDir).relativeFilePath(f).chopped(f.endsWith(u".so"_s) ? 3 : 12);
-        if (!validId(i.id)) continue;
+        if (!validPluginId(i.id)) continue;
         i.enabled = !QFileInfo::exists(pluginDir + u'/' + i.id + u".disabled"_s);
         const bool json = f.endsWith(u".plugin.json"_s);
         QFile r(pluginDir + u'/' + i.id + u".json"_s);
@@ -445,7 +444,7 @@ int Runner::install(const QString &id, const QString &sourceDir) { return instal
 int Runner::install(const QString &id, const QString &sourceDir, bool hint)
 {
     if (!notRoot()) return 1;
-    if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     const Entry *e = nullptr;
     if (int code; sourceDir.isEmpty() && !(e = entry(id, &code))) return code;
     // One at a time; everything of it under the cache folder, only yours
@@ -481,7 +480,7 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
 int Runner::fetchJson(const QString &id, QTextStream &to)
 {
     if (!notRoot()) return 1;
-    if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     int code;
     const Entry *e = entry(id, &code);
     if (!e) return code;
@@ -519,7 +518,7 @@ int Runner::update(const QStringList &ids)
 {
     if (!notRoot() || !loadCatalog(0)) return 1;
     for (const QString &id : ids)
-        if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+        if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     int done = 0, failed = 0;
     for (const Installed &i : installed(o.pluginDir)) {
         if (!ids.isEmpty() && !ids.contains(i.id)) continue;
@@ -566,7 +565,7 @@ int Runner::update(const QStringList &ids)
 int Runner::remove(const QString &id)
 {
     if (!notRoot()) return 1;
-    if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
     if (fileOf(id).isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
@@ -584,7 +583,7 @@ int Runner::remove(const QString &id)
 int Runner::setEnabled(const QString &id, bool on)
 {
     if (!notRoot()) return 1;
-    if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
     if (fileOf(id).isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
@@ -600,7 +599,7 @@ int Runner::setEnabled(const QString &id, bool on)
 int Runner::setTesting(const QString &id, bool on, bool yes)
 {
     if (!notRoot()) return 1;
-    if (!validId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
     QLockFile lk(o.cacheDir + u"/lock"_s);
     if (!lock(lk)) return 1;
     const QString file = fileOf(id);

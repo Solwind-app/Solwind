@@ -11,7 +11,6 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QRegularExpression>
 #include <QSaveFile>
 
 #include <sys/stat.h>
@@ -20,12 +19,6 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-bool validId(const QString &id)
-{
-    static const QRegularExpression re(u"^[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$"_s);
-    return re.match(id).hasMatch() && !id.contains(u".."_s);
-}
-
 // A folder of the helper's: made if missing (0755), and then it must be safe like the files in it
 bool folder(const QString &dir, const HelperOptions &o, const QString &top, QTextStream &err)
 {
@@ -85,7 +78,7 @@ int install(const HelperOptions &o, const QByteArray &text, QTextStream &out, QT
 {
     if (text.size() > 256 * 1024) { err << "bigger than 256 KiB" << Qt::endl; return 1; }
     const QString id = QJsonDocument::fromJson(text).object().value(u"id"_s).toString();
-    if (!validId(id)) { err << "the file's \"id\" isn't <Brand>/<name>" << Qt::endl; return 1; }
+    if (!validPluginId(id)) { err << "the file's \"id\" isn't <Brand>/<name>" << Qt::endl; return 1; }
     QString why;
     const auto file = JsonPluginFile::parse(text, id, &why);
     if (!file) { err << why << Qt::endl; return 1; }
@@ -102,7 +95,7 @@ int install(const HelperOptions &o, const QByteArray &text, QTextStream &out, QT
 
 int remove(const HelperOptions &o, const QString &id, QTextStream &out, QTextStream &err)
 {
-    if (!validId(id)) { err << "not <Brand>/<name>" << Qt::endl; return 2; }
+    if (!validPluginId(id)) { err << "not <Brand>/<name>" << Qt::endl; return 2; }
     const QString path = o.pluginDir + u'/' + id + u".plugin.json"_s;
     if (!QFileInfo::exists(path) && !QFileInfo(path).isSymLink()) { err << id << " isn't installed for the helper" << Qt::endl; return 1; }
     if (!QFile::remove(path)) { err << "can't remove " << path << Qt::endl; return 1; }
@@ -113,7 +106,7 @@ int remove(const HelperOptions &o, const QString &id, QTextStream &out, QTextStr
 
 int test(const HelperOptions &o, const QString &id, bool on, QTextStream &out, QTextStream &err)
 {
-    if (!validId(id)) { err << "not <Brand>/<name>" << Qt::endl; return 2; }
+    if (!validPluginId(id)) { err << "not <Brand>/<name>" << Qt::endl; return 2; }
     const QString mark = o.testingDir + u'/' + id;
     if (!on) {
         QFile::remove(mark);

@@ -1,5 +1,6 @@
 #include "Catalog.h"
 
+#include "fan/JsonFanSpec.h"
 #include "plugins/Sysfs.h"
 
 #include <QDate>
@@ -31,12 +32,6 @@ const Entry *Catalog::find(const QString &id) const
 bool Entry::forThisSolwind() const
 {
     return needs.isEmpty() || QVersionNumber::fromString(QStringLiteral(SOLWIND_VERSION)) >= QVersionNumber::fromString(needs);
-}
-
-bool validId(const QString &id)
-{
-    static const QRegularExpression re(u"\\A[A-Za-z0-9][A-Za-z0-9_.+-]*/[A-Za-z0-9][A-Za-z0-9_.+-]*\\z"_s);
-    return re.match(id).hasMatch() && !id.contains(u".."_s);
 }
 
 bool validCommit(const QString &commit)
@@ -126,7 +121,7 @@ bool parseCatalog(const QByteArray &json, Catalog *out, QString *why)
         en.tested = o.value(u"tested"_s).toString();
         en.commit = o.value(u"commit"_s).toString();
         auto bad = [&](const QString &what) { *why = u"%1: %2"_s.arg(en.id.isEmpty() ? u"a plugin"_s : en.id, what); return false; };
-        if (!v.isObject() || !validId(en.id)) return bad(u"not a plugin id"_s);
+        if (!v.isObject() || !validPluginId(en.id)) return bad(u"not a plugin id"_s);
         if (c.find(en.id)) return bad(u"listed twice"_s);
         if (!validCommit(en.commit)) return bad(u"the commit isn't a full commit id"_s);
         if (en.description.trimmed().isEmpty()) return bad(u"no description"_s);

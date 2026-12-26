@@ -43,7 +43,6 @@ struct Catalog {
     const Entry *find(const QString &id) const;
 };
 
-bool validId(const QString &id);          // <Brand>/<name>: letters, digits, _ . + -; neither part starts with . or -
 bool validCommit(const QString &commit);  // a full commit id: 40 lower-case hex digits
 bool validRepository(const QString &url); // https://host/path or file:///path, nothing that could run a command
 // Reads a catalog (version 1); false and why if anything in it is wrong (nothing of it is used then)
