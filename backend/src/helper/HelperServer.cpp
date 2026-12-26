@@ -135,7 +135,6 @@ struct HelperServer::Lease {
     QList<int> pct;                // per fan, what is written: -1 automatic (100 at the hard limit)
     QList<int> asked;              // per fan, what the client asked (written again once the hard limit lets go)
     bool restore = false;          // the limit let go and the speeds asked aren't written yet (tried each second)
-    QList<int> mode;               // the mode files as last written / read
     QList<int> written;            // the pwm value written last per fan (-1: none)
     QString lastError;             // the last write's failure ("" = it worked)
     qint64 lastPing = 0;
@@ -388,9 +387,6 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     l->pct = QList<int>(n, -1);
     l->asked = QList<int>(n, -1);
     l->written = QList<int>(n, -1);
-    // (what the files say now: apply() writes a mode only when it differs)
-    const QStringList modes = drv->modeFiles();
-    for (const QString &m : modes) l->mode << int(sysfs::readInt(drv->dir() + u'/' + m).value_or(-1));
     // (a hand-back of these fans still being tried would undo the new lease's speeds: the new lease hands back now)
     std::erase_if(m_handBacks, [&](const std::unique_ptr<FanDriver> &b) { return b->dir() == drv->dir(); });
     l->drv = std::move(drv);
@@ -454,23 +450,19 @@ QString HelperServer::apply()
     FanDriver &d = *l.drv;
     d.relocate();
     // (what the mode files say now, not what was written last: another program or the firmware may have changed one)
-    const QStringList modes = d.modeFiles();
-    for (int k = 0; k < modes.size(); ++k) l.mode[k] = int(sysfs::readInt(d.dir() + u'/' + modes[k]).value_or(-1));
+    QList<FanDriver::Mode> modes = d.modes();
     const bool writable = sysfs::allWritable(d.dir(), d.writeFiles());
     const bool nbfc = d.spec().conflictsNbfc && sysfs::nbfcRuns(m_opt.paths);
     QString error;
-    switch (d.apply(l.pct, l.mode, writable, nbfc, &error)) {
+    switch (d.apply(l.pct, modes, writable, nbfc, &error)) {
     case FanDriver::Problem::None: break;
     case FanDriver::Problem::NotThere: error = u"the driver isn't there"_s; break;
     case FanDriver::Problem::Nbfc: error = u"the NBFC service runs"_s; break;
     case FanDriver::Problem::NotWritable: error = u"the driver's files can't be written"_s; break;
     case FanDriver::Problem::WriteFailed: break;
     }
-    const int top = *std::max_element(l.pct.begin(), l.pct.end());
-    for (int i = 0; i < l.pct.size(); ++i) {
-        const int p = l.pct[i] >= 0 ? l.pct[i] : (d.spec().sharedMode() && top >= 0 ? top : -1);
-        l.written[i] = error.isEmpty() && p >= 0 ? d.pwmOf(p) : -1;
-    }
+    const QList<int> run = d.runsAt(l.pct);
+    for (int i = 0; i < run.size(); ++i) l.written[i] = error.isEmpty() && run[i] >= 0 ? d.pwmOf(run[i]) : -1;
     if (!error.isEmpty()) log(u"writing %1 failed: %2"_s.arg(l.plugin, error));
     l.lastError = error;
     return error;
@@ -480,14 +472,10 @@ bool HelperServer::handBackAll(FanDriver &d)
 {
     d.relocate();
     if (!d.sameDriver()) return false;                    // (gone: tried again, it may come back)
-    // Every mode file, whatever it was last: the fans may have been set by a write that was answered late
-    bool all = true;
-    for (const QString &m : d.modeFiles()) {
-        QString e;
-        if (sysfs::readInt(d.dir() + u'/' + m) == d.spec().autoValue) continue;
-        if (!d.put(m, d.spec().autoValue, &e)) { log(u"handing %1 back failed: %2"_s.arg(m, e)); all = false; }
-    }
-    return all;
+    // Every fan, whatever it was last: it may have been set by a write that was answered late
+    const QStringList failed = d.handBack();
+    for (const QString &f : failed) log(u"handing back failed: "_s + f);
+    return failed.isEmpty();
 }
 
 void HelperServer::endLease(const QString &why)

@@ -139,7 +139,7 @@ private:
     void claim();                          // the lease, if it isn't held or asked for
     QString helperReason() const;          // why the helper doesn't take speeds now
     // Fans asked to turn that read 0 RPM for notTurningMs: their position (they are given back by the caller)
-    QList<int> notTurning(const QList<std::optional<qint64>> &pwm, bool anySpeed);
+    QList<int> notTurning();
     void finish(const Done &done, const QString &error);
 
     const QString m_id;
@@ -151,7 +151,7 @@ private:
     QList<Fan> m_fans;
     QList<int> m_pct;                      // what was asked, per fan: -1 automatic
     QList<bool> m_linked;                  // (linked(), per fan)
-    QList<int> m_mode;                     // the mode files as last read (one, or one per fan)
+    QList<FanDriver::Mode> m_mode;         // per fan, as last read (Unknown is taken for Automatic: m_mode never has it)
     double m_temp = std::numeric_limits<double>::quiet_NaN();
     bool m_writable = false, m_nbfc = false, m_up = false;
     const QByteArray m_helperSha;          // "" = written in place

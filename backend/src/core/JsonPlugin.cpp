@@ -39,6 +39,7 @@ QString hwmonDevice(const QString &dir)
 // ---------- reading the file ----------
 
 using jsonread::Reader;
+using Mode = FanDriver::Mode;
 
 std::unique_ptr<JsonPlugin> JsonPlugin::parse(const QByteArray &json, const QString &id, QString *error)
 {
@@ -150,7 +151,7 @@ JsonFan::JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *
     m_stillSince = QList<std::optional<qint64>>(m_spec.fans.size());
     m_stillReads = QList<int>(m_spec.fans.size(), 0);
     now = [] { return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); };
-    m_mode = QList<int>(m_spec.sharedMode() ? 1 : m_spec.fans.size(), m_spec.autoValue);
+    m_mode = QList<FanDriver::Mode>(m_spec.fans.size(), FanDriver::Mode::Automatic);
     m_timer.setInterval(5000);
     connect(&m_timer, &QTimer::timeout, this, &JsonFan::poll);
 }
@@ -224,38 +225,29 @@ void JsonFan::poll()
     }
     const bool nbfc = m_spec.conflictsNbfc && sysfs::nbfcRuns(paths);
     const bool writable = m_helperSha.isEmpty() ? sysfs::allWritable(dir, m_drv.writeFiles()) : m_helper && m_helper->held();
-    const QStringList modes = m_drv.modeFiles();
-    const bool up = !dir.isEmpty() && QFileInfo::exists(dir + u'/' + modes.first());
+    const bool up = m_drv.sameDriver();
     bool modesRead = up && m_up;                          // (just back: nothing is judged from this first read)
-    for (int k = 0; k < modes.size(); ++k) {
-        const auto v = up ? sysfs::readInt(dir + u'/' + modes[k]) : std::nullopt;
-        if (!v) modesRead = false;
-        m_mode[k] = int(v.value_or(m_spec.autoValue));
-    }
+    m_mode = up ? m_drv.modes() : QList<Mode>(m_pct.size(), Mode::Unknown);
+    for (Mode &m : m_mode) if (m == Mode::Unknown) { modesRead = false; m = Mode::Automatic; }
     m_temp = sysfs::readMilliCelsius(m_tempFile);
 
     // The firmware took fans back by itself (only if the file says it does that on purpose): left to it. Only from a
     // mode file read well that says "auto": a failed read or another mode (full speed) isn't taken for it.
-    const auto modeAt = [&](int i) { return m_mode[m_spec.sharedMode() ? 0 : i]; };
-    const auto manualAt = [&](int i) { return modeAt(i) == m_spec.manual; };
     QList<int> takenBack;
     if (m_spec.firmwareTakesOver && modesRead)
-        for (int i = 0; i < m_pct.size(); ++i) if (m_pct[i] >= 0 && modeAt(i) == m_spec.autoValue) takenBack << i;
+        for (int i = 0; i < m_pct.size(); ++i) if (m_pct[i] >= 0 && m_mode[i] == Mode::Automatic) takenBack << i;
     for (int i : takenBack) m_pct[i] = -1;
 
-    const bool anySpeed = std::any_of(m_pct.begin(), m_pct.end(), [](int p) { return p >= 0; });
+    const QList<int> run = m_drv.runsAt(m_pct);
     QList<Fan> fans = m_fans;
-    QList<std::optional<qint64>> pwms;
     for (int i = 0; i < fans.size(); ++i) {
-        const auto pwm = up ? sysfs::readInt(dir + u'/' + m_spec.fans[i].pwm) : std::nullopt;
-        pwms << pwm;
         Fan &f = fans[i];
         f.temp = m_temp;
-        f.current = pwm ? std::clamp(double(*pwm) * 100.0 / m_spec.pwmMax, 0.0, 100.0) : 0;
+        f.current = up ? m_drv.speed(i).value_or(0) : 0;
         // What the driver really does; with one mode file, a fan asked to be automatic next to one with a speed runs
         // with that one (it counts as handed back)
-        const bool linked = manualAt(i) && m_spec.sharedMode() && m_pct[i] < 0 && anySpeed;
-        f.autoControl = !manualAt(i) || linked;
+        const bool manual = m_mode[i] == Mode::Manual, linked = manual && m_pct[i] < 0 && run[i] >= 0;
+        f.autoControl = !manual || linked;
         if (m_linked.size() != fans.size()) m_linked = QList<bool>(fans.size(), false);
         m_linked[i] = linked;
         f.target = f.autoControl ? f.current : m_pct[i];
@@ -267,7 +259,7 @@ void JsonFan::poll()
     m_fans = fans;
     // A fan that doesn't turn although it is asked to (the driver may not take speeds on this laptop: a board where the
     // command does nothing; or the fan is stuck): back to automatic, and said
-    QList<int> still = up && modesRead && m_writable ? notTurning(pwms, anySpeed) : QList<int>();
+    QList<int> still = up && modesRead && m_writable ? notTurning() : QList<int>();
     if (!still.isEmpty()) {
         QStringList named;
         for (int i : still) named << m_spec.fans[i].name;
@@ -311,19 +303,14 @@ void JsonFan::poll()
     if (changedNow) emit changed();
 }
 
-QList<int> JsonFan::notTurning(const QList<std::optional<qint64>> &pwm, bool anySpeed)
+QList<int> JsonFan::notTurning()
 {
     QList<int> out;
-    const int top = *std::max_element(m_pct.begin(), m_pct.end());
+    const QList<int> run = m_drv.runsAt(m_pct);
     const qint64 t = now();
     for (int i = 0; i < m_pct.size(); ++i) {
-        const QString &rpmFile = m_spec.fans[i].rpm;
-        // What it runs at: its own speed, or with one mode file the highest one (a fan on Auto next to it)
-        const int asked = m_pct[i] >= 0 ? m_pct[i] : (m_spec.sharedMode() && anySpeed ? top : -1);
-        const bool manual = m_mode[m_spec.sharedMode() ? 0 : i] == m_spec.manual;
-        const auto rpm = rpmFile.isEmpty() ? std::nullopt : sysfs::readInt(m_drv.dir() + u'/' + rpmFile);
         // (the speed file says it too: a command that didn't get there yet isn't the fan's fault)
-        const bool still = manual && asked >= 50 && pwm.value(i) && 2 * *pwm.value(i) >= m_spec.pwmMax && rpm && *rpm == 0;
+        const bool still = m_mode[i] == Mode::Manual && run[i] >= 50 && m_fans[i].current >= 50 && m_drv.rpm(i) == 0;
         if (!still) { m_stillSince[i].reset(); m_stillReads[i] = 0; continue; }
         if (!m_stillSince[i] || t < *m_stillSince[i]) { m_stillSince[i] = t; m_stillReads[i] = 0; }
         ++m_stillReads[i];
@@ -377,7 +364,7 @@ void JsonFan::change(const std::function<void()> &what, const Done &done)
         m_pct = before;
         // A fan apply() put back on automatic after a failed write is automatic now, not "taken back by the firmware"
         for (int i = 0; i < m_pct.size(); ++i)
-            if (m_mode[m_spec.sharedMode() ? 0 : i] != m_spec.manual) m_pct[i] = -1;
+            if (m_mode[i] != Mode::Manual) m_pct[i] = -1;
     }
     finish(done, error);
 }

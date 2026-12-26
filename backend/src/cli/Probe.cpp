@@ -110,10 +110,7 @@ int probe::runCheck(const Paths &paths, const QString &file, const QString &help
         if (named.isEmpty()) out << t(u"  No hwmon driver called \"%1\" here"_s).arg(s.hwmonName) << Qt::endl;
         for (const QString &h : named) {
             QStringList missing;
-            QStringList files = s.hwmonFiles;
-            for (int i = 0; i < s.fans.size(); ++i) files << s.fans[i].pwm << s.modeOf(i);
-            files.removeDuplicates();
-            for (const QString &x : files) if (!exists(h, x)) missing << x;
+            for (const QString &x : FanDriver::needs(s)) if (!exists(h, x)) missing << x;
             if (!missing.isEmpty()) out << t(u"  %1 lacks: %2"_s).arg(h, missing.join(u", "_s)) << Qt::endl;
         }
         if (!fits) out << t(u"  (the match leaves this laptop out)"_s) << Qt::endl;
