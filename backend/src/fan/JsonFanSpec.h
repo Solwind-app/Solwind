@@ -35,7 +35,7 @@ struct JsonPluginFile {
 //   "fans": [ { "name": "CPU Fan", "pwm": "pwm1", "rpm": "fan1_input" }, ... ] (1-8; "pwm": the speed file, see Speed;
 //     "rpm" optional: the file with this fan's speed, then a fan that doesn't turn at a speed is handed back),
 //   "pwmMax": 255 (the speed file's top value; not with fan<N>_target), "minPercent": <0-100> (required: a speed is
-//     never written below it), "temperature": "cpu" (coretemp / k10temp) | "<file in the hwmon folder>",
+//     never written below it), "temperature": "cpu" (coretemp / k10temp / zenpower) | "<file in the hwmon folder>",
 //   "configId": "<text>" (fan settings are saved per it; "{board_name}" etc. are DMI fields; default the id),
 //   "conflicts": ["nbfc"] (refuses speeds while the NBFC service runs), "firmwareTakesOver": false (true: a mode file
 //     found on auto while Solwind set a speed means the firmware took the fans back - a power profile changed - and

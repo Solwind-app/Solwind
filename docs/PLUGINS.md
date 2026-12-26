@@ -105,7 +105,7 @@ the one that drives HP Victus / Omen fans:
 | `fan.fans` | required | 1–8 fans: `name`, `pwm` (the speed file, see *Ways to set a fan*; nothing else can be written), `rpm` (`fan<N>_input`, optional but give it: a fan asked for half speed or more that reads 0 RPM for 15 s goes back to automatic and the user is told) |
 | `fan.pwmMax` | | the speed file's top value (default 255). Not with `fan<N>_target`: the driver's `fan<N>_max` is |
 | `fan.minPercent` | required | 0–100: no speed is written below this. `0` only if 0 is safe on this driver |
-| `fan.temperature` | | `cpu` (coretemp / k10temp, default) or a file in the driver's folder (millidegrees) |
+| `fan.temperature` | | `cpu` (coretemp / k10temp / zenpower, default) or a file in the driver's folder (millidegrees) |
 | `fan.configId` | | the name fan settings are saved under (default: the id); `{board_name}` and other DMI fields are filled in |
 | `fan.conflicts` | | `["nbfc"]`: no speeds while NBFC's service runs |
 | `fan.firmwareTakesOver` | | `true`: when the mode file turns to `auto` by itself, the firmware took the fans on purpose (a power profile change); solwindd sets them to Auto and tells the user instead of writing again |

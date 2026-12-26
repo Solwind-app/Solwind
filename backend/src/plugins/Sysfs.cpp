@@ -66,7 +66,9 @@ QString cpuTempFile(const Paths &paths)
 {
     for (const QString &h : hwmons(paths)) {
         const QString n = readText(h + u"/name"_s);
-        if ((n == u"coretemp"_s || n == u"k10temp"_s) && QFileInfo::exists(h + u"/temp1_input"_s)) return h + u"/temp1_input"_s;
+        // (zenpower: an out-of-tree k10temp for Zen, temp1 is Tdie. Sensors.cpp shows the same drivers as the CPU)
+        if ((n == u"coretemp"_s || n == u"k10temp"_s || n == u"zenpower"_s) && QFileInfo::exists(h + u"/temp1_input"_s))
+            return h + u"/temp1_input"_s;
     }
     return QString();
 }

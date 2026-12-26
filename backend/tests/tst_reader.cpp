@@ -1,6 +1,8 @@
 // SensorReader on a fake /sys: the lines it reads (hwmon temperatures, fan speeds, NVIDIA, CPU and GPU names).
 #include "TestEnv.h"
 #include "core/SensorReader.h"
+#include "core/Sensors.h"
+#include "plugins/Sysfs.h"
 
 #include <QElapsedTimer>
 #include <QRegularExpression>
@@ -56,6 +58,21 @@ private slots:
                      "fan|hp|1|3100\nfan|hp|2|3400\n"
                      "k10temp|Tctl|62000\n"
                      "amdgpu|edge|45000\n"_s);
+    }
+
+    // The CPU temperature a fan plugin and the fan helper go by comes from the same drivers as the one that is shown
+    void cpuDriversOfTheFansAndOfTheReadings()
+    {
+        for (const char *drv : { "coretemp", "k10temp", "zenpower" }) {
+            FakeWorld one;
+            one.hwmon(3, drv, { { 1, "", "51000\n" } });
+            Paths p;
+            p.sysRoot = one.sysRoot();
+            SensorParser shown;
+            shown.parse(SensorReader::round(p, false), 0);
+            QCOMPARE(shown.cpu(), 51.0);
+            QCOMPARE(sysfs::readMilliCelsius(sysfs::cpuTempFile(p)), 51.0);
+        }
     }
 
     void nvidiaNotAGpuRound()

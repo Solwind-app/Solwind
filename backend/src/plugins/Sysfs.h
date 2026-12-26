@@ -20,7 +20,7 @@ std::optional<qint64> readInt(const QString &path);
 bool write(const QString &path, const QByteArray &value, QString *error = nullptr);
 // The first /sys/class/hwmon/hwmon<n> (lowest n) whose name file is `name` and that has every file in `files`; ""
 QString findHwmon(const Paths &paths, const QString &name, const QStringList &files = {});
-// The CPU package temperature file (coretemp or k10temp temp1_input), "" if there is none
+// The CPU package temperature file (coretemp, k10temp or zenpower temp1_input), "" if there is none
 QString cpuTempFile(const Paths &paths);
 // A temperature file in millidegrees as °C; NaN if it can't be read
 double readMilliCelsius(const QString &path);

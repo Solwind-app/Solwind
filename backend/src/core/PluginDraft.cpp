@@ -280,9 +280,9 @@ QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *not
         QString temperature = u"cpu"_s;
         if (!cpuTemp && exists(dir, u"temp1_input"_s)) {
             temperature = u"temp1_input"_s;
-            d.verify << t(u"\"temperature\": no CPU temperature driver (coretemp / k10temp); this driver's temp1_input is used. Check what it measures"_s);
+            d.verify << t(u"\"temperature\": no CPU temperature driver (coretemp / k10temp / zenpower); this driver's temp1_input is used. Check what it measures"_s);
         } else if (!cpuTemp) {
-            d.verify << t(u"\"temperature\": no CPU temperature found (coretemp / k10temp): the safety limit can't work without one"_s);
+            d.verify << t(u"\"temperature\": no CPU temperature found (coretemp / k10temp / zenpower): the safety limit can't work without one"_s);
         }
         if (way->minPercent == 100)
             d.verify << t(u"\"minPercent\": 100 in the draft (the fans never go slower than full speed while Solwind drives them). Find the lowest speed your fans really run at, and lower it to that: it can't be read from the files"_s);
