@@ -67,6 +67,40 @@ class TstMsiFan : public QObject
     QString percent(int fan, int pct) { return wait([&](FanPlugin::Done dn) { p->setPercent(fan, pct, dn); }); }
 
 private slots:
+    // The driver, or the CPU's sensor, loaded again as another hwmon<n> (a module update): found again, and the hand-back
+    // goes to the new files with the factory curve of before
+    void driverMoved()
+    {
+        world(true, false);
+        const QString cpu = d->path() + u"/sys/class/hwmon/hwmon4"_s;
+        put(cpu + u"/name"_s, "coretemp");
+        put(cpu + u"/temp1_input"_s, "51000");
+        plugin();
+        QCOMPARE(p->temp(), 51.0);
+        QCOMPARE(percent(0, 70), QString());
+        const QString old = hw;
+        hw = d->path() + u"/sys/class/hwmon/hwmon9"_s;
+        QVERIFY(QDir().rename(old, hw));
+        QVERIFY(QDir().rename(cpu, d->path() + u"/sys/class/hwmon/hwmon8"_s));
+        p->setFast(true);
+        QSignalSpy spy(p.get(), &FanPlugin::statusRead);
+        QVERIFY(spy.wait(4000));
+        QCOMPARE(spy.first().first().toBool(), true);
+        QCOMPARE(p->temp(), 51.0);
+        QVERIFY(!p->readOnly());
+        const QStringList back = p->handBackCommand();
+        QVERIFY(back.contains(hw + u"/pwm1_enable"_s) && !back.contains(old + u"/pwm1_enable"_s));
+        const qsizetype first = back.indexOf(hw + u"/pwm1_auto_point1_pwm"_s);
+        QVERIFY(first >= 0);
+        QCOMPARE(back.value(first + 1), u"10"_s);
+        QCOMPARE(percent(0, 80), QString());
+        QCOMPARE(file(u"pwm1_auto_point6_pwm"_s), 204);
+        // Gone altogether: said, not shown as a fan that still runs
+        QVERIFY(QDir(hw).removeRecursively());
+        spy.clear();
+        QVERIFY(spy.wait(4000));
+        QCOMPARE(spy.first().first().toBool(), false);
+    }
     void floorAndTop()
     {
         QCOMPARE(MsiFan::pwmOf(0), 77);

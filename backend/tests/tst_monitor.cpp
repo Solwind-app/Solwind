@@ -94,6 +94,22 @@ private slots:
         for (qsizetype i = 1; i < m->configs().size(); ++i)
             QVERIFY(QString::localeAwareCompare(m->configs()[i - 1], m->configs()[i]) <= 0);
     }
+    // `nbfc update` downloads configs while solwindd runs (into a folder that may be new): they are listed, and the
+    // selected one's curve is the new file's
+    void configsDownloadedMeanwhile()
+    {
+        startMonitor();
+        QTRY_COMPARE(m->configCurves().size(), 1);
+        FakeWorld::writeAt(w->nbfcRoot() + u"/usr/share/nbfc/configs/New One.json"_s, configA);
+        QTRY_VERIFY(m->configs().contains(u"New One"_s));
+        const QString updated = w->nbfcRoot() + u"/var/lib/nbfc/configs/"_s;
+        FakeWorld::writeAt(updated + u"TestA.json"_s, "{\"FanConfigurations\": [{}, {}]}");
+        pollAndWait();                                       // (the new folder is seen at the next status read)
+        QTRY_COMPARE(m->configCurves().size(), 2);
+        FakeWorld::writeAt(updated + u"New Two.json"_s, configA);
+        QTRY_VERIFY(m->configs().contains(u"New Two"_s));
+        QVERIFY(m->configs().contains(u"New One"_s));
+    }
     void configListFromCli()
     {
         QDir(w->nbfcRoot() + u"/usr/share/nbfc"_s).removeRecursively();
