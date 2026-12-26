@@ -42,6 +42,8 @@ ICONDIR = $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps
 UNITDIR = $(DESTDIR)$(PREFIX)/lib/systemd/user
 # solwind-helper's socket and service (root, docs/HELPER.md) and its folder in /etc (one place, whatever the prefix)
 SYSUNITDIR = $(DESTDIR)$(PREFIX)/lib/systemd/system
+# (there while systemd is the init, sd_booted(3))
+SYSTEMD_RUNS = /run/systemd/system
 HELPERETC  = $(DESTDIR)/etc/solwind
 LICDIR  = $(DESTDIR)$(PREFIX)/share/licenses/solwind
 # The keyboard rule has one place, whatever the prefix: solwindd's grant/remove (D-Bus) use the same file
@@ -174,6 +176,11 @@ install:
 		|| exit 1; \
 	else echo "(not root: the fan helper's units and /etc/solwind are not installed; fans are only read then)"; fi
 	install -Dm 644 LICENSE $(LICDIR)/LICENSE
+	@# a fan helper that runs is still the program that was replaced (root's, and it outlives solwindd): started again as
+	@# this one. No fan is driven now (solwindd doesn't run, checked above), and a stopping helper hands them back anyway
+	@if [ -z "$(DESTDIR)" ] && [ "$$(id -u)" = 0 ] && [ -d "$(SYSTEMD_RUNS)" ]; then \
+		systemctl daemon-reload && systemctl try-restart solwind-helper.service \
+		|| echo "(a running fan helper may still be the old one: sudo systemctl daemon-reload && sudo systemctl restart solwind-helper)"; fi
 	@[ -n "$(DESTDIR)" ] || sh dist/install-check.sh installed "$(PREFIX)"
 
 uninstall:
