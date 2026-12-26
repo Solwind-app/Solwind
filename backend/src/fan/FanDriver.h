@@ -41,7 +41,6 @@ public:
     bool sameDriver() const;               // dir() is still the driver's folder (its name, its mode file)
     // ---------- what the files say ----------
     QList<Mode> modes() const;             // one per fan (one mode file for all: the same for each)
-    std::optional<double> written(int fan) const; // %, what the speed file says; nullopt: it couldn't be read
     // How fast it runs, %: pwm<N> says it. The other kinds of speed files only say what was asked of the fan: its RPM of
     // the driver's top one then. nullopt: the driver doesn't tell
     std::optional<double> speed(int fan) const;
@@ -75,6 +74,7 @@ public:
     QStringList handBackCommand() const;
 
 private:
+    std::optional<double> written(int fan) const; // %, what the speed file says; nullopt: it couldn't be read
     bool put(const QString &file, int value, QString *error) const;
     bool putAutomatic(const QString &modeFile, QString *error) const;
     // What a mode file reads proves that the firmware drives the fan

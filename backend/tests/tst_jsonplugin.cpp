@@ -416,6 +416,25 @@ private slots:
         QCOMPARE(back.count(), 1);                                 // once
         QCOMPARE(file(u"pwm1_enable"_s), 2);
     }
+    // A driver whose speed file reads the speed the fan has, not the one asked for (hp-wmi: pwm<N> is worked out from the
+    // RPM): a fan that doesn't turn reads 0 there too, and is handed back all the same
+    void notTurningWithASpeedFileThatReadsZeroToo()
+    {
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        QByteArray withRpm = sharedFan;
+        withRpm.replace("\"pwm\": \"pwm1\" }", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\" }");
+        load(withRpm, u"Test/shared"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 1'000'000;
+        jf->now = [&] { return t; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 60);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        for (int s = 0; s < 4; ++s) { put(hw + u"/pwm1"_s, "0"); jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
     // A fan asked for half its speed or more whose rpm file reads 0 for 15 s (3 reads at least): handed back, said once.
     // Not below half, not while it turns, not without enough reads, not without an rpm file.
     void notTurningHandsBack()
