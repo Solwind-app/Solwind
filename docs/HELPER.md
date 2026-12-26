@@ -39,7 +39,8 @@ ones; 100 % and automatic go at once).
 **The fans also go back** when the helper stops, and after a crash, a kill or a stuck write (`WatchdogSec=10`) through
 `ExecStopPost=solwind-helper --hand-back`. At start it sets a mode file left on manual by a helper that died back to
 automatic, and every one that can't tell: a file that can only be written (Dell), or a firmware curve's (on ASUS the
-driver can say automatic while the last curve still runs). A hand-back write that fails is tried again every second. Without a lease it leaves alone a mode file it finds
+driver can say automatic while the last curve still runs). A hand-back write that fails is tried again every second, also
+under the next lease, until it took or that lease wrote its own speeds. Without a lease it leaves alone a mode file it finds
 on manual (another tool may have set it), so its limit covers only fans it set. It doesn't exit while it holds a lease.
 
 ## Setting it up
