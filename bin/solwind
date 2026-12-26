@@ -68,6 +68,9 @@ Kullanım: solwind [komut]
   fan <n|all> auto | fixed <%> | curve <°C:%>... [--source cpu|gpu|max]
                      Bir fanın ayarı (n: 1'den, status'taki gibi) ya da all ile Genel ayar (bütün fanlar);
                      verilmeyen kısımlar kalır (ör. fixed derken kayıtlı eğri silinmez). fan all off: Genel ayar kapalı
+  watch [fans|sensors|keyboard|daemon|history]...
+                     Programlar için: Solwind'in durumu, her değişiklikte bir satır JSON; stdin'den çağrı alır
+                     (docs/WRITING-A-UI.md)
   boost [dk|on|off]  Maksimum fan: dakika, on = süresiz, off (ya da 0) = kapat; boşsa: durumu göster
   kbd                Klavye ışığı durumu
   kbd info           Klavye algılama raporu (laptop, sürücü, ışık, izin, destek)
@@ -122,6 +125,9 @@ Usage: solwind [command]
   fan <n|all> auto | fixed <%> | curve <°C:%>... [--source cpu|gpu|max]
                      One fan's setting (n from 1, as status shows them), or with all the Global one (every fan);
                      what isn't given stays (fixed keeps the saved curve). fan all off: the Global setting off
+  watch [fans|sensors|keyboard|daemon|history]...
+                     For programs: Solwind's state, one line of JSON after every change; takes calls on stdin
+                     (docs/WRITING-A-UI.md)
   boost [min|on|off] Max fan: minutes, on = until turned off, off (or 0) = turn off; without one: show its state
   kbd                Keyboard light status
   kbd info           Keyboard detection report (laptop, driver, light, permission, support)
@@ -385,8 +391,8 @@ case "${1:-}" in
                     else t "Fan $1: $tr_what" "Fan $1: $tr_what"; fi ;;
             esac
             if [ "$(cat "$fanerr")" = global ]; then
-                err "  (the Global setting is on: every fan follows it, this one too, until: solwind fan all off)" \
-                    "  (Genel ayar açık: bu fan da dahil her fan onu izler; kapatmak için: solwind fan all off)"
+                err "  (it left the Global setting, or the profile, all fans ran by; the others keep that as their own setting)" \
+                    "  (bütün fanların izlediği Genel ayardan ya da profilden ayrıldı; ötekiler onu kendi ayarı olarak sürdürüyor)"
             fi
         elif [ $rc = 4 ]; then
             not_running
@@ -395,6 +401,9 @@ case "${1:-}" in
         fi
         rm -f "$fanerr"
         exit $rc ;;
+    watch)
+        # Also while solwindd doesn't run: it says so and follows it when it starts
+        shift; exec "$daemon" --watch "$@" ;;
     quit)
         shift; quit_all "$@" ;;
     profile)

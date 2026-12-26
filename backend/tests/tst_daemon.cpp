@@ -286,7 +286,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
         QCOMPARE(getProperty(fans, u"solwind.Fans"_s, u"Global"_s).toMap().value(u"fixed"_s).toDouble(), 0.6);
         QCOMPARE(run({ u"1"_s, u"fixed"_s, u"30"_s }, nullptr, &err), 0);
-        QCOMPARE(err, u"global"_s);                                 // (it waits under the Global setting)
+        QCOMPARE(err, u"global"_s);                                 // (it ruled fan 1 too: off now, and fan 2 keeps it)
+        QTRY_VERIFY_WITH_TIMEOUT(!getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
+        QCOMPARE(setting(0).value(u"fixed"_s).toDouble(), 0.3);
+        QCOMPARE(setting(1).value(u"fixed"_s).toDouble(), 0.6);
+        QCOMPARE(run({ u"all"_s, u"auto"_s }), 0);
         QCOMPARE(run({ u"all"_s, u"off"_s }), 0);
         QTRY_VERIFY_WITH_TIMEOUT(!getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
         // Fans "id" and SetFanById (API 2): NBFC's fans give no id of their own, so they are known by position
