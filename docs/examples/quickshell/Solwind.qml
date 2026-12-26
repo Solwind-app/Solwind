@@ -27,7 +27,10 @@ Singleton {
     readonly property var keyboard: state.keyboard
     readonly property var history: state.history                     // the last 10 minutes: [{ t (ms), cpu, gpu, fan (%) }]
 
-    // A send() without a callback that was refused (or couldn't be sent): error is in the user's language
+    // A number for the screen, "–" if it isn't known: show(sensors.Cpu, " °C") (Math.round(null) would be 0)
+    function show(v, unit) { return typeof v === "number" ? Math.round(v) + (unit ?? "") : "–" }
+
+    // A send() without a callback that was refused (or couldn't be sent): error is ready to show
     signal refused(string call, string error)
 
     // call: "<object>.<method>" of docs/DBUS.md, args: its arguments; back (optional): called with
@@ -39,17 +42,25 @@ Singleton {
         else answer({ answer: id, ok: false, error: root.fans.WriteBlocked.reason, errorName: "" })
     }
 
+    // Looks for the `solwind` command again now (it is looked for every 5 minutes): after your UI helped to install it
+    function lookAgain() { watcher.running = true }
+
     // ---------- what follows is only plumbing ----------
     property string problem: ""                                      // why there is no `solwind watch`: not-installed, too-old
     property int lastId: 0
     property var waiting: ({})
     property var state: nothing("")
+    // Without a `solwind watch`: the same names, so that no binding breaks (it says all of them once it runs)
     function nothing(code) {
         const reason = code === "too-old" ? "Solwind 1.2 or newer is needed" : code === "not-installed" ? "Solwind isn't installed"
                                                                                                         : "Connecting to Solwind..."
         const blocked = { code: code || "starting", reason: reason, command: "", action: "" }
-        return { connected: false, daemon: {}, sensors: { Readings: [] }, history: [],
-                 fans: { Fans: [], Profiles: [], ActiveProfile: "", WriteBlocked: blocked, BoostBlocked: reason }, keyboard: { WriteBlocked: blocked } }
+        return { connected: false, history: [], daemon: { Version: "", ApiVersion: 0, Language: "", Plugins: [], PluginFailures: [] },
+                 sensors: { Cpu: null, Gpu: null, HasGpu: false, Readings: [] },
+                 fans: { Fans: [], Profiles: [], ActiveProfile: "", GlobalOn: false, CanSetSpeeds: false, HasService: false, Restored: false,
+                         BoostUntil: 0, Safety: null, SafetyHeld: [], WriteBlocked: blocked, BoostBlocked: reason },
+                 keyboard: { Available: false, Rgb: false, HasBrightness: false, EffectsAllowed: false, Color: "", BrightnessPercent: 0,
+                             Effect: "", Source: "", Colors: [], Speed: 0, PermBusy: false, Error: "", WriteBlocked: blocked } }
     }
     function answer(a) {
         const w = waiting[a.answer]

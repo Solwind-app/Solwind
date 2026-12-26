@@ -84,10 +84,25 @@ QVariant dbusvalue::typed(const QVariant &v, const QString &type, bool *ok)
         for (const QVariant &x : v.toList()) l << x.toDouble();
         return QVariant::fromValue(l);
     }
-    if (type == u"a{sv}"_s) return v.toMap();                  // (nested lists go out as av, maps as a{sv})
+    if (type == u"a{sv}"_s) {
+        *ok = v.canConvert<QVariantMap>();
+        return v.toMap();                                 // (nested lists go out as av, maps as a{sv})
+    }
     if (type == u"v"_s) return QVariant::fromValue(QDBusVariant(v));
     *ok = false;
     return QVariant();
+}
+
+QString dbusvalue::missing(const QVariant &v, const QString &name)
+{
+    if (!v.isValid() || v.metaType() == QMetaType::fromType<std::nullptr_t>()) return name;
+    if (v.metaType() == QMetaType::fromType<QVariantList>()) {
+        for (const QVariant &x : v.toList()) if (const QString m = missing(x, name); !m.isEmpty()) return m;
+    } else if (v.metaType() == QMetaType::fromType<QVariantMap>()) {
+        const QVariantMap in = v.toMap();
+        for (auto it = in.begin(); it != in.end(); ++it) if (const QString m = missing(it.value(), it.key()); !m.isEmpty()) return m;
+    }
+    return QString();
 }
 
 QStringList dbusvalue::split(const QString &sig)

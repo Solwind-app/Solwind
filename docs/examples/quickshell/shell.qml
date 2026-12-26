@@ -1,5 +1,4 @@
 // A small fan and keyboard panel on Solwind.qml. Run it: qs -p docs/examples/quickshell
-// Everything a UI has to know about Solwind is in this file; there is no other glue.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -16,10 +15,9 @@ FloatingWindow {
     readonly property bool canChange: fans.WriteBlocked.code === ""
     // One word for what a fan does (docs/DBUS.md "What a fan does")
     function doing(f) {
-        return { fixed: "fixed", curve: "curve · " + (f.followsTemp ?? "?") + " °C", boost: "max fan", safety: "too hot: 100 %",
+        return { fixed: "fixed", curve: "curve at " + Solwind.show(f.followsTemp, " °C"), boost: "max fan", safety: "too hot: 100 %",
                  linked: "with the other fans" }[f.state] ?? "auto"
     }
-    function number(v, unit) { return v === null || v === undefined ? "–" : Math.round(v) + unit }
 
     component Line: Text { color: "#cdd6f4"; Layout.fillWidth: true; wrapMode: Text.Wrap }
 
@@ -32,7 +30,7 @@ FloatingWindow {
         anchors { fill: parent; margins: 16 }
         spacing: 10
 
-        Line { text: "CPU " + win.number(Solwind.sensors.Cpu, " °C") + "   GPU " + win.number(Solwind.sensors.Gpu, " °C") }
+        Line { text: "CPU " + Solwind.show(Solwind.sensors.Cpu, " °C") + "   GPU " + Solwind.show(Solwind.sensors.Gpu, " °C") }
 
         // Why nothing can be changed, and what helps: every reason there is, from "not installed" to "no permission"
         Line {
@@ -65,7 +63,7 @@ FloatingWindow {
                 readonly property var fan: win.fans.Fans[index] ?? ({ setting: {} })
                 function change(fields) { Solwind.send("fans.ChangeFan", [fan.id, fields]) }
                 Layout.fillWidth: true
-                Line { text: card.fan.name + ": " + win.number(card.fan.current, " %") + ", " + win.number(card.fan.rpm, " RPM") + " (" + win.doing(card.fan) + ")" }
+                Line { text: card.fan.name + ": " + Solwind.show(card.fan.current, " %") + ", " + Solwind.show(card.fan.rpm, " RPM") + " (" + win.doing(card.fan) + ")" }
                 RowLayout {
                     enabled: win.canChange && win.fans.CanSetSpeeds
                     Repeater {
@@ -78,12 +76,11 @@ FloatingWindow {
                             onClicked: card.change({ mode: index })
                         }
                     }
-                    Slider {
+                    HeldSlider {
                         Layout.fillWidth: true
-                        from: card.fan.min / 100
-                        // While it is held it is the finger's; solwindd paces the writes, so every step may be sent
-                        Binding on value { when: !parent.pressed; value: card.fan.setting.fixed ?? 0 }
-                        onMoved: card.change({ mode: 1, fixed: value })
+                        from: (card.fan.min ?? 0) / 100
+                        setting: card.fan.setting.fixed ?? 0
+                        onMoved: card.change({ mode: 1, fixed: value })     // every step: solwindd paces the writes
                     }
                 }
             }

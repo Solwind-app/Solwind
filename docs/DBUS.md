@@ -52,7 +52,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | Property | Type | |
 |---|---|---|
 | `Plugin` | s | The fan plugin's id (`NBFC/nbfc`); `""` = none is installed |
-| `CanSetSpeeds` | b | False: the fan plugin only does automatic and max fan (no Fixed, Curve or fan profiles) |
+| `CanSetSpeeds` | b | False: the fan plugin only does automatic and max fan (no Fixed, Curve or fan profiles; Auto and the profile `auto` work) |
 | `Trust` | s | (API 2) `writeTested`, `testing` (untested, being tried on this laptop: `solwind plugin test`): it writes; `untested`, `readOnly`: it only reads, and `SetFan`, `SetGlobal`, `SetGlobalOn`, `ApplyProfile`, `SetBoost` are refused with `solwind.Error.Failed`; `""` no fan plugin |
 | `HasService` | b | It has a service and configs (NBFC) |
 | `Running`, `ReadOnly` | b | The fan driver (or NBFC's service) answers; it takes no speeds now (NBFC's read-only mode, no write permission, ...) |
@@ -69,7 +69,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `Global`, `GlobalOn` | a{sv}, b | The setting every fan runs by while `GlobalOn`. The built-in profiles use it (all but `auto`) |
 | `Restored` | b | The saved settings of this config are applied |
 | `Profiles` | aa{sv} | `name` (the id for built-ins), `label`, `builtin`, `icon` |
-| `ActiveProfile` | s | Its name, `""` for own settings |
+| `ActiveProfile` | s | Its name, `""` for own settings (also after a fan was changed on top of a profile) |
 | `ReservedNames` | as | Names a user profile can't take (lower case) |
 | `BoostUntil` | x | Max fan: 0 off, -1 until turned off, else its end (ms since the epoch); 0 again when it is over |
 | `BoostBlocked` | s | Why max fan can't be turned on now (`""` = it can) |
@@ -88,13 +88,13 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `SetGlobalOn` | b | Off: each fan goes back to its own setting |
 | `ApplyProfile` | s name, b notify → s | Any name a profile answers to, in any case or language; notify: say so in a notification (if that's on). Answers `Applied: …` |
 | `SaveProfile` / `RemoveProfile` | s | Save the current settings under a name (1–32 characters) / remove a user profile |
-| `SetBoost` | x minutes | > 0 for that long, < 0 until turned off, 0 off |
+| `SetBoost` | x minutes | > 0 for that long, < 0 until turned off, 0 off (this also while `BoostBlocked` says it can't be turned on) |
 | `SetSafety` | i | 70–95 °C |
 | `StartService`, `StopService`, `RestartService` | | *service:* NBFC's service; asks for the admin password (pkexec) |
 | `SetReadOnly`, `SetBoot` | b | *service:* same |
 | `ApplyConfig` | s | *service:* selects a listed config and restarts NBFC (password) |
 | `Recommend` | → b ok, as | *service:* `nbfc config -r` (can take a while: allow 30 s); without a service `false, []` |
-| `History` | → aa{sv} | The last 10 minutes: `t` (ms), `cpu`, `gpu`, `fan` (average %) |
+| `History` | → aa{sv} | The last 10 minutes: `t` (ms), `cpu`, `gpu`, `fan` (average %). One sample per read of the fans (every 2 to 5 s, also with no client), kept in memory: it starts empty with solwindd, and a gap means the driver didn't answer or the laptop slept |
 | `StatusText`, `ProfileList`, `CurrentProfile`, `BoostStatus` | → s | The texts of `solwind status`, `profiles`, `profile`, `boost` |
 
 | Signal | | |
@@ -125,8 +125,9 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `helper-refused` | the fan helper refused for another reason (`reason`) | |
 | `service-read-only` | NBFC's read-only mode | action `SetReadOnly`, called with `false` |
 | `read-only` | the fan plugin takes no speeds now (`reason`) | |
+| `starting` | (API 3) the fans weren't read yet, or another NBFC config was just chosen (`Restored` false): a moment later it can | |
 
-A client shows `reason`, offers `command` (to run in a terminal; it may ask for the password) and may call `action` itself. New codes may come; treat an unknown one as `read-only`. Two are made by Solwind's own client library (the QML module, `solwind watch`), as solwindd can't say them: `not-running` (`solwind start`) and `old-solwindd` (Solwind was updated and the old solwindd still runs: `solwind restart`). For a moment after the start, or after another NBFC config was chosen, `code` can be `""` while changes are still refused (`Restored` false).
+A client shows `reason`, offers `command` (to run in a terminal; it may ask for the password) and may call `action` itself: a method of the same object, without arguments (but for `SetReadOnly`). New codes may come; treat an unknown one as `read-only`. Two are made by Solwind's own client library (the QML module, `solwind watch`), as solwindd can't say them: `not-running` (`solwind start`) and `old-solwindd` (Solwind was updated and the old solwindd still runs: `solwind restart`).
 
 **Fan ids** (`Fans` `id`): a string that names one fan. JSON fan plugins give `json:<plugin id>:<device>:<speed
 file>`, e.g. `json:HP/hp-wmi-fan:platform/hp-wmi:pwm1`, made when the driver is first found and kept for as long as
@@ -135,7 +136,7 @@ driver's device or the plugin changed. A plugin that gives none (NBFC, C++ plugi
 (`WriteBlocked` code `fan-ids`), is known by its place: `#0`, `#1`, ... (stable within one `ConfigId`). Compare ids,
 don't take them apart. `FanSettings` has no `id`: once `Restored`, its entries are in the same order as `Fans`.
 
-**What a fan does** (API 3, in `Fans`): one look, no other property needed.
+**What a fan does** (API 3, in `Fans`):
 
 | `state` | |
 |---|---|
@@ -143,12 +144,12 @@ don't take them apart. `FanSettings` has no `id`: once `Restored`, its entries a
 | `linked` | on Auto, but it runs at the speed Solwind asks of the other fans (one mode for every fan) |
 | `fixed`, `curve` | it runs by its setting |
 | `boost` | max fan: 100 %, whatever its setting |
-| `safety` | 100 %, whatever its setting: at the safety limit, or no temperature could be read for 15 s |
+| `safety` | 100 %, whatever its setting: at the safety limit (`SafetyHeld` has it then), or no temperature could be read for 15 s |
 
-A new word may come: treat one you don't know as `auto`. `setting` is the setting it runs by (below; the Global one while
-`GlobalOn`, else its own), `{}` until `Restored`. `followsTemp` is the temperature its curve looks at, in °C, `NaN`
+A setting changed while `boost` or `safety` holds the fan is taken and used afterwards. A new word may come: treat one you don't know as `auto`. `setting` is the setting it runs by (below; the Global one while
+`GlobalOn`, else its own), `{}` until `Restored`, after that always with all of its fields, whatever the mode. `followsTemp` is the temperature its curve looks at, in °C, `NaN`
 without a curve or a reading: the marker on a curve editor (`max`: the hotter of CPU and GPU). `min` is the lowest speed
-the driver gets, in %: a lower one is taken and runs at `min` (0: none known).
+the driver gets, in %: a lower one is taken and runs at `min` (0: none known; the highest is always 100 %).
 
 **Dragging a slider** (API 3): call `ChangeFan` for every step. What clients read and what is saved follows at once; the
 fans get the first step at once and then the newest one every 250 ms. Another mode, a profile or max fan never waits.
@@ -233,4 +234,4 @@ Dragging a colour wheel or a slider needs no throttling: solwindd writes the lig
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
 | 2 | 1.1.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id`, `follows` and `linked` in `Fans`, and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
-| 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when they can't work (they were taken and did nothing before) |
+| 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Fans.WriteBlocked` `starting`; `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when they can't work (they were taken and did nothing before) |

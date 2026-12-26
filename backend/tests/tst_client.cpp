@@ -176,6 +176,11 @@ private slots:
         QCOMPARE(wrong(u"fans"_s, u"SetBost"_s, { 1 }), u"no such method: fans.SetBost"_s);
         QCOMPARE(wrong(u"fans"_s, u"SetBoost"_s, {}), u"SetBoost: 0 arguments given, it takes 1 (x)"_s);
         QCOMPARE(wrong(u"fans"_s, u"SetBoost"_s, { std::nan("") }), u"SetBoost: argument 1 isn't a x"_s);
+        // (null and undefined come easily from JavaScript: said as such, wherever they are)
+        QCOMPARE(wrong(u"fans"_s, u"SetBoost"_s, { QVariant() }), u"SetBoost: argument 1 has no value (null or undefined)"_s);
+        QCOMPARE(wrong(u"fans"_s, u"ChangeFan"_s, { u"#0"_s, QVariantMap{ { u"mode"_s, 1 }, { u"fixed"_s, QVariant::fromValue(nullptr) } } }),
+                 u"ChangeFan: fixed has no value (null or undefined)"_s);
+        QCOMPARE(wrong(u"fans"_s, u"ChangeFan"_s, { u"#0"_s, 5 }), u"ChangeFan: argument 2 isn't a a{sv}"_s);
         w->quit(*p);
     }
 
@@ -221,6 +226,26 @@ private slots:
         w->quit(*p);
     }
 
+    // The state comes as a whole: nobody is shown half of it while "connected" still says no
+    void connectsAtOnce()
+    {
+        SolwindClient c;
+        QStringList early;
+        connect(&c, &SolwindClient::changed, this, [&](const QString &o) { if (!c.connected()) early << o; });
+        connect(&c, &SolwindClient::sampled, this, [&] { if (!c.connected()) early << u"sample"_s; });
+        bool whole = false;
+        connect(&c, &SolwindClient::linkChanged, this, [&] {
+            if (!c.connected()) return;
+            whole = early == QStringList{ u"daemon"_s, u"fans"_s, u"sensors"_s, u"keyboard"_s }
+                && c.state(u"daemon"_s).value(u"ApiVersion"_s).toInt() >= 3 && c.state(u"keyboard"_s).value(u"WriteBlocked"_s).toMap().value(u"code"_s).toString() != u"not-running"_s;
+        });
+        c.start();
+        auto p = w->solwindd();
+        QTRY_VERIFY_WITH_TIMEOUT(c.connected(), 8000);
+        QVERIFY2(whole, qPrintable(early.join(u' ')));       // (all four, together, right before "connected")
+        w->quit(*p);
+    }
+
     // Solwind was updated and the old solwindd still runs: what it doesn't say yet isn't "not running"
     void olderSolwindd()
     {
@@ -262,6 +287,7 @@ private slots:
         QCOMPARE(r.state().value(u"fans"_s)[u"Fans"_s].toArray().size(), 0);
         QVERIFY(!r.state().value(u"fans"_s)[u"BoostBlocked"_s].toString().isEmpty());
         QVERIFY(r.state().value(u"fans"_s)[u"Temp"_s].isNull());      // (JSON has no NaN)
+        r.say(R"({"call": "daemon.Watch", "args": ["window"]})");
         r.say("{\"call\": \"fans.SetBoost\", \"args\": [5], \"id\": \"early\"}");
         QTRY_VERIFY(!r.answer(u"early"_s).isEmpty());
         QCOMPARE(r.answer(u"early"_s).value(u"ok"_s), QJsonValue(false));
@@ -269,6 +295,10 @@ private slots:
 
         auto p = w->solwindd();
         QTRY_VERIFY_WITH_TIMEOUT(r.state().value(u"connected"_s).toBool() && r.state().value(u"fans"_s)[u"Restored"_s].toBool(), 8000);
+        // (asked for before solwindd ran, refused then: taken up now)
+        r.say(R"({"call": "daemon.Status", "id": "status"})");
+        QTRY_VERIFY(!r.answer(u"status"_s).isEmpty());
+        QCOMPARE(r.answer(u"status"_s).value(u"value"_s)[u"sensorsFast"_s], QJsonValue(true));
         const QString id = r.state().value(u"fans"_s)[u"Fans"_s][0][u"id"_s].toString();
         QVERIFY(!r.state().contains(u"history"_s));                  // (asked for by name only)
         // A change: the state that has it comes before the answer

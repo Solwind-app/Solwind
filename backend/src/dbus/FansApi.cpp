@@ -125,7 +125,12 @@ bool FansApi::noService()
 }
 
 bool FansApi::running() const { return m_fan.running(); }
-QVariantMap FansApi::writeBlocked() const { return ::writeBlocked(m_fan, m_control, m_i18n, m_pluginId).map(); }
+QVariantMap FansApi::writeBlocked() const
+{
+    WriteBlock b = ::writeBlocked(m_fan, m_control, m_i18n, m_pluginId);
+    if (b.code.isEmpty() && !m_state.restored()) b = { u"starting"_s, m_state.notReadYet(), {}, {} };   // (as accepted())
+    return b.map();
+}
 bool FansApi::readOnly() const { return m_fan.readOnly(); }
 double FansApi::temp() const { return m_fan.temp(); }
 

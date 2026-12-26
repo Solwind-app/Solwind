@@ -33,23 +33,26 @@ Copy [`examples/quickshell/Solwind.qml`](examples/quickshell/Solwind.qml) into y
 command (1.2.0 or newer): no import path, and your config loads the same on a computer without Solwind.
 
 ```qml
-Text { text: Solwind.connected ? "CPU " + Math.round(Solwind.sensors.Cpu) + " °C" : Solwind.fans.WriteBlocked.reason }
+Text { text: Solwind.connected ? "CPU " + Solwind.show(Solwind.sensors.Cpu, " °C") : Solwind.fans.WriteBlocked.reason }
 
 Button { text: "Quiet"; onClicked: Solwind.send("fans.ApplyProfile", ["quiet", false]) }
 ```
 
 [`examples/quickshell/shell.qml`](examples/quickshell/shell.qml) is a whole panel on it: fans with sliders, profiles, max
 fan, keyboard colours, a graph, and every reason why something can't be changed. Try it:
-`qs -p docs/examples/quickshell`.
+`qs -p docs/examples/quickshell`. [`HeldSlider.qml`](examples/quickshell/HeldSlider.qml) next to it is a slider that
+doesn't jump, to copy too.
 
 | | |
 |---|---|
 | `connected` | solwindd runs, and everything below is its state |
-| `installed` | false: no `solwind` command, or one that is too old (`fans.WriteBlocked.reason` says which) |
+| `installed` | false: no `solwind` command, or one that is too old. `fans.WriteBlocked` says which (`code` `not-installed` / `too-old`; `stopped`: `solwind watch` ended and starts again in 3 s). These few reasons are in English, in the file: translate them there. There is no command to offer; Solwind's page is https://github.com/Solwind-app/Solwind |
+| `lookAgain()` | after an install: it is looked for by itself only every 5 minutes |
 | `fans`, `sensors`, `keyboard`, `daemon` | the objects, with the property names of DBUS.md |
 | `history` | the graph: `[{ t, cpu, gpu, fan }]`, the last 10 minutes |
-| `send("fans.SetBoost", [15], r => ...)` | calls a method. The callback is optional: `r` is `{ ok, value, error }`, and the state already has the change when it comes |
+| `send("fans.SetBoost", [15], r => ...)` | calls a method. The callback is optional and always comes (after 30 s at the latest): `r` is `{ ok, value, error }`, and the state already has the change then |
 | `refused(call, error)` | a `send` without a callback that solwindd refused; `error` is ready to show |
+| `show(number, unit)` | a rounded number, `–` if it isn't known |
 | `pageOpen` | set it to true while your page is on screen: faster readings |
 
 ### What `solwind watch` says
@@ -71,8 +74,9 @@ Write a line to its standard input to call a method:
 {"answer":7,"ok":false,"error":"no fan #9","errorName":"solwind.Error.Usage"}
 ```
 
-It never ends by itself: it also waits for a solwindd that isn't running yet, and follows it when it comes back. It ends
-when nobody reads its output any more. A number that isn't known is `null`.
+It never ends by itself: it also waits for a solwindd that isn't running yet, and follows it when it comes back (a
+`daemon.Watch` you sent is kept). It ends when nobody reads its output any more. A number that isn't known is `null`;
+where a whole number is needed, 14.6 is taken as 15.
 
 ## The QML module
 
@@ -124,8 +128,8 @@ busctl --user monitor --match "type=signal,sender=solwind.Daemon"
 
 The sensors are read while somebody shows them. Call `Watch("fans")` on `/solwind` while you show temperatures or fans,
 and `Watch("window")` while a page is open (faster readings); `Unwatch` when it closes. Both end by themselves with your
-connection. `solwind watch` asks for `fans` itself. Without it the temperatures may stay `NaN` or old (they are read
-anyway while Solwind drives fans or notifications are on).
+connection. `solwind watch` asks for `fans` itself. While nobody asked, the temperatures may be unknown or old (Solwind
+reads them for itself only while it drives fans or notifications are on).
 
 ## Building the pages
 
@@ -136,14 +140,15 @@ One look for the fans, `fans.WriteBlocked`, and one for the light, `keyboard.Wri
 - `code`: `""` = yes. Else a word for each reason, listed in DBUS.md; treat one you don't know as "no".
 - `reason`: why not, in the user's language. Show it.
 - `command`: what the user can run in a terminal to fix it. Offer it to copy.
-- `action`: a method you may call for them instead (`StartService`; `SetReadOnly` with `false`; the keyboard's
-  `GrantPermission`). The system asks for the password in its own window.
+- `action`: a method of the same object you may call for them instead, e.g. from a button "Fix it": `StartService`,
+  `SetReadOnly` (with `false`), `GrantPermission`. None but `SetReadOnly` takes an argument. The system asks for the
+  password in its own window.
 
 It covers everything from "Solwind isn't running" to a missing permission, and changes as soon as the cause goes. Max fan
-has its own, `BoostBlocked` (a text, `""` = it can be turned on).
+has its own, `BoostBlocked` (a text, `""` = it can be turned on; turning it off always works).
 
-Two more things can be missing: `CanSetSpeeds` false means the driver only knows automatic and max fan (hide speeds,
-curves and profiles), and `HasService` false means there is no NBFC (hide its service and configs).
+Once `connected`, two more things can be missing: `CanSetSpeeds` false means the driver only knows automatic and max fan
+(hide speeds, curves and profiles), and `HasService` false means there is no NBFC (hide its service and configs).
 
 ### A fan
 
@@ -173,30 +178,35 @@ a driven one; they say `linked` then.
 (`model: Solwind.fans.Fans.length`), and look the fan up by its index: otherwise every reading makes all items again, and
 a slider disappears under the finger.
 
-**A slider.** Show the finger's value while it is held and solwindd's otherwise, and send every step:
+**A slider.** Send every step: solwindd takes them all, gives the fans the newest one every 250 ms and saves the last
+one, so you need no timer for that. But answers to older steps still come in while you drag, so the slider must show the
+finger, not the state, while it is held and a moment longer. [`HeldSlider.qml`](examples/quickshell/HeldSlider.qml) does
+that for Qt Quick Controls:
 
 ```qml
-Slider {
+HeldSlider {
     from: fan.min / 100
-    Binding on value { when: !parent.pressed; value: fan.setting.fixed ?? 0 }
+    setting: fan.setting.fixed ?? 0          // a binding that stays
     onMoved: Solwind.send("fans", "ChangeFan", [fan.id, { mode: 1, fixed: value }])
 }
 ```
 
-No timer is needed: solwindd takes every step, gives the fans the newest one every 250 ms and saves the last one.
-
 **A curve editor.** Draw `setting.curve`; when a point moves, send the whole new list. solwindd refuses a list that can't
 be a curve (2–12 points, whole °C from 30 to 100 that rise, whole % from 0 to 100), so keep a moved point between its
-neighbours.
+neighbours. The marker is `followsTemp`; `follows` says which temperature that is right now (`cpu` for a `gpu` curve
+while the GPU sleeps). `setting` has all of its fields in every mode, also the curve of a fan on Auto.
 
 ### Profiles, max fan, the safety limit
 
-- **Profiles:** `Profiles` (`name`, `label` in the user's language, `builtin`, `icon`: a Material Symbols name),
-  `ActiveProfile` (`""`: own settings). `ApplyProfile(name, false)`, `SaveProfile(name)` (the current settings),
+- **Profiles:** `Profiles` (`name`, `label` in the user's language, `builtin`, `icon`: a Material Symbols name). Built in
+  are `auto`, `quiet`, `balanced` and `performance`. `ActiveProfile` is `""` with own settings, also after a fan was
+  changed on top of a profile. `ApplyProfile(name, false)`, `SaveProfile(name)` (the current settings),
   `RemoveProfile(name)`.
 - **Max fan:** `BoostUntil` is 0 (off), -1 (until turned off) or the end in ms since 1970, and goes to 0 by itself when
   the time is up. `SetBoost(minutes)`: negative = until turned off, 0 = off.
 - **Safety limit:** `Safety` (°C), `SetSafety(70–95)`. Above it, fans that Solwind drives go to 100 %.
+- **The graph:** one sample per reading, every 2 to 5 s, the oldest 10 minutes ago. It starts empty with solwindd. A
+  bigger gap means nothing was read (the laptop slept): draw no line over it.
 - **All fans together:** `GlobalOn` and `Global` are the setting for every fan (the built-in profiles use it).
   `ChangeAllFans` turns it on, `SetGlobalOn(false)` gives each fan its own setting back. You only need this if you want
   such a switch.
@@ -210,7 +220,7 @@ them to Auto and told the user; there is nothing to do.
 |---|---|
 | is there a light, and can it be changed | `WriteBlocked` (`no-light`, `no-plugin`, `no-permission`, ...) |
 | what it can do | `Rgb`, `HasBrightness`, `EffectsAllowed` |
-| colour | `Color`; `SetColor("#rrggbb")`, or `SetColorF(r, g, b)` (0–1) for a colour wheel |
+| colour | `Color`; `SetColor("#rrggbb")`, or `SetColorF(r, g, b)` (0–1) for a colour wheel. While `Effect` is `cycle`, or `Source` isn't `single`, the light doesn't show it (it is kept): offer `SetEffect("static")` next to it |
 | brightness | `BrightnessPercent`; `SetBrightness(percent)` |
 | effects | `Effect`, `Speed`, `Source`, `Colors`; `SetEffect("static" / "breathing" / "cycle")`, `SetSpeed`, `SetSource`, `SetColors` |
 | allow it (`no-permission`) | the action `GrantPermission`; `PermBusy` while the password is asked, `Error` if it failed |

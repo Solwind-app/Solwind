@@ -645,6 +645,23 @@ private slots:
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
     }
+    // The driver answers but its fans weren't read yet: "can it be changed" says so too, as a change is refused with it
+    void notReadYet()
+    {
+        w->state(true, false, u"TestA"_s, 50, {});
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(prop(u"Running"_s).toBool(), 8000);
+        QCOMPARE(prop(u"Restored"_s).toBool(), false);
+        const auto blocked = [&] { return qdbus_cast<QVariantMap>(prop(u"WriteBlocked"_s).value<QDBusArgument>()); };
+        QCOMPARE(blocked().value(u"code"_s).toString(), u"starting"_s);
+        QCOMPARE(blocked().value(u"reason"_s).toString(), call(u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 1 } } }).errorMessage());
+        w->state(true, false, u"TestA"_s, 50, { { u"CPU Fan"_s }, { u"GPU Fan"_s } });
+        QTRY_COMPARE_WITH_TIMEOUT(blocked().value(u"code"_s).toString(), QString(), 8000);
+        QCOMPARE(prop(u"Restored"_s).toBool(), true);
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+    }
     void notificationsFromTheDaemon()
     {
         settings("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");

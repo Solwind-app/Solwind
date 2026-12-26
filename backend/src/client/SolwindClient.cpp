@@ -108,6 +108,7 @@ void SolwindClient::readAll()
             if (--*left > 0) return;
             for (const QString &t : std::as_const(m_topics)) send(u"daemon"_s, u"Watch"_s, { t });
             loadHistory();
+            for (const auto &x : solwindapi::objects()) emit changed(x.name, m_state.value(x.name));   // (see take())
             setLink(Link::Connected);
         });
     }
@@ -137,7 +138,7 @@ void SolwindClient::setLink(Link l)
 void SolwindClient::take(const solwindapi::Object &o, const QVariantMap &values)
 {
     m_state[o.name].insert(values);
-    emit changed(o.name, values);
+    if (connected()) emit changed(o.name, values);        // (else the whole state is said at once, when it is here)
 }
 
 void SolwindClient::onPropertiesChanged(const QString &iface, const QVariantMap &values, const QStringList &)
@@ -160,7 +161,7 @@ void SolwindClient::loadHistory()
 
 void SolwindClient::onSampled(const QVariantMap &raw)
 {
-    if (m_stopped) return;
+    if (m_stopped || !connected()) return;                // (what came before is in History's answer)
     const QVariantMap s = dbusvalue::plain(raw).toMap();
     const qint64 t = s.value(u"t"_s).toLongLong();
     m_history.removeIf([t](const QVariant &x) { return t - x.toMap().value(u"t"_s).toLongLong() > SampleHistory::spanMs; });
@@ -202,6 +203,10 @@ QDBusMessage SolwindClient::message(const QString &object, const QString &method
     }
     QVariantList out;
     for (qsizetype i = 0; i < args.size(); ++i) {
+        if (const QString m = dbusvalue::missing(args[i], u"argument %1"_s.arg(i + 1)); !m.isEmpty()) {
+            *why = { false, {}, u"%1: %2 has no value (null or undefined)"_s.arg(method, m), errUsage };
+            return {};
+        }
         bool ok = false;
         out << dbusvalue::typed(args[i], types[i], &ok);
         if (!ok) { *why = { false, {}, u"%1: argument %2 isn't a %3"_s.arg(method).arg(i + 1).arg(types[i]), errUsage }; return {}; }
@@ -242,11 +247,12 @@ void SolwindClient::send(const QString &object, const QString &method, const QVa
     if (o && !o->methods.contains(method)) why = { false, {}, u"no such method: "_s + object + u'.' + method, errUsage };
     else if (o) for (const auto &a : o->methods.value(method)) types << a.type;
     const QDBusMessage m = why.error.isEmpty() ? message(object, method, types, args, &why) : QDBusMessage();
-    // (a topic asked for as a plain call is kept too, once solwindd took it)
+    // (a topic asked for as a plain call is kept too: once solwindd took it, or for when it runs)
     if (object == u"daemon"_s && (method == u"Watch"_s || method == u"Unwatch"_s))
         back = [this, on = method == u"Watch"_s, topic = args.value(0).toString(), back](const Answer &a) {
-            if (a.ok && on) m_topics.insert(topic);
-            else if (a.ok) m_topics.remove(topic);
+            const bool kept = a.ok || nobodyThere(a.errorName);
+            if (kept && on) m_topics.insert(topic);
+            else if (kept) m_topics.remove(topic);
             if (back) back(a);
         };
     post(m, why, std::move(back));
