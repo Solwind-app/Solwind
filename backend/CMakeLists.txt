@@ -175,7 +175,10 @@ install(TARGETS solwindd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # The plugin tool (solwind plugins / solwind plugin ...): the catalog, downloading and building plugins, as the user.
 # A program of its own: solwindd never downloads or builds anything.
-add_executable(solwind-plugin src/cli/plugin_main.cpp src/cli/PluginTool.cpp src/cli/PluginTool.h src/cli/Probe.cpp src/cli/Probe.h)
+set(SOLWIND_PLUGIN_TOOL "${CMAKE_CURRENT_SOURCE_DIR}/src/cli")
+set(SOLWIND_PLUGIN_TOOL_SOURCES ${SOLWIND_PLUGIN_TOOL}/PluginTool.cpp ${SOLWIND_PLUGIN_TOOL}/Catalog.cpp
+    ${SOLWIND_PLUGIN_TOOL}/ToolProcess.cpp ${SOLWIND_PLUGIN_TOOL}/Probe.cpp)
+add_executable(solwind-plugin src/cli/plugin_main.cpp ${SOLWIND_PLUGIN_TOOL_SOURCES})
 target_link_libraries(solwind-plugin PRIVATE solwind_core)
 set_target_properties(solwind-plugin PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "\$ORIGIN")
 

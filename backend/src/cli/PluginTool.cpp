@@ -1,5 +1,6 @@
 #include "PluginTool.h"
 
+#include "ToolProcess.h"
 #include "core/I18n.h"
 #include "Probe.h"
 #include "core/JsonPlugin.h"
@@ -21,154 +22,16 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextStream>
-#include <QUrl>
 
 #include <algorithm>
 #include <cstdio>
 #include <functional>
-#include <csignal>
 #include <optional>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
 
 namespace PluginTool {
-
-// ---------- the catalog ----------
-
-const Entry *Catalog::find(const QString &id) const
-{
-    for (const Entry &e : plugins) if (e.id == id) return &e;
-    return nullptr;
-}
-
-bool validId(const QString &id)
-{
-    static const QRegularExpression re(u"\\A[A-Za-z0-9][A-Za-z0-9_.+-]*/[A-Za-z0-9][A-Za-z0-9_.+-]*\\z"_s);
-    return re.match(id).hasMatch() && !id.contains(u".."_s);
-}
-
-bool validCommit(const QString &commit)
-{
-    // (SHA-1 ids only: a SHA-256 repository would need its own git init, and Solwind-plugins is SHA-1)
-    static const QRegularExpression re(u"\\A[0-9a-f]{40}\\z"_s);
-    return re.match(commit).hasMatch();
-}
-
-bool validRepository(const QString &url)
-{
-    static const QRegularExpression plain(u"\\A[A-Za-z0-9._~:/%+@-]+\\z"_s);
-    if (!plain.match(url).hasMatch()) return false;            // (no spaces, quotes, options, ext::...)
-    const QUrl u(url, QUrl::StrictMode);
-    if (!u.isValid() || !u.userInfo().isEmpty() || u.hasQuery() || u.hasFragment()) return false;
-    if (u.scheme() == u"https"_s) return !u.host().isEmpty() && u.path().size() > 1;
-    if (u.scheme() == u"file"_s) return u.host().isEmpty() && u.path().startsWith(u'/') && u.path().size() > 1;
-    return false;
-}
-
-namespace {
-bool stringList(const QJsonValue &v, QStringList *out, const std::function<bool(const QString &)> &ok)
-{
-    if (!v.isArray()) return false;
-    for (const QJsonValue &x : v.toArray()) {
-        if (!x.isString() || !ok(x.toString())) return false;
-        *out << x.toString();
-    }
-    return !out->isEmpty();
-}
-
-bool parseFits(const QJsonObject &o, Fits *f, QString *why)
-{
-    for (auto it = o.begin(); it != o.end(); ++it) {
-        const QString k = it.key();
-        bool ok = false;
-        if (k == u"programs"_s)
-            ok = stringList(*it, &f->programs, [](const QString &s) { return !s.isEmpty() && !s.contains(u'/'); });
-        else if (k == u"paths"_s)
-            ok = stringList(*it, &f->paths, [](const QString &s) { return s.startsWith(u"/sys/"_s) && !s.contains(u".."_s); });
-        else if (k == u"vendors"_s)
-            ok = stringList(*it, &f->vendors, [](const QString &s) { return !s.trimmed().isEmpty(); });
-        else if (k == u"leds"_s && it->isArray()) {
-            ok = !it->toArray().isEmpty();
-            for (const QJsonValue &x : it->toArray()) {
-                const QJsonObject l = x.toObject();
-                const QString name = l.value(u"name"_s).toString(), driver = l.value(u"driver"_s).toString();
-                if (!x.isObject() || name.isEmpty() || name.contains(u'/') || (l.contains(u"driver"_s) && !l.value(u"driver"_s).isString())
-                    || l.size() > (l.contains(u"driver"_s) ? 2 : 1)) { ok = false; break; }
-                f->leds.append({ name, driver });
-            }
-        }
-        if (!ok) { *why = u"fits.%1 isn't valid"_s.arg(k); return false; }
-    }
-    return true;
-}
-} // namespace
-
-bool parseCatalog(const QByteArray &json, Catalog *out, QString *why)
-{
-    QJsonParseError e;
-    const QJsonDocument d = QJsonDocument::fromJson(json, &e);
-    if (e.error != QJsonParseError::NoError) { *why = e.errorString(); return false; }
-    const QJsonObject root = d.object();
-    if (root.value(u"version"_s) != QJsonValue(1)) { *why = u"not a version 1 catalog"_s; return false; }
-    Catalog c;
-    c.repository = root.value(u"repository"_s).toString();
-    if (!validRepository(c.repository)) { *why = u"the repository isn't an https:// address"_s; return false; }
-    if (!root.value(u"plugins"_s).isArray()) { *why = u"no plugin list"_s; return false; }
-    for (const QJsonValue &v : root.value(u"plugins"_s).toArray()) {
-        const QJsonObject o = v.toObject();
-        Entry en;
-        en.id = o.value(u"id"_s).toString();
-        en.kind = o.value(u"kind"_s).toString();
-        en.description = o.value(u"description"_s).toString();
-        en.tested = o.value(u"tested"_s).toString();
-        en.commit = o.value(u"commit"_s).toString();
-        auto bad = [&](const QString &what) { *why = u"%1: %2"_s.arg(en.id.isEmpty() ? u"a plugin"_s : en.id, what); return false; };
-        if (!v.isObject() || !validId(en.id)) return bad(u"not a plugin id"_s);
-        if (c.find(en.id)) return bad(u"listed twice"_s);
-        if (en.kind != u"fan"_s && en.kind != u"keyboard"_s) return bad(u"kind is fan or keyboard"_s);
-        if (!validCommit(en.commit)) return bad(u"the commit isn't a full commit id"_s);
-        if (en.description.trimmed().isEmpty()) return bad(u"no description"_s);
-        if (o.contains(u"fits"_s) && (!o.value(u"fits"_s).isObject() || !parseFits(o.value(u"fits"_s).toObject(), &en.fits, why)))
-            return bad(why->isEmpty() ? u"fits isn't an object"_s : *why);
-        c.plugins << en;
-    }
-    *out = c;
-    return true;
-}
-
-Fit fits(const Fits &f, const QString &sysRoot)
-{
-    if (f.empty()) return Fit::Unknown;
-    const QString sys = sysRoot + u"/sys"_s;
-    if (!f.programs.isEmpty()
-        && std::none_of(f.programs.begin(), f.programs.end(), [](const QString &p) { return !QStandardPaths::findExecutable(p).isEmpty(); }))
-        return Fit::No;
-    if (!f.paths.isEmpty()
-        && std::none_of(f.paths.begin(), f.paths.end(), [&](const QString &p) { return QFileInfo::exists(sysRoot + p); }))
-        return Fit::No;
-    if (!f.vendors.isEmpty()) {
-        QFile v(sys + u"/class/dmi/id/sys_vendor"_s);
-        const QString vendor = v.open(QIODevice::ReadOnly) ? QString::fromUtf8(v.readAll()).trimmed() : QString();
-        if (std::none_of(f.vendors.begin(), f.vendors.end(), [&](const QString &x) { return vendor.contains(x, Qt::CaseInsensitive); }))
-            return Fit::No;
-    }
-    if (!f.leds.isEmpty()) {
-        const QStringList lights = QDir(sys + u"/class/leds"_s).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System);
-        bool any = false;
-        for (const Fits::Led &l : f.leds) {
-            const QRegularExpression glob(QRegularExpression::wildcardToRegularExpression(l.name, QRegularExpression::NonPathWildcardConversion));
-            for (const QString &name : lights) {
-                if (!glob.match(name).hasMatch()) continue;
-                const QString driver = QFileInfo(QFileInfo(sys + u"/class/leds/"_s + name + u"/device/driver"_s).symLinkTarget()).fileName();
-                if (l.driver.isEmpty() || driver == l.driver) { any = true; break; }
-            }
-            if (any) break;
-        }
-        if (!any) return Fit::No;
-    }
-    return Fit::Yes;
-}
 
 QList<Installed> installed(const QString &pluginDir)
 {
@@ -226,7 +89,10 @@ private:
     int fail(const QString &msg) { err << msg << Qt::endl; return 1; }
     bool loadCatalog();
     bool notRoot();
-    int exec(const QString &program, const QStringList &args, const QString &dir, int timeoutMs);
+    int exec(const QString &program, const QStringList &args, const QString &dir, int timeoutMs)
+    {
+        return runLogged(program, args, dir, timeoutMs, log);
+    }
     QString tailOfLog() const;
     QString buildAndInstall(const QString &srcDir, const QString &id, const QString &kind, const QString &work,
                             QJsonObject record);
@@ -260,45 +126,6 @@ bool Runner::notRoot()
     if (::getuid() != 0) return true;
     err << t(u"Without sudo: plugins are installed into your own home folder"_s) << Qt::endl;
     return false;
-}
-
-// For git and cmake: nothing of your shell or your git configuration steers git (GIT_DIR and the like, url.*.insteadOf,
-// filter drivers, fsmonitor); never ask for a password (the repository is public); only https or a local path,
-// nothing that runs a command (ext::). (A proxy still works through http_proxy / https_proxy.)
-QProcessEnvironment toolEnvironment()
-{
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    for (const QString &k : env.keys()) if (k.startsWith(u"GIT_"_s)) env.remove(k);
-    env.insert(u"GIT_CONFIG_NOSYSTEM"_s, u"1"_s);
-    env.insert(u"GIT_CONFIG_GLOBAL"_s, u"/dev/null"_s);
-    env.insert(u"GIT_TERMINAL_PROMPT"_s, u"0"_s);
-    env.insert(u"GIT_ALLOW_PROTOCOL"_s, u"https:file"_s);
-    env.insert(u"LC_ALL"_s, u"C"_s);
-    return env;
-}
-
-// Runs a program, its output into the log; the exit code, -1 if it didn't start or took too long
-int Runner::exec(const QString &program, const QStringList &args, const QString &dir, int timeoutMs)
-{
-    QFile l(log);
-    if (l.open(QIODevice::Append)) l.write((u"$ "_s + program + u' ' + args.join(u' ') + u'\n').toUtf8());
-    l.close();
-    QProcess p;
-    p.setProcessEnvironment(toolEnvironment());
-    // A group of its own: on a time-out the whole build goes (make / ninja and the compilers), not only cmake
-    p.setChildProcessModifier([] { ::setpgid(0, 0); });
-    p.setWorkingDirectory(dir);
-    p.setProcessChannelMode(QProcess::MergedChannels);
-    p.setStandardOutputFile(log, QIODevice::Append);
-    p.setStandardInputFile(QProcess::nullDevice());
-    p.start(program, args);
-    if (!p.waitForStarted(10000)) return -1;
-    if (!p.waitForFinished(timeoutMs)) {
-        if (p.processId() > 0) ::kill(-pid_t(p.processId()), SIGKILL);
-        p.waitForFinished(5000);
-        return -1;
-    }
-    return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
 }
 
 QString Runner::tailOfLog() const

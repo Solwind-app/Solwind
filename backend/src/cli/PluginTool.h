@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Catalog.h"
+
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -12,37 +14,6 @@ class QTextStream;
 // that commit, only the plugin's folder (partial + sparse; the commit id is checked), CMake builds it against the
 // installed SDK, the file goes into ~/.local/share/solwind/plugins. solwindd never downloads or builds anything.
 namespace PluginTool {
-
-// When a plugin fits this machine (read only). Every key given must hold; within a key, any one entry is enough.
-struct Fits {
-    QStringList programs;                 // on PATH (NBFC: nbfc)
-    struct Led { QString name, driver; }; // /sys/class/leds/<name glob> whose device/driver is <driver> ("" = any)
-    QList<Led> leds;
-    QStringList paths;                    // exist (under /sys)
-    QStringList vendors;                  // in the DMI sys_vendor (any case)
-    bool empty() const { return programs.isEmpty() && leds.isEmpty() && paths.isEmpty() && vendors.isEmpty(); }
-};
-
-struct Entry {
-    QString id, kind, description, tested, commit;
-    Fits fits;
-};
-
-struct Catalog {
-    QString repository;                   // https:// (file:// in tests)
-    QList<Entry> plugins;
-    const Entry *find(const QString &id) const;
-};
-
-bool validId(const QString &id);          // <Brand>/<name>: letters, digits, _ . + -; neither part starts with . or -
-bool validCommit(const QString &commit);  // a full commit id: 40 lower-case hex digits
-bool validRepository(const QString &url); // https://host/path or file:///path, nothing that could run a command
-// Reads a catalog (version 1); false and why if anything in it is wrong (nothing of it is used then)
-bool parseCatalog(const QByteArray &json, Catalog *out, QString *why);
-
-// Does the plugin fit this machine? (`sysRoot`: "" = the real /sys, as SOLWIND_SYS)
-enum class Fit { Unknown, Yes, No };
-Fit fits(const Fits &f, const QString &sysRoot);
 
 // A plugin file in the plugin folder, with what solwind-plugin recorded when it installed it (<id>.json next to it)
 struct Installed {

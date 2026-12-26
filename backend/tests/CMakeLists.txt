@@ -20,7 +20,7 @@ foreach(t jscompat settings cmd reader sensors control fanstate alerts catalog j
     solwind_test(tst_${t})
     add_test(NAME ${t} COMMAND tst_${t})
 endforeach()
-target_sources(tst_catalog PRIVATE ../src/cli/PluginTool.cpp ../src/cli/Probe.cpp)
+target_sources(tst_catalog PRIVATE ${SOLWIND_PLUGIN_TOOL_SOURCES})
 solwind_test(tst_controlgolden)
 target_compile_definitions(tst_controlgolden PRIVATE CONTROL_PROBE="$<TARGET_FILE:control_probe>" DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
 add_dependencies(tst_controlgolden control_probe)
