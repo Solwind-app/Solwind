@@ -106,7 +106,7 @@ public:
     // A fan asked to be automatic that runs at another fan's speed: one mode file for all fans, and another one has a
     // speed (Fans.Fans "linked"; as of the last read)
     bool linked(int fan) const { return m_linked.value(fan, false); }
-    int minPercent() const { return m_spec.minPercent; }   // no lower speed is written (Fans.Fans "min")
+    int minPercent(int fan) const { return m_lowest.value(fan); }   // no lower speed is written (Fans.Fans "min")
 
     QString id() const override { return m_id; }
     Trust trust() const override;
@@ -151,6 +151,8 @@ private:
     QList<Fan> m_fans;
     QList<int> m_pct;                      // what was asked, per fan: -1 automatic
     QList<bool> m_linked;                  // (linked(), per fan)
+    QList<int> m_lowest;                   // (minPercent(), per fan)
+    std::optional<qint64> m_speedAt;       // when a speed was last given to the driver or the fan helper
     QList<FanDriver::Mode> m_mode;         // per fan, as last read or written
     double m_temp = std::numeric_limits<double>::quiet_NaN();
     bool m_writable = false, m_nbfc = false, m_up = false;

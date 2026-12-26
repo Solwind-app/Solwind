@@ -66,7 +66,7 @@ bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream
                                         rpm ? u", %1 RPM"_s.arg(*rpm)
                                             : s.fans[i].rpm.isEmpty() ? t(u" (no \"rpm\" file: a fan that doesn't turn isn't noticed)"_s) : u", RPM ?"_s) << Qt::endl;
     }
-    out << t(u"  lowest speed written: %1 % = %2 of %3"_s).arg(s.minPercent).arg(d.valueOf(0, 0)).arg(s.pwmMax) << Qt::endl;
+    out << t(u"  lowest speed written: %1 % = %2 of %3"_s).arg(s.minPercent).arg(d.valueOf(0, 0).value_or(-1)).arg(s.pwmMax) << Qt::endl;
     const auto trust = s.trustHere(paths);
     out << t(u"  trust here: %1"_s).arg(trust == JsonFanSpec::Trust::WriteTested ? u"writeTested"_s
                                         : trust == JsonFanSpec::Trust::Untested ? u"untested"_s : u"readOnly"_s) << Qt::endl;

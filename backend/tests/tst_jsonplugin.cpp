@@ -10,10 +10,14 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QSignalSpy>
+#include <QProcess>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <memory>
+
+#include <sys/inotify.h>
+#include <unistd.h>
 
 using namespace Qt::StringLiterals;
 
@@ -41,6 +45,65 @@ const QByteArray perFan = R"({
     "minPercent": 0, "temperature": "temp1_input"
   }
 })";
+// A target in RPM, 0 = automatic, no mode file (lenovo-wmi-other)
+const QByteArray rpmFan = R"({
+  "solwind": 1, "id": "Test/rpm", "kind": "fan", "version": "1.0.0",
+  "fan": {
+    "trust": "writeTested", "testedBoards": ["8BBD"], "hwmon": { "name": "lenovo_wmi_other" },
+    "zeroIsAutomatic": true,
+    "fans": [ { "name": "Fan 1", "pwm": "fan1_target", "rpm": "fan1_input" }, { "name": "Fan 2", "pwm": "fan2_target" } ],
+    "minPercent": 0
+  }
+})";
+// A boost over the firmware's own speed (alienware-wmi)
+const QByteArray boostFan = R"({
+  "solwind": 1, "id": "Test/boost", "kind": "fan", "version": "1.0.0",
+  "fan": {
+    "trust": "writeTested", "testedBoards": ["8BBD"], "hwmon": { "name": "alienware_wmi" },
+    "zeroIsAutomatic": true,
+    "fans": [ { "name": "Fan 1", "pwm": "fan1_boost", "rpm": "fan1_input" }, { "name": "Fan 2", "pwm": "fan2_boost" } ],
+    "minPercent": 0
+  }
+})";
+// The firmware's own curve, every point at one speed (asus-wmi)
+const QByteArray curveFan = R"({
+  "solwind": 1, "id": "Test/curve", "kind": "fan", "version": "1.0.0",
+  "fan": {
+    "trust": "writeTested", "testedBoards": ["8BBD"], "hwmon": { "name": "asus_custom_fan_curve" },
+    "mode": { "file": "pwm{n}_enable", "manual": 1, "auto": 2, "reset": 3 },
+    "fans": [ { "name": "CPU Fan", "pwm": "pwm1_auto_point{p}_pwm" }, { "name": "GPU Fan", "pwm": "pwm2_auto_point{p}_pwm" } ],
+    "minPercent": 20, "firmwareTakesOver": true
+  }
+})";
+
+// The files of a folder in the order they were written (closed after writing)
+class WriteOrder
+{
+public:
+    explicit WriteOrder(const QString &dir) : m_fd(inotify_init1(IN_NONBLOCK | IN_CLOEXEC))
+    {
+        // (IN_OPEN too: two equal events in a row would become one)
+        inotify_add_watch(m_fd, QFile::encodeName(dir).constData(), IN_CLOSE_WRITE | IN_OPEN);
+    }
+    ~WriteOrder() { ::close(m_fd); }
+    WriteOrder(const WriteOrder &) = delete;
+    WriteOrder &operator=(const WriteOrder &) = delete;
+    QStringList take()
+    {
+        QStringList out;
+        alignas(inotify_event) char buf[65536];
+        for (ssize_t n; (n = ::read(m_fd, buf, sizeof buf)) > 0;)
+            for (char *p = buf; p < buf + n;) {
+                const auto *e = reinterpret_cast<const inotify_event *>(p);
+                if (e->mask & IN_CLOSE_WRITE) out << QString::fromUtf8(e->name);
+                p += sizeof(inotify_event) + e->len;
+            }
+        return out;
+    }
+
+private:
+    int m_fd;
+};
 }
 
 class TstJsonPlugin : public QObject
@@ -104,6 +167,30 @@ class TstJsonPlugin : public QObject
         auto j = JsonPlugin::parse(json, id, &why);
         return j ? u"accepted"_s : why;
     }
+    // The other drivers' files, as their kernel sources make them
+    void lenovo()
+    {
+        world("lenovo_wmi_other");
+        const std::pair<const char *, const char *> files[] = { { "fan1_target", "0" }, { "fan1_min", "1600" }, { "fan1_max", "5200" },
+            { "fan1_input", "2600" }, { "fan2_target", "0" }, { "fan2_min", "1500" }, { "fan2_max", "4800" } };
+        for (const auto &[f, v] : files) put(hw + u'/' + QLatin1String(f), v);
+    }
+    void asus()
+    {
+        world("asus_custom_fan_curve");
+        for (const char *f : { "pwm1", "pwm2" }) QVERIFY(QFile::remove(hw + u'/' + QLatin1String(f)));
+        for (int n = 1; n <= 2; ++n)
+            for (int k = 1; k <= 8; ++k) {
+                put(hw + u"/pwm%1_auto_point%2_pwm"_s.arg(n).arg(k), QByteArray::number(20 * k));
+                put(hw + u"/pwm%1_auto_point%2_temp"_s.arg(n).arg(k), QByteArray::number(30 + 8 * k));
+            }
+    }
+    static QStringList points(int fan)
+    {
+        QStringList out;
+        for (int k = 1; k <= 8; ++k) out << u"pwm%1_auto_point%2_pwm"_s.arg(fan).arg(k);
+        return out;
+    }
 
 private slots:
     // ---------- what a file must say ----------
@@ -121,7 +208,7 @@ private slots:
         QCOMPARE(refused(path, u"Test/shared"_s), u"fan.fans.pwm: \"../../../dmi/id/x\" is not a plain file name"_s);
         QByteArray notFan = sharedFan;
         notFan.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"power1_cap\"");
-        QCOMPARE(refused(notFan, u"Test/shared"_s), u"fan.fans: \"power1_cap\" is not a speed file (pwm<N> or fan<N>_target)"_s);
+        QCOMPARE(refused(notFan, u"Test/shared"_s), u"fan.fans: \"power1_cap\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s);
         QByteArray twice = sharedFan;
         twice.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm1\"");
         QCOMPARE(refused(twice, u"Test/shared"_s), u"fan.fans: \"pwm1\" is given to two fans"_s);
@@ -133,7 +220,7 @@ private slots:
         QCOMPARE(refused(noTrust, u"Test/shared"_s), u"fan: \"trust\" is missing"_s);
         QByteArray modeAsSpeed = sharedFan;
         modeAsSpeed.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm1_enable\"");
-        QCOMPARE(refused(modeAsSpeed, u"Test/shared"_s), u"fan.fans: \"pwm1_enable\" is not a speed file (pwm<N> or fan<N>_target)"_s);
+        QCOMPARE(refused(modeAsSpeed, u"Test/shared"_s), u"fan.fans: \"pwm1_enable\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s);
         // writeTested says on which boards; only writeTested does
         QByteArray noBoards = sharedFan;
         noBoards.replace(" \"testedBoards\": [\"8BBD\", \"8A44\"],", "");
@@ -544,6 +631,216 @@ private slots:
         QCOMPARE(p->handBackCommand().size(), 6);
         QCOMPARE(p->trust(), FanPlugin::Trust::Untested);           // (the core decides it may write: FanController)
     }
+    // ---------- fans without a pwm<N> ----------
+    // A target in RPM: per cent of the driver's top speed, never outside what the driver takes; 0 is only "automatic"
+    void rpmTarget()
+    {
+        lenovo();
+        put(hw + u"/fan1_target"_s, "3000");                      // (left by a solwindd that died)
+        load(rpmFan, u"Test/rpm"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        QCOMPARE(file(u"fan1_target"_s), 0);
+        QVERIFY(p->fans()[0].autoControl && p->fans()[1].autoControl);
+        QCOMPARE(p->fans()[0].current, 50.0);                      // its RPM of the top one: the target doesn't say it
+        QCOMPARE(jf->minPercent(0), 30);                           // 1600 of 5200
+        QCOMPARE(jf->minPercent(1), 31);
+        percent(0, 60);
+        jf->readNow();
+        QCOMPARE(file(u"fan1_target"_s), 3120);
+        QCOMPARE(file(u"fan2_target"_s), 0);
+        QVERIFY(!p->fans()[0].autoControl && p->fans()[1].autoControl);
+        QCOMPARE(p->fans()[0].target, 60.0);
+        QVERIFY(!jf->linked(1));
+        percent(0, 0);                                             // the slowest it takes, not automatic
+        QCOMPARE(file(u"fan1_target"_s), 1600);
+        percent(1, 100);
+        QCOMPARE(file(u"fan2_target"_s), 4800);
+        jf->readNow();
+        QCOMPARE(p->fans()[1].current, 100.0);                     // (no rpm file: what was asked)
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->setAuto(0, dn); }), QString());
+        QCOMPARE(file(u"fan1_target"_s), 0);
+        QCOMPARE(file(u"fan2_target"_s), 4800);
+        const QStringList cmd = p->handBackCommand();
+        QCOMPARE(QProcess::execute(cmd.first(), cmd.mid(1)), 0);
+        QCOMPARE(file(u"fan2_target"_s), 0);
+        // A top speed the driver doesn't tell: nothing is guessed, and the fan doesn't stay at the speed before
+        percent(0, 60);
+        put(hw + u"/fan1_max"_s, "x");
+        percent(0, 80, u"fan1_min / fan1_max don't say which speeds this fan takes"_s);
+        QCOMPARE(file(u"fan1_target"_s), 0);
+        // The file is missing: not this plugin's driver
+        QVERIFY(QFile::remove(hw + u"/fan1_max"_s));
+        QVERIFY(FanDriver::find(spec->fanSpec(), host->paths()).isEmpty());
+    }
+    // A boost: added to the firmware's speed, so 0 % is only as slow as automatic - and still not the file's 0
+    void boost()
+    {
+        world("alienware_wmi");
+        for (const char *f : { "fan1_boost", "fan2_boost" }) put(hw + u'/' + QLatin1String(f), "0");
+        put(hw + u"/fan1_input"_s, "0");
+        put(hw + u"/fan1_max"_s, "5000");
+        load(boostFan, u"Test/boost"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 7'000'000;
+        jf->now = [&] { return t; };
+        QCOMPARE(jf->minPercent(0), 0);
+        percent(0, 0);
+        QCOMPARE(file(u"fan1_boost"_s), 1);
+        jf->readNow();
+        QVERIFY(!p->fans()[0].autoControl);
+        percent(1, 100);
+        QCOMPARE(file(u"fan2_boost"_s), 255);
+        percent(0, 60);
+        QCOMPARE(file(u"fan1_boost"_s), 153);
+        put(hw + u"/fan1_input"_s, "4000");
+        jf->readNow();
+        QCOMPARE(p->fans()[0].current, 80.0);                      // how fast it runs, not the boost
+        // it stands still at a boost of half and more: handed back, the other one stays
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        put(hw + u"/fan1_input"_s, "0");
+        for (int s = 0; s < 4; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(file(u"fan1_boost"_s), 0);
+        QCOMPARE(file(u"fan2_boost"_s), 255);
+    }
+    // The firmware's own curve: every point first, then the switch that applies them; back with the driver's reset
+    void firmwareCurve()
+    {
+        asus();
+        load(curveFan, u"Test/curve"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 4'000'000;
+        jf->now = [&] { return t; };
+        // (asus-wmi reads 1 or 2, never the 3 that was written)
+        const auto shown = [&] {
+            for (const QString &f : { u"pwm1_enable"_s, u"pwm2_enable"_s }) if (file(f) == 3) put(hw + u'/' + f, "2");
+        };
+        shown();
+        jf->readNow();
+        WriteOrder w(hw);
+        percent(0, 60);
+        QCOMPARE(w.take(), points(1) << u"pwm1_enable"_s);
+        for (const QString &f : points(1)) QCOMPARE(file(f), 153);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(file(u"pwm1_auto_point1_temp"_s), 38);            // the temperatures stay
+        QCOMPARE(file(u"pwm2_auto_point1_pwm"_s), 20);
+        QCOMPARE(file(u"pwm2_enable"_s), 2);
+        jf->readNow();
+        QVERIFY(!p->fans()[0].autoControl && p->fans()[1].autoControl);
+        QCOMPARE(p->fans()[0].current, 60.0);
+        QCOMPARE(p->fans()[1].current, 0.0);                       // (a curve's first point isn't the fan's speed)
+        // A new speed needs the switch again: the driver only keeps the points until then
+        percent(0, 10);
+        QCOMPARE(w.take(), points(1) << u"pwm1_enable"_s);
+        QCOMPARE(file(u"pwm1_auto_point8_pwm"_s), 51);             // minPercent 20
+        // Back: the factory curve is read (3), applied (1), and left to the firmware (3)
+        percent(1, 70);
+        w.take();
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->setAuto(0, dn); }), QString());
+        // (asus-wmi's automatic takes the other fan along: that one is written again after it)
+        QCOMPARE(w.take(), (QStringList{ u"pwm1_enable"_s, u"pwm1_enable"_s, u"pwm1_enable"_s } << points(2) << u"pwm2_enable"_s));
+        QCOMPARE(file(u"pwm1_enable"_s), 3);
+        QCOMPARE(file(u"pwm2_enable"_s), 1);
+        // A fan that is back already isn't written again with the other one's next speed
+        shown();
+        jf->readNow();
+        w.take();
+        percent(1, 80);
+        QCOMPARE(w.take(), points(2) << u"pwm2_enable"_s);
+        // The same without this process
+        const QStringList cmd = p->handBackCommand();
+        QCOMPARE(cmd.mid(4), (QStringList{ hw + u"/pwm1_enable"_s, hw + u"/pwm2_enable"_s }));
+        w.take();
+        QCOMPARE(QProcess::execute(cmd.first(), cmd.mid(1)), 0);
+        QCOMPARE(w.take(), (QStringList{ u"pwm1_enable"_s, u"pwm1_enable"_s, u"pwm1_enable"_s,
+                                         u"pwm2_enable"_s, u"pwm2_enable"_s, u"pwm2_enable"_s }));
+        QCOMPARE(file(u"pwm2_enable"_s), 3);
+    }
+    // A point that can't be written: the curve before may still run, so the fan goes back
+    void curveHalfWritten()
+    {
+        asus();
+        load(curveFan, u"Test/curve"_s);
+        percent(0, 60);
+        const QString fifth = hw + u"/pwm1_auto_point5_pwm"_s;
+        QVERIFY(QFile::remove(fifth));
+        QVERIFY(QDir().mkpath(fifth));                             // (opening it for writing fails)
+        QString error = wait([&](FanPlugin::Done dn) { p->setPercent(0, 80, dn); });
+        QVERIFY(!error.isEmpty() && error != u"no answer"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 3);
+    }
+    // A hand-back that failed: what the switch says then ("automatic", with the last curve still running) isn't believed
+    void curveHandBackFails()
+    {
+        asus();
+        load(curveFan, u"Test/curve"_s);
+        percent(0, 60);
+        const QString mode = hw + u"/pwm1_enable"_s;
+        QVERIFY(QFile::remove(mode) && QDir().mkpath(mode));       // (opening it for writing fails)
+        const QString error = wait([&](FanPlugin::Done dn) { p->setAuto(0, dn); });
+        QVERIFY(!error.isEmpty() && error != u"no answer"_s);
+        QVERIFY(QDir().rmdir(mode));
+        put(mode, "2");
+        static_cast<JsonFan *>(p.get())->readNow();
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->setAuto(0, dn); }), QString());
+        QCOMPARE(file(u"pwm1_enable"_s), 3);
+    }
+    // Left by a solwindd that died between the points and the switch: the driver says "automatic" then, and the last
+    // curve still runs. "Automatic" is no proof here: always handed back
+    void curveLeftBehind()
+    {
+        asus();
+        for (const QString &f : points(1)) put(hw + u'/' + f, "60");
+        load(curveFan, u"Test/curve"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 3);
+        QCOMPARE(file(u"pwm2_enable"_s), 3);
+    }
+    // While a speed is being written the driver says "automatic" for a moment (and a speed the fan helper holds for up to
+    // a second isn't there yet): not taken for the firmware
+    void justWrittenIsNoTakeover()
+    {
+        asus();
+        load(curveFan, u"Test/curve"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 6'000'000;
+        jf->now = [&] { return t; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 60);
+        put(hw + u"/pwm1_enable"_s, "2");
+        t += 1500;
+        jf->readNow();
+        QCOMPARE(back.count(), 0);
+        t += 1500;
+        jf->readNow();
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(back[0][0].toInt(), 0);
+    }
+    void newWaysRefusals()
+    {
+        const auto with = [](QByteArray json, const char *a, const char *b) {
+            if (!json.contains(a)) qFatal("not in the file: %s", a);
+            return json.replace(a, b);
+        };
+        const QString rpm = u"Test/rpm"_s, curve = u"Test/curve"_s;
+        QCOMPARE(refused(with(rpmFan, "\"zeroIsAutomatic\": true,", ""), rpm), u"fan: \"mode\" is missing"_s);
+        QCOMPARE(refused(with(rpmFan, "\"zeroIsAutomatic\": true,", R"("zeroIsAutomatic": true, "mode": { "file": "pwm1_enable", "manual": 1, "auto": 2 },)"), rpm),
+                 u"fan: either \"mode\" or \"zeroIsAutomatic\" says how the fans go back to automatic, not both"_s);
+        // On pwm<N> 0 is a fan that stands still
+        QCOMPARE(refused(with(perFan, R"("mode": { "file": "pwm{n}_enable", "manual": 1, "auto": 2 })", "\"zeroIsAutomatic\": true"), u"Test/perfan"_s),
+                 u"fan: \"zeroIsAutomatic\" only goes with fan<N>_target and fan<N>_boost"_s);
+        QCOMPARE(refused(with(rpmFan, "\"fan2_target\"", "\"fan2_boost\""), rpm), u"fan.fans: \"fan2_boost\" is another kind of speed file than \"fan1_target\""_s);
+        QCOMPARE(refused(with(rpmFan, "\"minPercent\"", "\"pwmMax\": 255, \"minPercent\""), rpm),
+                 u"fan: \"pwmMax\" doesn't go with fan<N>_target (the driver's fan<N>_max is its top value)"_s);
+        // A curve written over must come back; other files have none
+        QCOMPARE(refused(with(curveFan, ", \"reset\": 3", ""), curve),
+                 u"fan.mode: \"reset\" is missing (the value that brings the firmware's own curve back)"_s);
+        QCOMPARE(refused(with(perFan, "\"auto\": 2", "\"auto\": 2, \"reset\": 3"), u"Test/perfan"_s),
+                 u"fan.mode: \"reset\" only goes with pwm<N>_auto_point{p}_pwm"_s);
+        QCOMPARE(refused(with(curveFan, "\"reset\": 3", "\"reset\": 1"), curve), u"fan.mode: \"manual\" and \"reset\" must differ"_s);
+        QCOMPARE(refused(with(curveFan, "\"pwm1_auto_point{p}_pwm\"", "\"pwm1_auto_point1_pwm\""), curve),
+                 u"fan.fans: \"pwm1_auto_point1_pwm\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s);
+    }
+
     // An untested plugin leaves a manual mode alone at start (it may be another program's)
     void untestedLeavesManualAlone()
     {

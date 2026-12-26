@@ -50,12 +50,65 @@ std::optional<JsonPluginFile> JsonPluginFile::parse(const QByteArray &json, cons
     return m;
 }
 
+namespace {
+// Only the hwmon fan files (Documentation/ABI/testing/sysfs-class-hwmon) and alienware-wmi's fan<N>_boost, nothing else
+std::optional<JsonFanSpec::Speed> speedOf(const QString &file)
+{
+    using Speed = JsonFanSpec::Speed;
+    static const QRegularExpression pwm(u"\\Apwm[1-9][0-9]?\\z"_s), target(u"\\Afan[1-9][0-9]?_target\\z"_s),
+        boost(u"\\Afan[1-9][0-9]?_boost\\z"_s), curve(u"\\Apwm[1-9][0-9]?_auto_point\\{p\\}_pwm\\z"_s);
+    if (pwm.match(file).hasMatch()) return Speed::Pwm;
+    if (target.match(file).hasMatch()) return Speed::Target;
+    if (boost.match(file).hasMatch()) return Speed::Boost;
+    if (curve.match(file).hasMatch()) return Speed::Curve;
+    return std::nullopt;
+}
+
+// How the fans go back to automatic: "mode" or "zeroIsAutomatic"
+void readMode(Reader &r, const QJsonObject &f, JsonFanSpec &s)
+{
+    s.zeroIsAutomatic = r.boolean(f, u"zeroIsAutomatic"_s, u"fan"_s, false);
+    if (s.zeroIsAutomatic) {
+        s.autoValue = 0;
+        if (f.contains(u"mode"_s)) r.fail(u"fan: either \"mode\" or \"zeroIsAutomatic\" says how the fans go back to automatic, not both"_s);
+        return;
+    }
+    const QString w = u"fan.mode"_s;
+    const QJsonObject mode = r.object(f, u"mode"_s, u"fan"_s, true);
+    r.only(mode, { u"file"_s, u"manual"_s, u"auto"_s, u"reset"_s }, w);
+    s.modeFile = r.file(r.str(mode, u"file"_s, w, true), u"fan.mode.file"_s, true);
+    static const QRegularExpression modeRe(u"^pwm([1-9][0-9]?|\\{n\\})_enable$"_s);
+    if (r.ok && !modeRe.match(s.modeFile).hasMatch()) r.fail(u"fan.mode: \"file\" must be pwm<N>_enable or pwm{n}_enable"_s);
+    s.manual = r.integer(mode, u"manual"_s, w, 0, 9, std::nullopt);
+    s.autoValue = r.integer(mode, u"auto"_s, w, 0, 9, std::nullopt);
+    if (r.ok && s.manual == s.autoValue) r.fail(u"fan.mode: \"manual\" and \"auto\" must differ"_s);
+    if (mode.contains(u"reset"_s)) s.reset = r.integer(mode, u"reset"_s, w, 0, 9, std::nullopt);
+    if (r.ok && s.reset == s.manual) r.fail(u"fan.mode: \"manual\" and \"reset\" must differ"_s);
+}
+
+// What only goes with some kinds of speed files. (Each is a way to leave a fan at a speed nobody watches: 0 in pwm<N>
+// is a fan that stands still, and a curve written over would stay the firmware's own)
+void checkSpeedKind(Reader &r, const QJsonObject &f, const JsonFanSpec &s)
+{
+    using Speed = JsonFanSpec::Speed;
+    if (!r.ok) return;
+    if (s.zeroIsAutomatic && s.speed != Speed::Target && s.speed != Speed::Boost)
+        r.fail(u"fan: \"zeroIsAutomatic\" only goes with fan<N>_target and fan<N>_boost"_s);
+    else if (s.speed == Speed::Curve && !s.reset)
+        r.fail(u"fan.mode: \"reset\" is missing (the value that brings the firmware's own curve back)"_s);
+    else if (s.speed != Speed::Curve && s.reset)
+        r.fail(u"fan.mode: \"reset\" only goes with pwm<N>_auto_point{p}_pwm"_s);
+    else if (s.speed == Speed::Target && f.contains(u"pwmMax"_s))
+        r.fail(u"fan: \"pwmMax\" doesn't go with fan<N>_target (the driver's fan<N>_max is its top value)"_s);
+}
+} // namespace
+
 std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QString &pluginId, QString *error)
 {
     const QString w = u"fan"_s;
     const QJsonObject &f = part;
     Reader r{ error };
-    r.only(f, { u"trust"_s, u"match"_s, u"hwmon"_s, u"mode"_s, u"fans"_s, u"pwmMax"_s, u"minPercent"_s, u"temperature"_s,
+    r.only(f, { u"trust"_s, u"match"_s, u"hwmon"_s, u"mode"_s, u"zeroIsAutomatic"_s, u"fans"_s, u"pwmMax"_s, u"minPercent"_s, u"temperature"_s,
                 u"configId"_s, u"conflicts"_s, u"firmwareTakesOver"_s, u"testedBoards"_s }, w);
     JsonFanSpec s;
     const QString trust = r.str(f, u"trust"_s, w, true);
@@ -85,15 +138,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     if (r.ok && !hwmonRe.match(s.hwmonName).hasMatch())
         r.fail(u"fan.hwmon: \"name\" must be a hwmon driver name (letters, digits, _ and -)"_s);
     for (const QString &x : r.strings(hw, u"files"_s, u"fan.hwmon"_s)) s.hwmonFiles << r.file(x, u"fan.hwmon.files"_s);
-    const QJsonObject mode = r.object(f, u"mode"_s, w, true);
-    r.only(mode, { u"file"_s, u"manual"_s, u"auto"_s }, u"fan.mode"_s);
-    s.modeFile = r.file(r.str(mode, u"file"_s, u"fan.mode"_s, true), u"fan.mode.file"_s, true);
-    // Only the hwmon fan files (Documentation/hwmon/sysfs-interface), nothing else
-    static const QRegularExpression modeRe(u"^pwm([1-9][0-9]?|\\{n\\})_enable$"_s), speedRe(u"^(pwm[1-9][0-9]?|fan[1-9][0-9]?_target)$"_s);
-    if (r.ok && !modeRe.match(s.modeFile).hasMatch()) r.fail(u"fan.mode: \"file\" must be pwm<N>_enable or pwm{n}_enable"_s);
-    s.manual = r.integer(mode, u"manual"_s, u"fan.mode"_s, 0, 9, std::nullopt);
-    s.autoValue = r.integer(mode, u"auto"_s, u"fan.mode"_s, 0, 9, std::nullopt);
-    if (r.ok && s.manual == s.autoValue) r.fail(u"fan.mode: \"manual\" and \"auto\" must differ"_s);
+    readMode(r, f, s);
     const QJsonValue fans = f.value(u"fans"_s);
     if (r.ok && (!fans.isArray() || fans.toArray().isEmpty() || fans.toArray().size() > 8))
         r.fail(u"fan: \"fans\" must be a list of 1 to 8 fans"_s);
@@ -102,19 +147,25 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         const QJsonObject fo = x.toObject();
         if (!x.isObject()) { r.fail(u"fan.fans: every fan is an object"_s); break; }
         r.only(fo, { u"name"_s, u"pwm"_s, u"rpm"_s }, u"fan.fans"_s);
-        JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.file(r.str(fo, u"pwm"_s, u"fan.fans"_s, true), u"fan.fans.pwm"_s),
+        JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.str(fo, u"pwm"_s, u"fan.fans"_s, true),
                               r.str(fo, u"rpm"_s, u"fan.fans"_s, false) };
+        if (r.ok) r.file(QString(one.pwm).replace(u"{p}"_s, u"1"_s), u"fan.fans.pwm"_s);
         static const QRegularExpression rpmRe(u"^fan[1-9][0-9]?_input$"_s);
         if (r.ok && !one.rpm.isEmpty() && !rpmRe.match(one.rpm).hasMatch())
             r.fail(u"fan.fans: \"%1\" is not a fan speed file (fan<N>_input)"_s.arg(one.rpm));
-        if (r.ok && !speedRe.match(one.pwm).hasMatch())
-            r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N> or fan<N>_target)"_s.arg(one.pwm));
+        const auto speed = speedOf(one.pwm);
+        if (r.ok && !speed)
+            r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s.arg(one.pwm));
+        if (r.ok && !s.fans.isEmpty() && *speed != s.speed)
+            r.fail(u"fan.fans: \"%1\" is another kind of speed file than \"%2\""_s.arg(one.pwm, s.fans.first().pwm));
+        if (r.ok) s.speed = *speed;
         if (r.ok && (one.name.isEmpty() || one.name.size() > 32)) r.fail(u"fan.fans: a fan's \"name\" has 1 to 32 characters"_s);
         // (one speed file is one fan: two fans on it would also share one id)
         if (r.ok && std::any_of(s.fans.cbegin(), s.fans.cend(), [&](const JsonFanSpec::Fan &o) { return o.pwm == one.pwm; }))
             r.fail(u"fan.fans: \"%1\" is given to two fans"_s.arg(one.pwm));
         s.fans << one;
     }
+    checkSpeedKind(r, f, s);
     s.pwmMax = r.integer(f, u"pwmMax"_s, w, 1, 65535, 255);
     s.minPercent = r.integer(f, u"minPercent"_s, w, 0, 100, std::nullopt);
     s.temperature = r.str(f, u"temperature"_s, w, false, u"cpu"_s);

@@ -150,6 +150,7 @@ JsonFan::JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *
     m_pct = QList<int>(m_spec.fans.size(), -1);
     m_stillSince = QList<std::optional<qint64>>(m_spec.fans.size());
     m_stillReads = QList<int>(m_spec.fans.size(), 0);
+    m_lowest = QList<int>(m_spec.fans.size(), m_spec.minPercent);
     now = [] { return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); };
     m_mode = QList<FanDriver::Mode>(m_spec.fans.size(), FanDriver::Mode::Automatic);
     m_timer.setInterval(5000);
@@ -232,8 +233,10 @@ void JsonFan::poll()
 
     // The firmware took fans back by itself (only if the file says it does that on purpose): left to it. Only from a
     // mode file read well that says "auto": a failed read or another mode (full speed) isn't taken for it.
+    // Not right after a speed: the fan helper may hold it for up to a second, and a curve reads "auto" while it is written.
     QList<int> takenBack;
-    if (m_spec.firmwareTakesOver && modesRead)
+    const bool settled = !m_speedAt || now() - *m_speedAt >= 2000;
+    if (m_spec.firmwareTakesOver && modesRead && settled)
         for (int i = 0; i < m_pct.size(); ++i) if (m_pct[i] >= 0 && m_mode[i] == Mode::Automatic) takenBack << i;
     for (int i : takenBack) m_pct[i] = -1;
 
@@ -242,11 +245,13 @@ void JsonFan::poll()
     for (int i = 0; i < fans.size(); ++i) {
         Fan &f = fans[i];
         f.temp = m_temp;
-        f.current = up ? m_drv.speed(i).value_or(0) : 0;
         // What the driver really does; with one mode file, a fan asked to be automatic next to one with a speed runs
         // with that one (it counts as handed back)
         const bool linked = manual(i) && m_pct[i] < 0 && run[i] >= 0;
         f.autoControl = !manual(i) || linked;
+        // (a driver that doesn't tell how fast it runs: what was asked, 0 on automatic)
+        f.current = up ? m_drv.speed(i).value_or(manual(i) ? std::max(run[i], 0) : 0) : 0;
+        m_lowest[i] = m_drv.lowestPercent(i);
         if (m_linked.size() != fans.size()) m_linked = QList<bool>(fans.size(), false);
         m_linked[i] = linked;
         f.target = f.autoControl ? f.current : m_pct[i];
@@ -315,7 +320,7 @@ QList<int> JsonFan::notTurning()
     const qint64 t = now();
     for (int i = 0; i < m_pct.size(); ++i) {
         // (the speed file says it too: a command that didn't get there yet isn't the fan's fault)
-        const bool still = manual(i) && run[i] >= 50 && m_fans[i].current >= 50 && m_drv.rpm(i) == 0;
+        const bool still = manual(i) && run[i] >= 50 && m_drv.written(i).value_or(0) >= 50 && m_drv.rpm(i) == 0;
         if (!still) { m_stillSince[i].reset(); m_stillReads[i] = 0; continue; }
         if (!m_stillSince[i] || t < *m_stillSince[i]) { m_stillSince[i] = t; m_stillReads[i] = 0; }
         ++m_stillReads[i];
@@ -379,6 +384,7 @@ void JsonFan::setPercent(int fan, int pct, Done done)
 {
     if (fan < 0 || fan >= m_pct.size()) { finish(done, m_host.t(u"No such fan"_s)); return; }
     if (!m_helperSha.isEmpty()) { helperChange(fan, std::clamp(pct, 0, 100), done); return; }
+    m_speedAt = now();
     change([&] { m_pct[fan] = std::clamp(pct, 0, 100); }, done);
 }
 
@@ -439,6 +445,7 @@ void JsonFan::helperChange(int fan, int pct, const Done &done)
         }
         if (fan < 0) m_pct.fill(pct);
         else m_pct[fan] = pct;
+        if (pct >= 0) m_speedAt = now();
         finish(done, QString());
     };
     if (pct >= 0) m_helper->set(fan, m_spec.fans[fan].pwm, pct, answered);

@@ -1,5 +1,5 @@
 // SAFETY: only plain file names from the spec, inside the folder of the hwmon driver it names; only whole numbers:
-// the spec's manual/auto values and speeds clamped to [minPercent, 100] % of pwmMax.
+// the spec's manual/auto/reset values and speeds clamped to range(), which has no value that means automatic.
 #include "FanDriver.h"
 
 #include "plugins/Sysfs.h"
@@ -9,8 +9,17 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace Qt::StringLiterals;
+
+using Speed = JsonFanSpec::Speed;
+
+namespace {
+QString point(const QString &speedFile, int n) { return QString(speedFile).replace(u"{p}"_s, QString::number(n)); }
+// fan<N>_min / fan<N>_max of a fan<N>_target or fan<N>_input
+QString limitFile(const QString &fanFile, const QString &which) { return fanFile.section(u'_', 0, 0) + which; }
+}
 
 FanDriver::FanDriver(JsonFanSpec spec, Paths paths) : m_spec(std::move(spec)), m_paths(std::move(paths))
 {
@@ -27,7 +36,11 @@ QString FanDriver::find(const JsonFanSpec &spec, const Paths &paths)
 QStringList FanDriver::needs(const JsonFanSpec &spec)
 {
     QStringList files = spec.hwmonFiles;
-    for (int i = 0; i < spec.fans.size(); ++i) files << spec.fans[i].pwm << spec.modeOf(i);
+    for (int i = 0; i < spec.fans.size(); ++i) {
+        const QString &f = spec.fans[i].pwm;
+        files << point(f, 1) << spec.modeOf(i);
+        if (spec.speed == Speed::Target) files << limitFile(f, u"_min"_s) << limitFile(f, u"_max"_s);
+    }
     files.removeDuplicates();
     return files;
 }
@@ -56,7 +69,8 @@ QList<FanDriver::Mode> FanDriver::modes() const
         // (no read permission for anyone is how sysfs shows a write-only file: root can't read it either)
         if (!v) return QFile::permissions(m_dir + u'/' + file) & (QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther)
                        ? Mode::Unknown : Mode::Untold;
-        return *v == m_spec.manual ? Mode::Manual : *v == m_spec.autoValue ? Mode::Automatic : Mode::Other;
+        if (*v == m_spec.autoValue) return Mode::Automatic;
+        return m_spec.zeroIsAutomatic || *v == m_spec.manual ? Mode::Manual : Mode::Other;
     };
     if (m_spec.sharedMode()) return QList<Mode>(m_spec.fans.size(), read(m_spec.modeFile));
     QList<Mode> out;
@@ -64,10 +78,19 @@ QList<FanDriver::Mode> FanDriver::modes() const
     return out;
 }
 
+std::optional<double> FanDriver::written(int fan) const
+{
+    const auto v = sysfs::readInt(m_dir + u'/' + point(m_spec.fans[fan].pwm, 1));
+    const auto r = range(fan);
+    return v && r ? std::optional(std::clamp(double(*v) * 100.0 / r->high, 0.0, 100.0)) : std::nullopt;
+}
+
 std::optional<double> FanDriver::speed(int fan) const
 {
-    const auto v = sysfs::readInt(m_dir + u'/' + m_spec.fans[fan].pwm);
-    return v ? std::optional(std::clamp(double(*v) * 100.0 / m_spec.pwmMax, 0.0, 100.0)) : std::nullopt;
+    if (m_spec.speed == Speed::Pwm) return written(fan);
+    const auto now = rpm(fan);
+    const auto top = now ? sysfs::readInt(m_dir + u'/' + limitFile(m_spec.fans[fan].rpm, u"_max"_s)) : std::nullopt;
+    return top && *top > 0 ? std::optional(std::clamp(double(*now) * 100.0 / double(*top), 0.0, 100.0)) : std::nullopt;
 }
 
 std::optional<qint64> FanDriver::rpm(int fan) const
@@ -87,11 +110,40 @@ QList<int> FanDriver::runsAt(const QList<int> &pct) const
 
 // ---------- writing ----------
 
-int FanDriver::valueOf(int fan, int percent) const
+std::optional<FanDriver::Range> FanDriver::range(int fan) const
 {
-    Q_UNUSED(fan)
-    const int floor = int(std::ceil(m_spec.minPercent * m_spec.pwmMax / 100.0));
-    return std::clamp(int(std::lround(std::clamp(percent, 0, 100) * m_spec.pwmMax / 100.0)), floor, m_spec.pwmMax);
+    Range r{ 0, m_spec.pwmMax };
+    if (m_spec.speed == Speed::Target) {
+        const QString &f = m_spec.fans[fan].pwm;
+        const auto low = sysfs::readInt(m_dir + u'/' + limitFile(f, u"_min"_s)), high = sysfs::readInt(m_dir + u'/' + limitFile(f, u"_max"_s));
+        if (!low || !high || *low < 0 || *high < 1 || *low > *high || *high > 65535) return std::nullopt;
+        r = { int(*low), int(*high) };
+    }
+    r.low = std::max(r.low, int(std::ceil(m_spec.minPercent * r.high / 100.0)));
+    if (m_spec.zeroIsAutomatic) r.low = std::max(r.low, 1);
+    return r;
+}
+
+std::optional<int> FanDriver::valueOf(int fan, int percent) const
+{
+    const auto r = range(fan);
+    if (!r) return std::nullopt;
+    return std::clamp(int(std::lround(std::clamp(percent, 0, 100) * r->high / 100.0)), r->low, r->high);
+}
+
+int FanDriver::lowestPercent(int fan) const
+{
+    const auto r = range(fan);
+    return r ? std::max(m_spec.minPercent, int(qint64(r->low) * 100 / r->high)) : m_spec.minPercent;
+}
+
+QStringList FanDriver::speedFiles(int fan) const
+{
+    const QString &f = m_spec.fans[fan].pwm;
+    if (m_spec.speed != Speed::Curve) return { f };
+    QStringList out;
+    for (int n = 1; n <= 32 && QFileInfo::exists(m_dir + u'/' + point(f, n)); ++n) out << point(f, n);
+    return out;
 }
 
 QStringList FanDriver::modeFiles() const
@@ -105,7 +157,7 @@ QStringList FanDriver::modeFiles() const
 QStringList FanDriver::writeFiles() const
 {
     QStringList out = modeFiles();
-    for (const JsonFanSpec::Fan &f : m_spec.fans) out << f.pwm;
+    for (int i = 0; i < m_spec.fans.size(); ++i) out << speedFiles(i);
     out.removeDuplicates();
     return out;
 }
@@ -115,7 +167,7 @@ bool FanDriver::put(const QString &file, int value, QString *error) const
     return sysfs::write(m_dir + u'/' + file, QByteArray::number(value), error);
 }
 
-FanDriver::Problem FanDriver::apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error) const
+FanDriver::Problem FanDriver::apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error)
 {
     // Never into a folder that isn't this driver's any more (a reload gave its hwmon number to another one)
     if (!sameDriver()) return Problem::NotThere;
@@ -124,13 +176,16 @@ FanDriver::Problem FanDriver::apply(const QList<int> &pct, QList<Mode> &mode, bo
     if (anySpeed && nbfc) return Problem::Nbfc;
     if (!writable) return Problem::NotWritable;
     const QList<int> run = runsAt(pct);
+    const bool again = std::exchange(m_failed, true);
+    // The fans that go back first: asus-wmi's automatic takes the other fans back too, they are written after it then
     for (const QList<int> &fans : groups()) {
-        const int first = fans.first();
         // (one mode file for all: automatic is written whatever it says)
-        const bool done = run[first] >= 0 ? drive(fans, run, mode, error)
-            : (!m_spec.sharedMode() && mode[first] == Mode::Automatic) || release(fans, mode, error);
-        if (!done) return Problem::WriteFailed;
+        const bool there = !again && !m_spec.sharedMode() && mode[fans.first()] == Mode::Automatic;
+        if (run[fans.first()] < 0 && !there && !release(fans, mode, error)) return Problem::WriteFailed;
     }
+    for (const QList<int> &fans : groups())
+        if (run[fans.first()] >= 0 && !drive(fans, run, mode, error)) return Problem::WriteFailed;
+    m_failed = false;
     return Problem::None;
 }
 
@@ -146,25 +201,55 @@ QList<QList<int>> FanDriver::groups() const
 
 bool FanDriver::release(const QList<int> &fans, QList<Mode> &mode, QString *error) const
 {
-    if (!put(m_spec.modeOf(fans.first()), m_spec.autoValue, error)) return false;
+    if (!putAutomatic(m_spec.modeOf(fans.first()), error)) return false;
     for (int i : fans) mode[i] = Mode::Automatic;
     return true;
 }
 
+// A curve written over: the factory one is read back (reset), given to the firmware (manual), and left to it (reset).
+// Not reset alone: on a laptop without a thermal policy asus-wmi's "automatic" writes nothing to the firmware (v7.2,
+// fan_curve_enable_store: fan_curve_write returns for a curve that isn't enabled), and the last curve would stay
+bool FanDriver::putAutomatic(const QString &modeFile, QString *error) const
+{
+    if (m_spec.reset && put(modeFile, *m_spec.reset, error) && put(modeFile, m_spec.manual, error) && put(modeFile, *m_spec.reset, error))
+        return true;
+    return put(modeFile, m_spec.autoValue, error);
+}
+
 bool FanDriver::drive(const QList<int> &fans, const QList<int> &run, QList<Mode> &mode, QString *error) const
 {
-    if (mode[fans.first()] != Mode::Manual) {
-        if (!put(m_spec.modeOf(fans.first()), m_spec.manual, error)) return false;
+    const QString modeFile = m_spec.modeOf(fans.first());
+    const auto switchOn = [&] {
+        if (!m_spec.zeroIsAutomatic && !put(modeFile, m_spec.manual, error)) return false;
         for (int i : fans) mode[i] = Mode::Manual;
-    }
-    for (int i : fans) {
-        if (put(m_spec.fans[i].pwm, valueOf(i, run[i]), error)) continue;
-        // Not left in manual mode at a speed nobody chose
-        QString ignored;
-        release(fans, mode, &ignored);
-        return false;
-    }
-    return true;
+        return true;
+    };
+    // (a curve's points count only once "manual" is written after them, each time)
+    const bool switchLast = m_spec.speed == Speed::Curve || m_spec.zeroIsAutomatic;
+    if (!switchLast && mode[fans.first()] != Mode::Manual && !switchOn()) return false;
+    const auto speeds = [&] {
+        for (int i : fans) {
+            const auto value = valueOf(i, run[i]);
+            if (!value) {
+                const QString &f = m_spec.fans[i].pwm;
+                *error = u"%1 / %2 don't say which speeds this fan takes"_s.arg(limitFile(f, u"_min"_s), limitFile(f, u"_max"_s));
+                return false;
+            }
+            for (const QString &f : speedFiles(i)) if (!put(f, *value, error)) return false;
+        }
+        return true;
+    };
+    if (speeds() && (!switchLast || switchOn())) return true;
+    // Not left in manual mode at a speed nobody chose
+    QString ignored;
+    release(fans, mode, &ignored);
+    return false;
+}
+
+// (a curve: its points wait for the switch under "automatic", and the curve before them may still run)
+bool FanDriver::provesAutomatic(std::optional<qint64> value) const
+{
+    return value == m_spec.autoValue && m_spec.speed != Speed::Curve;
 }
 
 QStringList FanDriver::handBack() const
@@ -172,7 +257,7 @@ QStringList FanDriver::handBack() const
     QStringList failed;
     for (const QString &f : modeFiles()) {
         QString why;
-        if (sysfs::readInt(m_dir + u'/' + f) != m_spec.autoValue && !put(f, m_spec.autoValue, &why)) failed << f + u": "_s + why;
+        if (!provesAutomatic(sysfs::readInt(m_dir + u'/' + f)) && !putAutomatic(f, &why)) failed << f + u": "_s + why;
     }
     return failed;
 }
@@ -183,8 +268,10 @@ QStringList FanDriver::handBackLeftManual() const
     if (!sameDriver()) return done;
     for (const QString &f : modeFiles()) {
         const auto v = sysfs::readInt(m_dir + u'/' + f);
+        // (a mode of neither kind isn't Solwind's: another program's, or the driver's full speed)
+        const bool other = v && !m_spec.zeroIsAutomatic && m_spec.speed != Speed::Curve && *v != m_spec.manual;
         QString e;
-        if ((!v || *v == m_spec.manual) && put(f, m_spec.autoValue, &e)) done << f;
+        if (!provesAutomatic(v) && !other && putAutomatic(f, &e)) done << f;
     }
     return done;
 }
@@ -192,8 +279,11 @@ QStringList FanDriver::handBackLeftManual() const
 QStringList FanDriver::handBackCommand() const
 {
     if (m_dir.isEmpty()) return {};
-    // (the value is a whole number 0-9 checked when the file was read; the files are plain names in the folder)
-    QStringList out{ u"sh"_s, u"-c"_s, u"for f; do echo %1 > \"$f\"; done"_s.arg(m_spec.autoValue), u"sh"_s };
+    // (the values are whole numbers 0-9 checked when the file was read; the files are plain names in the folder)
+    QString one = u"echo %1 > \"$f\""_s.arg(m_spec.autoValue);
+    if (m_spec.reset)                                     // (putAutomatic(), step by step)
+        one = u"{ echo %1 > \"$f\" && echo %2 > \"$f\" && echo %1 > \"$f\"; } || "_s.arg(*m_spec.reset).arg(m_spec.manual) + one;
+    QStringList out{ u"sh"_s, u"-c"_s, u"for f; do %1; done"_s.arg(one), u"sh"_s };
     for (const QString &f : modeFiles()) out << m_dir + u'/' + f;
     return out;
 }

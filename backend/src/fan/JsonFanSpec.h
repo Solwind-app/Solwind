@@ -30,23 +30,37 @@ struct JsonPluginFile {
 //   "hwmon": { "name": "<hwmon name>", "files": ["<file>", ...] } (the driver: the first hwmon with this name and files),
 //   "mode": { "file": "pwm1_enable" | "pwm{n}_enable", "manual": 1, "auto": 2 } ({n}: the fan's number, 1.. -
 //     one file per fan; without {n} one file for all fans, and a fan set to Auto next to others with a speed runs at
-//     the highest of them, never by itself: some firmwares stop it),
-//   "fans": [ { "name": "CPU Fan", "pwm": "pwm1", "rpm": "fan1_input" }, ... ] (1-8; "rpm" optional: the file with this
-//     fan's speed, then a fan that doesn't turn at a speed is handed back), "pwmMax": 255, "minPercent": <0-100> (required:
-//     a speed is never written below it), "temperature": "cpu" (coretemp / k10temp) | "<file in the hwmon folder>",
+//     the highest of them, never by itself: some firmwares stop it; "reset": with a curve, see Speed::Curve),
+//   "zeroIsAutomatic": true (instead of "mode", with fan<N>_target and fan<N>_boost: 0 in the speed file is automatic),
+//   "fans": [ { "name": "CPU Fan", "pwm": "pwm1", "rpm": "fan1_input" }, ... ] (1-8; "pwm": the speed file, see Speed;
+//     "rpm" optional: the file with this fan's speed, then a fan that doesn't turn at a speed is handed back),
+//   "pwmMax": 255 (the speed file's top value; not with fan<N>_target), "minPercent": <0-100> (required: a speed is
+//     never written below it), "temperature": "cpu" (coretemp / k10temp) | "<file in the hwmon folder>",
 //   "configId": "<text>" (fan settings are saved per it; "{board_name}" etc. are DMI fields; default the id),
 //   "conflicts": ["nbfc"] (refuses speeds while the NBFC service runs), "firmwareTakesOver": false (true: a mode file
 //     found on auto while Solwind set a speed means the firmware took the fans back - a power profile changed - and
 //     they are left to it, see FanPlugin::handedBack; false: written again) }
 struct JsonFanSpec {
     enum class Trust { ReadOnly, Untested, WriteTested };
+    // What the speed files are, told by their name; every fan of a plugin has the same kind
+    enum class Speed {
+        Pwm,                               // pwm<N>: 0 to pwmMax
+        Target,                            // fan<N>_target: RPM, from the driver's fan<N>_min to its fan<N>_max
+        Boost,                             // fan<N>_boost: 0 to pwmMax, added to the speed the firmware chose
+        // pwm<N>_auto_point{p}_pwm: the firmware's own curve, every point ({p}: 1, 2, ...) at the same speed. The points
+        // count once "manual" is written after them; "reset" is the value that also brings the factory curve back
+        Curve,
+    };
     Trust trust = Trust::ReadOnly;
     QStringList testedBoards;
     QHash<QString, QStringList> dmi;
     QString hwmonName;
     QStringList hwmonFiles;
-    QString modeFile;
-    int manual = 1, autoValue = 2;
+    Speed speed = Speed::Pwm;
+    QString modeFile;                      // "" with zeroIsAutomatic
+    int manual = 1, autoValue = 2;         // (autoValue: 0 with zeroIsAutomatic)
+    std::optional<int> reset;              // only with Speed::Curve
+    bool zeroIsAutomatic = false;          // the speed file itself is the switch
     struct Fan { QString name, pwm, rpm = {}; };   // rpm: its fan<N>_input, "" if not given
     QList<Fan> fans;
     int pwmMax = 255;
@@ -66,6 +80,10 @@ struct JsonFanSpec {
         const Trust t = trustHere(paths);
         return t == Trust::WriteTested || (testing && t == Trust::Untested);
     }
-    bool sharedMode() const { return !modeFile.contains(QLatin1String("{n}")); }
-    QString modeOf(int fan) const { QString f = modeFile; return f.replace(QLatin1String("{n}"), QString::number(fan + 1)); }
+    bool sharedMode() const { return !zeroIsAutomatic && !modeFile.contains(QLatin1String("{n}")); }
+    QString modeOf(int fan) const
+    {
+        QString f = zeroIsAutomatic ? fans[fan].pwm : modeFile;
+        return f.replace(QLatin1String("{n}"), QString::number(fan + 1));
+    }
 };

@@ -41,22 +41,29 @@ public:
     bool sameDriver() const;               // dir() is still the driver's folder (its name, its mode file)
     // ---------- what the files say ----------
     QList<Mode> modes() const;             // one per fan (one mode file for all: the same for each)
-    std::optional<double> speed(int fan) const;   // %, from the speed file; nullopt: it couldn't be read
+    std::optional<double> written(int fan) const; // %, what the speed file says; nullopt: it couldn't be read
+    // How fast it runs, %: pwm<N> says it. The other kinds of speed files only say what was asked of the fan: its RPM of
+    // the driver's top one then. nullopt: the driver doesn't tell
+    std::optional<double> speed(int fan) const;
     std::optional<qint64> rpm(int fan) const;     // nullopt: no "rpm" file, or it couldn't be read
     // What each fan runs at for these speeds (-1: automatic). With one mode file for all of them a fan asked to be
     // automatic next to one with a speed runs at the highest speed asked
     QList<int> runsAt(const QList<int> &pct) const;
     // ---------- writing ----------
     QStringList modeFiles() const;         // one, or one per fan
-    QStringList writeFiles() const;        // the mode files and every pwm file
-    // The value a percentage is written as, the lower limit included
-    int valueOf(int fan, int percent) const;
+    QStringList writeFiles() const;        // the mode files and every speed file
+    // The values a fan's speed file takes from Solwind: for 0 % (the plugin's and the driver's lower limit; never one
+    // that means automatic) and for 100 %. nullopt: the driver doesn't say (fan<N>_min, fan<N>_max)
+    struct Range { int low, high; };
+    std::optional<Range> range(int fan) const;
+    std::optional<int> valueOf(int fan, int percent) const;
+    int lowestPercent(int fan) const;      // what a lower percentage runs at
     // Writes the speeds (per fan, -1: automatic). mode: as last known, per fan, updated with what was written.
     // writable / nbfc: as last seen. On a failed write *error is the system's message.
-    Problem apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error) const;
+    Problem apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error);
     // Every fan that isn't automatic goes there. What failed, "<file>: <the system's message>"; empty: all are
     QStringList handBack() const;
-    // Every mode file on manual, or that doesn't say what it is on, goes to automatic (a hand-back for fans nothing
+    // Every mode file on manual, or that doesn't prove it isn't, goes to automatic (a hand-back for fans nothing
     // watches: after a crash "not known" must not be taken for "automatic"); the files written
     QStringList handBackLeftManual() const;
     // The command that does the same without this process (no shell expansion of anything from the file)
@@ -64,6 +71,10 @@ public:
 
 private:
     bool put(const QString &file, int value, QString *error) const;
+    bool putAutomatic(const QString &modeFile, QString *error) const;
+    // What a mode file reads proves that the firmware drives the fan
+    bool provesAutomatic(std::optional<qint64> value) const;
+    QStringList speedFiles(int fan) const; // one, or every point of its curve
     // Fans that share a mode file switch together: all of them, or each one alone
     QList<QList<int>> groups() const;
     // One group: back to automatic / at these speeds (runsAt()). mode follows what was written
@@ -73,4 +84,5 @@ private:
     JsonFanSpec m_spec;
     Paths m_paths;
     QString m_dir;
+    bool m_failed = false;                 // the last apply() didn't go through: a fan may not be where its file says
 };

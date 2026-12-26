@@ -625,6 +625,60 @@ private slots:
         QCOMPARE(now(), 2);
     }
 
+    // Fans without a pwm<N>, through the helper: an RPM target (0 = automatic) and a firmware curve
+    void rpmTarget()
+    {
+        world();
+        put(hw + u"/name"_s, "lenovo_wmi_other");
+        put(hw + u"/fan1_target"_s, "2500");                   // left by a helper that died
+        put(hw + u"/fan1_min"_s, "1600");
+        put(hw + u"/fan1_max"_s, "5200");
+        plugin(R"({ "solwind": 1, "id": "HP/hp-wmi-fan", "kind": "fan", "version": "1", "fan": { "trust": "writeTested",
+            "testedBoards": ["8BBD"], "hwmon": { "name": "lenovo_wmi_other" }, "zeroIsAutomatic": true, "minPercent": 0,
+            "fans": [ { "name": "Fan 1", "pwm": "fan1_target" } ] } })");
+        QCOMPARE(h->handBackLeftManual(), QStringList{ hw + u"/fan1_target"_s });
+        QCOMPARE(file(u"fan1_target"_s), 0);
+        auto c = holder();
+        QVERIFY(c);
+        const QJsonObject a = setFan(*c, 0, 60, u"fan1_target"_s);
+        QCOMPARE(code(a), u"ok"_s);
+        QCOMPARE(a.value(u"pwm"_s).toInt(), 3120);
+        QCOMPARE(file(u"fan1_target"_s), 3120);
+        temp(96);                                               // the helper's own limit: the driver's top speed
+        advance(1000);
+        QCOMPARE(file(u"fan1_target"_s), 5200);
+        advance(15000);                                         // no ping: handed back
+        QCOMPARE(file(u"fan1_target"_s), 0);
+        // the driver doesn't tell its top speed: refused, nothing is written
+        temp(50);
+        auto c2 = holder();
+        QVERIFY(c2);
+        put(hw + u"/fan1_max"_s, "x");
+        QCOMPARE(code(setFan(*c2, 0, 60, u"fan1_target"_s)), u"write-failed"_s);
+        QCOMPARE(file(u"fan1_target"_s), 0);
+    }
+    void firmwareCurve()
+    {
+        world();
+        put(hw + u"/name"_s, "asus_custom_fan_curve");
+        for (int k = 1; k <= 8; ++k) put(hw + u"/pwm1_auto_point%1_pwm"_s.arg(k), QByteArray::number(20 * k));
+        plugin(R"({ "solwind": 1, "id": "HP/hp-wmi-fan", "kind": "fan", "version": "1", "fan": { "trust": "writeTested",
+            "testedBoards": ["8BBD"], "hwmon": { "name": "asus_custom_fan_curve" }, "minPercent": 20,
+            "mode": { "file": "pwm{n}_enable", "manual": 1, "auto": 2, "reset": 3 },
+            "fans": [ { "name": "CPU Fan", "pwm": "pwm1_auto_point{p}_pwm" } ] } })");
+        // (the driver says automatic while points wait for the switch: no proof that the last curve is gone)
+        QCOMPARE(h->handBackLeftManual(), QStringList{ hw + u"/pwm1_enable"_s });
+        QCOMPARE(file(u"pwm1_enable"_s), 3);
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60, u"pwm1_auto_point{p}_pwm"_s)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_auto_point1_pwm"_s), 153);
+        QCOMPARE(file(u"pwm1_auto_point8_pwm"_s), 153);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 3);
+    }
+
     // ---------- status, idle connections ----------
     void statusAndIdle()
     {

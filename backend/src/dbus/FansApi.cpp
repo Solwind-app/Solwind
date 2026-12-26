@@ -163,7 +163,7 @@ VariantMapList FansApi::fans() const
                      { u"follows"_s, m_control.follows(i) }, { u"linked"_s, linked },
                      { u"state"_s, linked && doing == FanController::Doing::Auto ? u"linked"_s : word(doing) },
                      { u"setting"_s, m_state.restored() && i < m_state.fanSt().size() ? stMap(m_state.settingOf(i)) : QVariantMap() },
-                     { u"followsTemp"_s, m_control.followsTemp(i) }, { u"min"_s, json ? json->minPercent() : 0 } });
+                     { u"followsTemp"_s, m_control.followsTemp(i) }, { u"min"_s, json ? json->minPercent(i) : 0 } });
     }
     return out;
 }
