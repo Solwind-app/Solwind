@@ -117,6 +117,9 @@ QByteArray run(const QString &prog, const QStringList &args, int timeoutMs, int 
     return p.readAllStandardOutput();
 }
 
+// A card's drivers. Asked for a temperature or a fan speed, amdgpu (before Linux 6.18), xe and i915 wake a sleeping card
+// for the answer
+const QByteArrayList cardDrivers = { "i915", "xe", "amdgpu", "nouveau" };
 const QByteArrayList tempDrivers = { "coretemp", "k10temp", "zenpower", "acpitz", "i915", "xe", "amdgpu", "nouveau" };
 
 } // namespace
@@ -137,6 +140,10 @@ QString round(const Paths &paths, bool gpu, const Options &opt)
         const QByteArray h = hwmon + '/' + e;
         if (!readable(h + "/name")) continue;
         const QByteArray n = readLine(h + "/name").value;
+        if (cardDrivers.contains(n) && readLine(h + "/device/power/runtime_status").value == "suspended") {
+            out += n + "||asleep\n";
+            continue;
+        }
         if (tempDrivers.contains(n)) {
             for (const QByteArray &t : glob(h, "temp", "_input")) {
                 const QByteArray f = h + '/' + t;

@@ -246,6 +246,30 @@ private slots:
         QVERIFY(!p.nextRoundReadsGpu(true, 0));
         QCOMPARE(p.nvRetryAt, 600000);
     }
+    // A sleeping card that isn't NVIDIA's: said so, and no temperature of it
+    void otherCardsAsleep()
+    {
+        SensorParser p;
+        p.parse(u"k10temp|Tctl|50000\namdgpu||asleep\n"_s, 0);
+        QCOMPARE(p.readings.size(), 2);
+        QCOMPARE(p.readings[1].label, u"GPU"_s);
+        QCOMPARE(p.readings[1].note, u"asleep"_s);
+        QVERIFY(std::isnan(p.gpu()));
+        p.parse(u"k10temp|Tctl|50000\namdgpu|edge|45000\n"_s, 0);
+        QCOMPARE(p.gpu(), 45.0);
+        QCOMPARE(p.readings[1].note, QString());
+        // Two AMD ones, the processor's own awake: that one is what is read
+        p.parse(u"amdgpu|edge|45000\namdgpu||asleep\n"_s, 0);
+        QCOMPARE(p.gpu(), 45.0);
+        // Next to an NVIDIA card, and Intel's: the iGPU's tile
+        p.parse(u"amdgpu||asleep\nnvidia||50000\n"_s, 0);
+        QCOMPARE(p.gpu(), 50.0);
+        QCOMPARE(p.readings.last().label, u"iGPU"_s);
+        QCOMPARE(p.readings.last().note, u"asleep"_s);
+        p.parse(u"xe||asleep\n"_s, 0);
+        QCOMPARE(p.readings.last().label, u"iGPU"_s);
+        QCOMPARE(p.readings.last().note, u"asleep"_s);
+    }
     void deactivate()
     {
         SensorParser p;

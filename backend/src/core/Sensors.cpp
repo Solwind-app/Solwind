@@ -84,7 +84,7 @@ void SensorParser::parse(const QString &txt, qint64 nowMs)
     double pkg = NaN, coreMax = NaN, amdCpu = NaN, acpi = NaN;
     double nv = NaN, amdGpu = NaN, igpu = NaN;
     QString nvNote;
-    bool hasNv = false, nvFailed = false;
+    bool hasNv = false, nvFailed = false, amdAsleep = false, igpuAsleep = false;
     double cpuUsage = NaN, nvUsage = NaN;
     QString fanDrv;
     QList<double> fanRpm;                          // a JS array with holes: unset entries are NaN
@@ -135,6 +135,7 @@ void SensorParser::parse(const QString &txt, qint64 nowMs)
             else nv = js::max(std::isfinite(nv) ? nv : -1, js::parseInt(raw) / 1000);
             continue;
         }
+        if (raw == u"asleep"_s) { (n == u"amdgpu"_s ? amdAsleep : igpuAsleep) = true; continue; }
         const double v = js::parseInt(raw) / 1000;
         if (!std::isfinite(v)) continue;
         if (n == u"coretemp"_s) {
@@ -153,10 +154,14 @@ void SensorParser::parse(const QString &txt, qint64 nowMs)
     const double cpu = std::isfinite(pkg) ? pkg : (std::isfinite(amdCpu) ? amdCpu : (std::isfinite(coreMax) ? coreMax : acpi));
     QList<Reading> out{ { u"CPU"_s, hw.cpu, hw.cores, cpu, QString(), cpuUsage } };
     double gpu = nv;
+    // An AMD card: the GPU, or the iGPU next to an NVIDIA one
     if (std::isfinite(amdGpu)) { if (hasNv) igpu = amdGpu; else gpu = amdGpu; }
-    if (hasNv || std::isfinite(gpu) || !hw.gpu.isEmpty()) out.append({ u"GPU"_s, hw.gpu, QString(), gpu, nvNote, std::isfinite(nv) ? nvUsage : NaN });
-    if (std::isfinite(igpu) || !hw.igpu.isEmpty())
-        out.append({ u"iGPU"_s, hw.igpu, QString(), igpu, std::isfinite(igpu) ? QString() : u"nosensor"_s });
+    if (amdAsleep && hasNv) igpuAsleep = true;
+    const bool gpuAsleep = amdAsleep && !hasNv && !std::isfinite(gpu);
+    if (hasNv || std::isfinite(gpu) || gpuAsleep || !hw.gpu.isEmpty())
+        out.append({ u"GPU"_s, hw.gpu, QString(), gpu, gpuAsleep ? u"asleep"_s : nvNote, std::isfinite(nv) ? nvUsage : NaN });
+    if (std::isfinite(igpu) || igpuAsleep || !hw.igpu.isEmpty())
+        out.append({ u"iGPU"_s, hw.igpu, QString(), igpu, std::isfinite(igpu) ? QString() : igpuAsleep ? u"asleep"_s : u"nosensor"_s });
     if (hasNv) { lastNv = nv; lastNvUsage = nvUsage; lastNvNote = nvNote; }   // used on rounds where the GPU is skipped
     if (nvFailed && !std::isfinite(nv)) {
         nvFails++;

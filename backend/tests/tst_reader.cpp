@@ -60,6 +60,29 @@ private slots:
                      "amdgpu|edge|45000\n"_s);
     }
 
+    // A graphics card that sleeps isn't read: amdgpu (before Linux 6.18), xe and i915 would wake it for the answer
+    void sleepingCardIsLeftAlone()
+    {
+        FakeWorld one;
+        Paths p;
+        p.sysRoot = one.sysRoot();
+        const QString power = one.sysRoot() + u"/sys/class/hwmon/hwmon%1/device/power/runtime_status"_s;
+        one.hwmon(0, "k10temp", { { 1, "Tctl", "50000\n" } });
+        int n = 1;
+        for (const char *drv : { "amdgpu", "xe", "i915" }) {
+            one.hwmon(n, drv, { { 1, "edge", "45000\n" } }, { { 1, "900\n" } });
+            FakeWorld::writeAt(power.arg(n++), "suspended\n");
+        }
+        const auto lines = [&] {
+            QStringList out;
+            for (const QString &l : SensorReader::round(p, false).split(u'\n', Qt::SkipEmptyParts))
+                if (!l.startsWith(u"usage|"_s) && !l.startsWith(u"nvidia|"_s)) out << l;
+            return out;
+        };
+        QCOMPARE(lines(), (QStringList{ u"k10temp|Tctl|50000"_s, u"amdgpu||asleep"_s, u"xe||asleep"_s, u"i915||asleep"_s }));
+        FakeWorld::writeAt(power.arg(1), "active\n");
+        QCOMPARE(lines().mid(1, 2), (QStringList{ u"amdgpu|edge|45000"_s, u"fan|amdgpu|1|900"_s }));
+    }
     // The CPU temperature a fan plugin and the fan helper go by comes from the same drivers as the one that is shown
     void cpuDriversOfTheFansAndOfTheReadings()
     {
