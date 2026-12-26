@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # A small solwindd client in Python (PyGObject's Gio, which most desktops have: python-gobject / python3-gi).
-# It only reads: it waits for solwindd, prints the fans once, then every change until Ctrl+C. Nothing is changed.
+# It only reads: it waits for solwindd, says that it shows the fans, prints them once, then every change until Ctrl+C.
+# Nothing is changed.
 #   python3 watch_fans.py
 # Changing something is one call, e.g. 15 minutes of max fan (left out here on purpose):
 #   conn.call_sync(NAME, "/solwind/Fans", "solwind.Fans", "SetBoost", GLib.Variant("(x)", (15,)), None, 0, -1, None)
@@ -25,6 +26,15 @@ def get(path, iface, prop):
         return None
 
 
+def watch(topic):
+    """Say what is shown here: solwindd reads the sensors only while somebody shows them. It ends with this connection."""
+    try:
+        conn.call_sync(NAME, "/solwind", "solwind.Daemon", "Watch", GLib.Variant("(s)", (topic,)),
+                       None, Gio.DBusCallFlags.NONE, 3000, None)
+    except GLib.Error as e:
+        print(f"Watch: {e.message}")
+
+
 def show_fans(fans):
     for i, f in enumerate(fans):
         # state: auto, linked, fixed, curve, boost, safety (API 3; docs/DBUS.md "What a fan does")
@@ -36,6 +46,7 @@ def appeared(_conn, _name, _owner):
     api = get("/solwind", "solwind.Daemon", "ApiVersion") or 1
     print(f"solwindd {get('/solwind', 'solwind.Daemon', 'Version')} (API {api}),"
           f" fan plugin: {get('/solwind/Fans', 'solwind.Fans', 'Plugin') or 'none'}")
+    watch("fans")                           # (each time: a solwindd that started again knows nothing of it)
     show_fans(get("/solwind/Fans", "solwind.Fans", "Fans") or [])
 
 
