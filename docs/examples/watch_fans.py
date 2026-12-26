@@ -27,8 +27,8 @@ def get(path, iface, prop):
 
 def show_fans(fans):
     for i, f in enumerate(fans):
-        mode = "automatic" if f["auto"] else "driven by Solwind"
-        print(f"  fan {i} {f['name']}: {f['current']:.0f}% ({mode}, target {f['target']:.0f}%), {f['rpm']:.0f} RPM")
+        # state: auto, linked, fixed, curve, boost, safety (API 3; docs/DBUS.md "What a fan does")
+        print(f"  fan {i} {f['name']}: {f['current']:.0f}% ({f.get('state', '?')}, target {f['target']:.0f}%), {f['rpm']:.0f} RPM")
 
 
 def appeared(_conn, _name, _owner):

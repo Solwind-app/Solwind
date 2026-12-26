@@ -131,7 +131,8 @@ install:
 	install -m 644 dist/90-solwind.rules $(APPDIR).new/dist/
 	@# the JSON plugins that come with Solwind (solwind helper install <Brand>/<name>)
 	install -d $(APPDIR).new/docs/examples
-	cp -r --no-preserve=ownership,mode docs/examples/plugins $(APPDIR).new/docs/examples/
+	@# and the Quickshell file to copy into a config of your own (docs/WRITING-A-UI.md)
+	cp -r --no-preserve=ownership,mode docs/examples/plugins docs/examples/quickshell $(APPDIR).new/docs/examples/
 	find $(APPDIR).new -type d -exec chmod 755 {} +
 	find $(APPDIR).new -type f -exec chmod 644 {} +
 	chmod 755 $(APPDIR).new/scripts/*.sh

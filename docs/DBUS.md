@@ -58,7 +58,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `Running`, `ReadOnly` | b | The fan driver (or NBFC's service) answers; it takes no speeds now (NBFC's read-only mode, no write permission, ...) |
 | `WriteBlocked` | a{sv} | (API 2) Why Solwind can't write the fans now, and what fixes it: `code` (`""` = it can; see *Why it can't write* below), `reason` (in the user's language), `command` (one the user can run, `""` if none), `action` (a method of `solwind.Fans` a client may call itself, `""` if none). It says what `SetFan` & co. would be refused with |
 | `Temp` | d | The fan driver's own temperature (°C) |
-| `Fans` | aa{sv} | One per fan: `id` (API 2, see *Fan ids* below), `name`, `temp`, `auto`, `critical`, `current`, `target` (%), `rpm`; (API 2) `follows`: the temperature its Curve setting follows right now, `cpu`, `gpu`, `max` or `none` (nothing can be read: 100 % after 15 s), `""` without a Curve setting. A Curve on `gpu` while the GPU can't be read says `cpu`, because that is what it follows then. It is the curve's source only: max fan (`BoostUntil`) and the safety limit (`SafetyHeld`) override the curve, and while the fans can't be written (`WriteBlocked`) nothing is. `linked` (b): it is on automatic, but its driver has one mode for every fan and another fan has a speed, so it runs at the highest speed Solwind asks of the others (JSON fan plugins; always false for the others). (API 3) `state`, `setting`, `followsTemp`, `min`: see *What a fan does* below |
+| `Fans` | aa{sv} | One per fan: `id` (API 2, see *Fan ids* below), `name`, `temp` (the temperature the driver or NBFC goes by for this fan, whatever its setting follows), `auto` (the driver or the firmware decides its speed), `critical` (the driver runs it at 100 % by itself, e.g. NBFC's critical mode), `current`, `target` (%), `rpm` (`NaN`: none known for this fan); (API 2) `follows`: the temperature its Curve setting follows right now, `cpu`, `gpu`, `max` or `none` (nothing can be read: 100 % after 15 s), `""` without a Curve setting. A Curve on `gpu` while the GPU can't be read says `cpu`, because that is what it follows then. It is the curve's source only: max fan (`BoostUntil`) and the safety limit (`SafetyHeld`) override the curve, and while the fans can't be written (`WriteBlocked`) nothing is. `linked` (b): it is on automatic, but its driver has one mode for every fan and another fan has a speed, so it runs at the highest speed Solwind asks of the others (JSON fan plugins; always false for the others). (API 3) `state`, `setting`, `followsTemp`, `min`: see *What a fan does* below |
 | `ConfigId`, `FileConfigId` | s | The config the fans belong to; *service:* the one selected in `/etc/nbfc/nbfc.json` |
 | `NoConfig`, `ConfigPending` | b | *service:* none selected yet; selected, but used only after NBFC restarts |
 | `Configs`, `Recommended` | as | *service:* known configs; the ones `Recommend` found |
@@ -71,10 +71,10 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `Profiles` | aa{sv} | `name` (the id for built-ins), `label`, `builtin`, `icon` |
 | `ActiveProfile` | s | Its name, `""` for own settings |
 | `ReservedNames` | as | Names a user profile can't take (lower case) |
-| `BoostUntil` | x | Max fan: 0 off, -1 until turned off, else its end (ms since the epoch) |
+| `BoostUntil` | x | Max fan: 0 off, -1 until turned off, else its end (ms since the epoch); 0 again when it is over |
 | `BoostBlocked` | s | Why max fan can't be turned on now (`""` = it can) |
 | `Safety` | d | Fans in Fixed/Curve mode go to 100% at this temperature |
-| `SafetyHeld` | ai | Fans held at 100% by it right now |
+| `SafetyHeld` | ai | Fans held at 100% by it right now, by their place in `Fans` (a client needs only `Fans` `state`) |
 | `Controlling`, `Holding`, `AdminBusy` | b | Solwind drives fans; an NBFC action that handed them back runs; *service:* an action waits for the password dialog |
 | `Message`, `MessageError` | s, b | *service:* what that action waits for, or why it failed |
 
@@ -123,10 +123,10 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `helper-protocol` | the fan helper is another Solwind version's | `sudo systemctl restart solwind-helper` |
 | `helper-connecting` | connecting to the fan helper (again) | |
 | `helper-refused` | the fan helper refused for another reason (`reason`) | |
-| `service-read-only` | NBFC's read-only mode | action `SetReadOnly` (false) |
+| `service-read-only` | NBFC's read-only mode | action `SetReadOnly`, called with `false` |
 | `read-only` | the fan plugin takes no speeds now (`reason`) | |
 
-A client shows `reason`, offers `command` (to run in a terminal; it may ask for the password) and may call `action` itself. New codes may come; treat an unknown one as `read-only`.
+A client shows `reason`, offers `command` (to run in a terminal; it may ask for the password) and may call `action` itself. New codes may come; treat an unknown one as `read-only`. Two are made by Solwind's own client library (the QML module, `solwind watch`), as solwindd can't say them: `not-running` (`solwind start`) and `old-solwindd` (Solwind was updated and the old solwindd still runs: `solwind restart`). For a moment after the start, or after another NBFC config was chosen, `code` can be `""` while changes are still refused (`Restored` false).
 
 **Fan ids** (`Fans` `id`): a string that names one fan. JSON fan plugins give `json:<plugin id>:<device>:<speed
 file>`, e.g. `json:HP/hp-wmi-fan:platform/hp-wmi:pwm1`, made when the driver is first found and kept for as long as
@@ -233,4 +233,4 @@ Dragging a colour wheel or a slider needs no throttling: solwindd writes the lig
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
 | 2 | 1.1.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id`, `follows` and `linked` in `Fans`, and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
-| 3 | not released | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when they can't work (they were taken and did nothing before) |
+| 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when they can't work (they were taken and did nothing before) |

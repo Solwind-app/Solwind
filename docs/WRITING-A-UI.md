@@ -1,148 +1,256 @@
-# Writing your own Solwind client
+# Writing your own UI for Solwind
 
-solwindd is Solwind's background service: it drives a laptop's fans and keyboard light. It has no UI of its own;
-everything happens over D-Bus. Solwind's window ([Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell),
-a separate app), the `solwind` command and your program are all clients of the same interface, with the same rights. This page is how to write one; [DBUS.md](DBUS.md) lists every property, method
-and signal.
+solwindd is Solwind's background service: it drives a laptop's fans and keyboard light. It has no UI of its own.
+Solwind's window ([Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell), a separate app), the `solwind`
+command and your UI are all its clients, with the same rights.
 
+**A UI only shows and asks.** solwindd reads the sensors, runs the curves, keeps the settings, checks every value, paces
+the writes and says why something can't be done. If you find yourself working something out that solwindd should know,
+that is a bug in Solwind: please report it.
+
+## Pick a way in
+
+| Your UI | Use |
+|---|---|
+| a Quickshell config, or anything that can start a process (AGS, Eww, Waybar, a script) | [`solwind watch`](#quickshell-one-file-to-copy): JSON lines, nothing to link or import |
+| QML where you can set the import path (a Qt app, your own Quickshell window) | the [QML module](#the-qml-module), `import Solwind` |
+| any language with D-Bus | the [D-Bus interface](#d-bus-directly) itself, [DBUS.md](DBUS.md) |
+
+All three give the same objects, properties and methods under the same names, so [Building the pages](#building-the-pages)
+below is for all of them, and [DBUS.md](DBUS.md) is the reference for all of them:
+
+| Object | D-Bus | |
+|---|---|---|
+| `fans` | `/solwind/Fans` | the fans, their settings, profiles, max fan, the safety limit |
+| `sensors` | `/solwind/Sensors` | temperatures |
+| `keyboard` | `/solwind/Keyboard` | the keyboard light |
+| `daemon` | `/solwind` | version, language, notifications, plugins, quit |
+
+## Quickshell: one file to copy
+
+Copy [`examples/quickshell/Solwind.qml`](examples/quickshell/Solwind.qml) into your config (an installed Solwind has it in
+`/usr/local/share/solwind/docs/examples/quickshell/`). It is a singleton that needs only the `solwind`
+command (1.2.0 or newer): no import path, and your config loads the same on a computer without Solwind.
+
+```qml
+Text { text: Solwind.connected ? "CPU " + Math.round(Solwind.sensors.Cpu) + " °C" : Solwind.fans.WriteBlocked.reason }
+
+Button { text: "Quiet"; onClicked: Solwind.send("fans.ApplyProfile", ["quiet", false]) }
 ```
-your UI / script ─┐
-Solwind's window ─┼─ session D-Bus, solwind.Daemon ─> solwindd ─> fan plugin ─> solwind-helper (root) ─> /sys
-solwind command ──┘                                     │          (or NBFC's own service)
-                                                        └─ keyboard plugins ─> /sys/class/leds, OpenRGB
-```
 
-- **solwindd** runs as the user, one per user, as the systemd user service `solwind.service`.
-- **Plugins** know a laptop's drivers. Without one solwindd only reads the sensors ([PLUGINS.md](PLUGINS.md)).
-- **Safety stays in solwindd**, whatever a client sends: the safety limit, a lowest speed per plugin, checking that a
-  speed took, handing the fans back when it quits or crashes. Fans of JSON plugins are written by the root fan helper
-  ([HELPER.md](HELPER.md)), NBFC's by NBFC's service. A client can't turn any of that off.
-- **Settings** (`~/.config/solwind/settings.json`) are solwindd's. Change them over D-Bus, not in the file.
-
-## Install the backend
-
-```sh
-git clone https://github.com/Solwind-app/Solwind && cd Solwind
-make && sudo make install        # Qt 6 base and CMake
-solwind plugins                  # which plugins fit this laptop
-solwind plugin install <name>
-solwind start                    # or at every login: systemctl --user enable --now solwind.service
-```
-
-A fan plugin that writes through the fan helper needs a one-time setup: see [HELPER.md](HELPER.md).
-
-## Connect
-
-1. **Wait for the name.** solwindd isn't D-Bus activated: if it doesn't run, calls fail with `ServiceUnknown`.
-   Watch `NameOwnerChanged` for `solwind.Daemon` (Qt `QDBusServiceWatcher`, Gio `bus_watch_name`). If it isn't
-   there, tell the user to run `solwind start`.
-2. **Check the version.** Read `ApiVersion` on `/solwind` (missing = 1). Check for the feature you need in the
-   "Versions" table of DBUS.md, not for a Solwind version.
-3. **Say what you show.** Call `Watch("fans")` on `/solwind` while you show temperatures; otherwise the sensors may
-   not be read (they are while Solwind drives fans or notifications are on). `Watch("window")` asks for faster readings while your window is open. Both end by themselves when your
-   connection closes.
-4. **Read once, then follow** `PropertiesChanged` (it carries the new values). Don't poll.
-
-Examples that do all of this (they only read):
+[`examples/quickshell/shell.qml`](examples/quickshell/shell.qml) is a whole panel on it: fans with sliders, profiles, max
+fan, keyboard colours, a graph, and every reason why something can't be changed. Try it:
+`qs -p docs/examples/quickshell`.
 
 | | |
 |---|---|
-| [`examples/watch_fans.py`](examples/watch_fans.py) | Python, PyGObject's Gio |
-| [`examples/qt-client/`](examples/qt-client/) | C++ with QtDBus (CMake) |
-| [`examples/fans.qml`](examples/fans.qml) | QML with Solwind's QML module (`import Solwind`, installed in `<prefix>/lib/solwind/qml`): every object as bindable properties, `Solwind.call(...)` for methods, follows solwindd coming and going by itself |
+| `connected` | solwindd runs, and everything below is its state |
+| `installed` | false: no `solwind` command, or one that is too old (`fans.WriteBlocked.reason` says which) |
+| `fans`, `sensors`, `keyboard`, `daemon` | the objects, with the property names of DBUS.md |
+| `history` | the graph: `[{ t, cpu, gpu, fan }]`, the last 10 minutes |
+| `send("fans.SetBoost", [15], r => ...)` | calls a method. The callback is optional: `r` is `{ ok, value, error }`, and the state already has the change when it comes |
+| `refused(call, error)` | a `send` without a callback that solwindd refused; `error` is ready to show |
+| `pageOpen` | set it to true while your page is on screen: faster readings |
 
-A whole window built on that QML module: [Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell).
+### What `solwind watch` says
 
-[`dbus/*.xml`](dbus/) is the introspection XML for code generators (`qdbusxml2cpp`, `gdbus-codegen` and the like).
-A test keeps it equal to what solwindd offers.
+For another toolkit, read it yourself. `solwind watch [fans] [sensors] [keyboard] [daemon] [history]` (without names: all
+but `history`) writes one JSON object a line:
 
-From a shell:
+```
+{"connected":true,"fans":{"Fans":[...],"WriteBlocked":{...},...},"sensors":{...},...}      first: every object asked for
+{"connected":true,"sensors":{...}}                                                      then: the ones that changed, whole
+{"connected":false,"fans":{"Fans":[],"WriteBlocked":{"code":"not-running",...},...},...}   solwindd stopped
+```
+
+Write a line to its standard input to call a method:
+
+```
+{"call": "fans.ChangeFan", "args": ["#0", {"mode": 1, "fixed": 0.4}], "id": 7}
+{"answer":7,"ok":true}                              the change is in a line before this one
+{"answer":7,"ok":false,"error":"no fan #9","errorName":"solwind.Error.Usage"}
+```
+
+It never ends by itself: it also waits for a solwindd that isn't running yet, and follows it when it comes back. It ends
+when nobody reads its output any more. A number that isn't known is `null`.
+
+## The QML module
+
+`import Solwind` gives the same as bindable properties, without a process in between. It is installed in
+`<prefix>/lib/solwind/qml` (`/usr/local/lib/solwind/qml`), which has to be on the QML import path:
+
+- Quickshell: `//@ pragma Env QML_IMPORT_PATH=/usr/local/lib/solwind/qml` at the top of `shell.qml`.
+- Anything else: the environment variable `QML_IMPORT_PATH`, or `QQmlEngine::addImportPath`.
+
+A file that imports a module that isn't there doesn't load. If your config must also run without Solwind, put the
+`import Solwind` into a file of its own behind a `Loader` (its `status` is `Loader.Error` then), or use the file above.
+
+| | |
+|---|---|
+| `Solwind.connected` | solwindd runs and all of its state is here |
+| `Solwind.fans`, `.sensors`, `.keyboard`, `.daemon` | the objects: `Solwind.fans.Fans[0].current` |
+| `Solwind.history` | the graph, as above |
+| `Solwind.send(object, method, args, back)` | `Solwind.send("fans", "SetBoost", [15])`. Plain JavaScript values, the module knows the D-Bus types. It never waits. `back` (optional) gets `{ ok, value, values, error, errorName }` |
+| `Solwind.refused(method, error)` | a `send` without `back` that was refused |
+| `Solwind.watch("fans", true)` | see [Say what you show](#say-what-you-show); kept when solwindd restarts |
+
+Every property is there from the start and after solwindd stopped, with an empty value (`[]`, `""`, `0`, `false`, `NaN`)
+and never an old one, and `WriteBlocked` says that Solwind isn't running. So no binding needs a "is it there yet".
+
+(`call` and `callLater` with a D-Bus signature, from Solwind 1.1.0, still work; `call` makes the UI wait for the answer.)
+
+[`examples/fans.qml`](examples/fans.qml) is the smallest one. [Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell)
+is a whole window on the module.
+
+## D-Bus directly
+
+1. **Wait for the name** `solwind.Daemon` on the session bus. solwindd isn't D-Bus activated: if it doesn't run, calls
+   fail with `ServiceUnknown`. Watch `NameOwnerChanged` (Qt `QDBusServiceWatcher`, Gio `bus_watch_name`); if it isn't
+   there, tell the user to run `solwind start`.
+2. **Check the version:** `ApiVersion` on `/solwind` (missing = 1). The "Versions" table of DBUS.md says what came when.
+3. **Say what you show** (below).
+4. **Read once, then follow** `PropertiesChanged`: it carries the new values. Don't poll.
+
+[`examples/watch_fans.py`](examples/watch_fans.py) (Python, PyGObject) and [`examples/qt-client/`](examples/qt-client/)
+(C++, QtDBus) do all of this. [`dbus/*.xml`](dbus/) is the introspection XML for code generators. From a shell:
 
 ```sh
 busctl --user get-property --json=pretty solwind.Daemon /solwind/Fans solwind.Fans Fans
-busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2 mode i 1 fixed d 0.4   # fan 0 at 40%
-busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 1 mode i 0               # back to Auto
-busctl --user call solwind.Daemon /solwind/Keyboard solwind.Keyboard SetColor s "#ff8800"
+busctl --user call solwind.Daemon /solwind/Fans solwind.Fans ChangeFan 'sa{sv}' '#0' 2 mode i 1 fixed d 0.4
 busctl --user monitor --match "type=signal,sender=solwind.Daemon"
 ```
 
+## Say what you show
+
+The sensors are read while somebody shows them. Call `Watch("fans")` on `/solwind` while you show temperatures or fans,
+and `Watch("window")` while a page is open (faster readings); `Unwatch` when it closes. Both end by themselves with your
+connection. `solwind watch` asks for `fans` itself. Without it the temperatures may stay `NaN` or old (they are read
+anyway while Solwind drives fans or notifications are on).
+
 ## Building the pages
 
-What a full UI shows, and where it comes from. Everything not listed here is in [DBUS.md](DBUS.md).
+### Can it be changed?
 
-### Fans (`/solwind/Fans`)
+One look for the fans, `fans.WriteBlocked`, and one for the light, `keyboard.WriteBlocked`:
 
-| Show | From |
-|---|---|
-| each fan: speed %, RPM, automatic or driven | `Fans` (`id`, `name`, `current`, `target`, `rpm`, `auto`, `temp`) |
-| does the plugin write at all | `Trust`: `writeTested` or `testing` write; `untested`, `readOnly` only read |
-| what a Curve follows now | `Fans` `follows`: show it when it isn't the source the user chose (a `gpu` curve says `cpu` while the GPU can't be read). Max fan and `SafetyHeld` override the curve |
-| a fan on Auto that isn't free | `Fans` `linked`: on automatic, but it runs at the highest speed asked of the other fans (one mode for every fan). Show "runs with the other fans", not plain "Auto" |
-| temperatures | `Cpu`, `Gpu`, `Readings` on `/solwind/Sensors` |
-| each fan's setting: Auto / Fixed % / Curve | `FanSettings` (same order as `Fans`); change with `SetFanById(id, setting)` (the format is under *A fan setting* in DBUS.md) |
-| one setting for every fan | `Global`, `GlobalOn`; `SetGlobal`, `SetGlobalOn` |
-| profiles | `Profiles`, `ActiveProfile` (`""`: changed by hand); `ApplyProfile` (built-in `auto`, `quiet`, `balanced`, `performance`, or a saved one), `SaveProfile`, `RemoveProfile` |
-| max fan | `BoostUntil`, `BoostBlocked`; `SetBoost(minutes)` (< 0 until turned off, 0 off) |
-| safety limit | `Safety`, `SafetyHeld`; `SetSafety(70–95)` |
-| a 10 minute graph | `History` once, then the `Sampled` signal |
-| **why nothing can be changed, and the fix** | `WriteBlocked` (below) |
+- `code`: `""` = yes. Else a word for each reason, listed in DBUS.md; treat one you don't know as "no".
+- `reason`: why not, in the user's language. Show it.
+- `command`: what the user can run in a terminal to fix it. Offer it to copy.
+- `action`: a method you may call for them instead (`StartService`; `SetReadOnly` with `false`; the keyboard's
+  `GrantPermission`). The system asks for the password in its own window.
 
-**Hide what the plugin can't do.** `Plugin` `""`: no fan plugin; offer `solwind plugin probe` or the catalog.
-`CanSetSpeeds` false: only Auto and max fan (no Fixed, Curve or profiles). `HasService` true: NBFC's service and
-configs (start / stop, config list) apply; otherwise leave that part out.
+It covers everything from "Solwind isn't running" to a missing permission, and changes as soon as the cause goes. Max fan
+has its own, `BoostBlocked` (a text, `""` = it can be turned on).
 
-**`WriteBlocked`** tells you before the user tries anything why the fans can't be changed: `code` (`""` = they can),
-`reason` (a sentence in the user's language), `command` (for the user to run in a terminal, it may ask for a password)
-and `action` (a method you may call yourself, e.g. `StartService`). Show `reason`; offer the `command` to copy or a
-button for the `action`. It changes as soon as the cause goes. Treat a code you don't know as read-only.
+Two more things can be missing: `CanSetSpeeds` false means the driver only knows automatic and max fan (hide speeds,
+curves and profiles), and `HasService` false means there is no NBFC (hide its service and configs).
 
-**`HandedBack(fan, reason)`**: the firmware took fans back on purpose (some laptops do on a power profile change).
-solwindd has already set them to Auto; update your view, don't set the speed again.
+### A fan
 
-### Keyboard (`/solwind/Keyboard`)
+Everything about a fan is in its entry of `fans.Fans`:
 
 | Show | From |
 |---|---|
-| is there a light | `Available`, `Ready`, `Backend`, `Name` |
-| colour | `Rgb`; `Color`; `SetColor("#rrggbb")` (or `SetColorF(r, g, b)` for a live colour picker) |
-| brightness | `HasBrightness`, `Brightness`, `MaxBrightness`; `SetBrightness(%)` |
-| effects | `EffectsAllowed`; `Effect`, `Speed`, `Colors`; `SetEffect("static" / "breathing" / "cycle")`, `SetSpeed`, `SetColors` |
-| permission | `Writable` false: show `NoPermissionText` and a button for `GrantPermission` (polkit asks for the password) |
-| no plugin for the light found | `Notes` contains `no-plugin`; `NoteTexts` says which light |
+| its name and speed | `name`, `current` (%), `rpm` (unknown if the driver gives none) |
+| what it does | `state`: `auto`, `linked` (runs with the other fans), `fixed`, `curve`, `boost` (max fan), `safety` (too hot: 100 %) |
+| the mode buttons, the slider, the curve | `setting`: `mode` 0 auto / 1 fixed / 2 curve, `fixed` 0–1, `curve` `[{ t, s }]` (°C, %), `smooth`, `src`, `hyst` |
+| the marker on the curve | `followsTemp` (°C) |
+| the slider's lower end | `min` (%) |
 
-### Settings and plugins (`/solwind`)
+To change something, send only that. The rest stays as it is:
 
-`Language` / `SetLanguage`, `NotifyEnabled` / `SetNotify`, `Plugins` (loaded), `PluginFailures` (not loaded, and why),
-`Quit`.
+```js
+Solwind.send("fans", "ChangeFan", [fan.id, { mode: 1, fixed: 0.4 }])     // 40 %
+Solwind.send("fans", "ChangeFan", [fan.id, { mode: 2 }])                 // back to its curve
+Solwind.send("fans", "ChangeAllFans", [{ mode: 0 }])                     // every fan
+```
 
-**Adding a laptop from your UI:** `ProbePlugins` returns the drafts `solwind plugin probe` makes: the JSON text, what
-was read, what the user must check. Show them, let the user fill in what must be checked (for fans the lowest speed),
-save the file and offer `solwind helper install <file>` and `solwind helper test <Brand>/<name>`.
+It works the same whatever ruled the fan before (a profile, the setting for all fans): this fan runs by the new setting,
+the others keep what they had. If the driver has one mode for all of its fans, the others can't stay on automatic next to
+a driven one; they say `linked` then.
+
+**Lists that keep their items.** `Fans` is a new list with every reading. Give a `Repeater` the number, not the list
+(`model: Solwind.fans.Fans.length`), and look the fan up by its index: otherwise every reading makes all items again, and
+a slider disappears under the finger.
+
+**A slider.** Show the finger's value while it is held and solwindd's otherwise, and send every step:
+
+```qml
+Slider {
+    from: fan.min / 100
+    Binding on value { when: !parent.pressed; value: fan.setting.fixed ?? 0 }
+    onMoved: Solwind.send("fans", "ChangeFan", [fan.id, { mode: 1, fixed: value }])
+}
+```
+
+No timer is needed: solwindd takes every step, gives the fans the newest one every 250 ms and saves the last one.
+
+**A curve editor.** Draw `setting.curve`; when a point moves, send the whole new list. solwindd refuses a list that can't
+be a curve (2–12 points, whole °C from 30 to 100 that rise, whole % from 0 to 100), so keep a moved point between its
+neighbours.
+
+### Profiles, max fan, the safety limit
+
+- **Profiles:** `Profiles` (`name`, `label` in the user's language, `builtin`, `icon`: a Material Symbols name),
+  `ActiveProfile` (`""`: own settings). `ApplyProfile(name, false)`, `SaveProfile(name)` (the current settings),
+  `RemoveProfile(name)`.
+- **Max fan:** `BoostUntil` is 0 (off), -1 (until turned off) or the end in ms since 1970, and goes to 0 by itself when
+  the time is up. `SetBoost(minutes)`: negative = until turned off, 0 = off.
+- **Safety limit:** `Safety` (°C), `SetSafety(70–95)`. Above it, fans that Solwind drives go to 100 %.
+- **All fans together:** `GlobalOn` and `Global` are the setting for every fan (the built-in profiles use it).
+  `ChangeAllFans` turns it on, `SetGlobalOn(false)` gives each fan its own setting back. You only need this if you want
+  such a switch.
+
+**`HandedBack(fan, reason)`** (a D-Bus signal): the laptop's firmware took fans back on purpose. solwindd has already set
+them to Auto and told the user; there is nothing to do.
+
+### The keyboard
+
+| Show | From |
+|---|---|
+| is there a light, and can it be changed | `WriteBlocked` (`no-light`, `no-plugin`, `no-permission`, ...) |
+| what it can do | `Rgb`, `HasBrightness`, `EffectsAllowed` |
+| colour | `Color`; `SetColor("#rrggbb")`, or `SetColorF(r, g, b)` (0–1) for a colour wheel |
+| brightness | `BrightnessPercent`; `SetBrightness(percent)` |
+| effects | `Effect`, `Speed`, `Source`, `Colors`; `SetEffect("static" / "breathing" / "cycle")`, `SetSpeed`, `SetSource`, `SetColors` |
+| allow it (`no-permission`) | the action `GrantPermission`; `PermBusy` while the password is asked, `Error` if it failed |
+
+### Settings and plugins
+
+- `daemon.Language` / `SetLanguage`, `NotifyEnabled` / `SetNotify`.
+- **Start, stop, start at login:** the `solwind start`, `solwind restart` and `solwind quit` commands (`Quit` over
+  D-Bus), and `systemctl --user enable solwind.service`.
+- **Plugins:** `daemon.Plugins` (loaded) and `PluginFailures` (not loaded, and why). The catalog, for a page that
+  installs them: `solwind plugin list --json`, then `solwind plugin install <name>` and `solwind restart`.
+- **Adding a laptop from your UI:** `ProbePlugins` returns the drafts `solwind plugin probe` makes: the JSON text, what
+  was read, what the user must check. Show them, let the user fill in what must be checked (for fans the lowest speed),
+  save the file and offer `solwind helper install <file>` and `solwind helper test <Brand>/<name>`.
 
 ## Rules
 
-- **Texts are ready to show.** Everything ending in `Text`, `reason` and error messages are in the user's language
-  (`Language`). Show them; don't parse them: the same facts are in the other properties.
-- **Unknown numbers are NaN** (a sleeping GPU, a fan without an RPM reading).
-- **Check every answer.** `solwind.Error.Usage`: a wrong argument (the message says which). `solwind.Error.Failed`: not
-  now (no plugin, no permission, not read yet, quitting). Fan settings and profiles are refused until `Restored` is true.
-- **Know a fan by its `id`**, not by its place: keep your own per-fan state (a chart, a name the user gave) under
-  `ConfigId` + `id`, and change a fan with `SetFanById`. The id says the same fan even if the driver comes back as
-  another hwmon number.
-- **One state for everybody.** The window, the command and your program change the same fans, and every client sees
-  every change. Two programs writing speeds in turns make the fans jump: if you have your own fan logic, send Fixed
-  settings, or leave the fans to solwindd's curves.
+- **Texts are ready to show.** `reason`, errors and everything ending in `Text` are in the user's language. Don't take
+  them apart: the same facts are in the other properties.
+- **An unknown number is `NaN`** (`null` from `solwind watch`): a sleeping GPU, a fan without RPM. In JavaScript
+  `Math.round(null)` is 0, so look before you round.
+- **Show what solwindd says, not what you asked for.** A refused change then never looks done.
+- **Know a fan by its `id`** if you keep something about it (a name the user gave, a chart). Compare ids, don't take
+  them apart.
+- **One state for everybody.** Every client sees every change. Two programs that both set speeds make the fans jump: if
+  you have your own fan logic, send Fixed settings, or leave the fans to solwindd's curves.
 - **Never drive the fans next to solwindd.** If your program must write them itself, call `Quit` first (the fans go
   back to the firmware) and tell the user. Better: make it a plugin and keep solwindd's safety rules.
-- **Anyone of the same user may call** (the session bus has no other check); the limits above hold for everyone.
+- **Safety stays in solwindd**, whatever a client sends: the safety limit, the lowest speed of a plugin, checking that a
+  speed took, handing the fans back when it quits or crashes.
+- **Settings** (`~/.config/solwind/settings.json`) are solwindd's: change them through it, not in the file.
 
 ## When something doesn't work
 
-`solwind status`, `solwind kbd info`, `PluginFailures`, `solwind log -f`, `solwind report` (a text file for a bug
-report; nothing is sent anywhere).
+`solwind status`, `solwind kbd info`, `solwind log -f`, `solwind report` (a text file for a bug report; nothing is sent
+anywhere).
 
 ## Stability
 
 From API 2 on, the interface only grows: what an `ApiVersion` has stays, with the same meaning. A change that can't keep
-that becomes a new interface next to the old one. API 2 itself changed three things for safety that a Solwind 1.0.0
-client can notice; [DBUS.md](DBUS.md) "Versions" lists them and every addition.
+that becomes a new interface next to the old one. The lines of `solwind watch` and the QML module follow the same rule.
+API 2 itself changed three things for safety that a Solwind 1.0.0 client can notice; [DBUS.md](DBUS.md) "Versions" lists
+them and every addition.

@@ -33,7 +33,7 @@ static void showFans(const QVariant &fans)
     int i = 0;
     for (const QVariantMap &f : maps(fans))
         out << "  fan " << i++ << " " << f.value("name").toString() << ": " << f.value("current").toDouble() << "% ("
-            << (f.value("auto").toBool() ? "automatic" : "driven by Solwind") << "), " << f.value("rpm").toDouble()
+            << f.value("state").toString() << "), " << f.value("rpm").toDouble()
             << " RPM\n";
     out.flush();
 }

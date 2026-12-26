@@ -189,8 +189,8 @@ installed)
     t "  The window is a separate app: https://github.com/Solwind-app/Solwind-quickshell" \
       "  Pencere ayrı bir uygulama: https://github.com/Solwind-app/Solwind-quickshell"
     if [ ! -f /etc/udev/rules.d/90-solwind.rules ] && ls -d /sys/class/leds/*kbd_backlight* /sys/class/leds/*kbd_zoned_backlight* >/dev/null 2>&1; then
-        t "  Keyboard light permission (optional): sudo make udev (or Grant permission in Solwind-quickshell)" \
-          "  Klavye ışığı izni (isteğe bağlı): sudo make udev (ya da Solwind-quickshell'de İzin ver)"
+        t "  Keyboard light permission (optional), with Solwind running: solwind kbd allow (or Grant permission in Solwind-quickshell)" \
+          "  Klavye ışığı izni (isteğe bağlı), Solwind çalışırken: solwind kbd allow (ya da Solwind-quickshell'de İzin ver)"
     fi
     ;;
 removed)

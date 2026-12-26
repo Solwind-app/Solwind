@@ -43,7 +43,7 @@ Solwind is a background service, **solwindd**, that drives your laptop's fans an
 
 | You want to | Read |
 |---|---|
-| write your own UI, widget or script on top of Solwind | [docs/WRITING-A-UI.md](docs/WRITING-A-UI.md), with examples in Python, C++ and QML |
+| write your own UI, widget or script on top of Solwind | [docs/WRITING-A-UI.md](docs/WRITING-A-UI.md): for Quickshell it is [one file to copy](docs/examples/quickshell/Solwind.qml), with examples in QML, Python and C++ |
 | look up a D-Bus property or method | [docs/DBUS.md](docs/DBUS.md) |
 | add support for your laptop (usually a JSON file, no code) | [docs/PLUGINS.md](docs/PLUGINS.md) |
 | know what the root fan helper does and allows | [docs/HELPER.md](docs/HELPER.md) |
@@ -134,7 +134,7 @@ cd hp-wmi-fan-and-backlight-control
 make install-arch                 # other distros: make && sudo make install-dkms
 ```
 
-After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp-wmi-keyboard` (or its JSON form `HP/hp-wmi-keyboard-json`, which needs no build; not both), then run `sudo make udev` (or use **Grant permission** on the window's Keyboard page).
+After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp-wmi-keyboard` (or its JSON form `HP/hp-wmi-keyboard-json`, which needs no build; not both), then run `solwind kbd allow` (or use **Grant permission** on the window's Keyboard page). It lets your user, and nobody else, set the light without root; `solwind kbd deny` takes that back.
 
 ### HP fans without NBFC
 
@@ -200,6 +200,7 @@ solwind boost 15                  # max fan for 15 minutes (on / off)
 solwind fan 1 fixed 40            # one fan: auto | fixed <%> | curve 45:20 60:50 80:100; all: every fan
 solwind kbd color "#ff0000"       # also brightness, effect, speed, info
 solwind log -f                    # the service's log
+solwind watch                     # for scripts and UIs: everything as JSON lines, live
 solwind --help                    # everything
 ```
 
@@ -234,7 +235,7 @@ solwind start
 - **Fans** of JSON plugins are written only by `solwind-helper` ([docs/HELPER.md](docs/HELPER.md)); NBFC writes through its own service.
   - It writes only through root-owned JSON plugins, for a user you allowed, one program at a time.
   - It never writes below a plugin's lowest speed, and runs the fans at 100% at 95 °C.
-- **The keyboard permission** is a udev rule for your user only. `sudo make uninstall-udev` (or **Remove permission** in the window) undoes it.
+- **The keyboard permission** is a udev rule for your user only. `solwind kbd deny` (or **Remove permission** in the window) undoes it.
 - **Passwords:** NBFC actions and `solwind helper` commands ask for your password every time. Solwind never sees it.
 - **Other projects' files:** Solwind never edits NBFC's config files or Caelestia's files.
 
