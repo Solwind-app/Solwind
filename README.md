@@ -80,6 +80,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. "Tested" 
 |---|---|---|
 | CMake, Qt 6.5 or newer, a C++20 compiler, git, libsystemd headers | building it | `cmake`, `qt6-base`, `qt6-declarative`, `base-devel`, `git` (`systemd` has the headers) |
 | systemd, a polkit agent | the service, password dialogs | `systemd`, e.g. `hyprpolkitagent` |
+| Optional | new plugins without a new Solwind | `openssh` (8.1 or newer: checks the signed plugin list) |
 | Optional | NVIDIA readings, GPU names | `nvidia-utils`, `pciutils` |
 
 ```sh
@@ -231,10 +232,12 @@ solwind start
 
 ## Security
 
-- **Plugins** come from [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins), pinned to an exact commit in `plugin-catalog.json`.
+- **Plugins** come from [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins). The catalog pins each one to an exact commit.
   - C++ plugins are built on your computer, as you, and run inside solwindd as your user.
   - A plugin file someone else could change isn't loaded.
-  - There is no signature: the catalog is as trustworthy as the Solwind-app GitHub organization (and the accounts that can push to it).
+  - Every plugin gets in through a pull request that a maintainer approves.
+  - A catalog newer than the one that came with Solwind is used only if it is signed with a key in `catalog-signers`. The key isn't on GitHub, so the GitHub account alone isn't enough to give you other plugins ([how it works](docs/PLUGINS.md#how-a-plugin-gets-to-you)).
+  - The Solwind you install with git is as trustworthy as the Solwind-app GitHub organization.
 - **Fans** of JSON plugins are written only by `solwind-helper` ([docs/HELPER.md](docs/HELPER.md)); NBFC writes through its own service.
   - It writes only through root-owned JSON plugins, for a user you allowed, one program at a time.
   - It never writes below a plugin's lowest speed, and runs the fans at 100% at 95 °C.

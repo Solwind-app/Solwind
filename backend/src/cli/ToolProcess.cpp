@@ -5,6 +5,7 @@
 #include <QRegularExpression>
 
 #include <csignal>
+#include <sys/resource.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -46,11 +47,16 @@ int runLogged(const QString &program, const QStringList &args, const QString &di
     return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
 }
 
-std::optional<QByteArray> toolOutput(const QString &program, const QStringList &args, int timeoutMs, QString *error, const QByteArray &input)
+std::optional<QByteArray> toolOutput(const QString &program, const QStringList &args, int timeoutMs, QString *error, const QByteArray &input,
+                                     qint64 maxFile)
 {
     QProcess p;
     p.setProcessEnvironment(toolEnvironment());
-    p.setChildProcessModifier([] { ::setpgid(0, 0); });
+    p.setChildProcessModifier([maxFile] {
+        ::setpgid(0, 0);
+        const rlimit most{ rlim_t(maxFile), rlim_t(maxFile) };
+        if (maxFile > 0) ::setrlimit(RLIMIT_FSIZE, &most);
+    });
     p.start(program, args);
     if (!p.waitForStarted(10000)) { *error = u"%1: %2"_s.arg(program, p.errorString()); return std::nullopt; }
     if (!input.isEmpty()) p.write(input);

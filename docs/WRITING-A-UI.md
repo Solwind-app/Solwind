@@ -232,7 +232,9 @@ them to Auto and told the user; there is nothing to do.
 - **Start, stop, start at login:** the `solwind start`, `solwind restart` and `solwind quit` commands (`Quit` over
   D-Bus), and `systemctl --user enable solwind.service`.
 - **Plugins:** `daemon.Plugins` (loaded) and `PluginFailures` (not loaded, and why). The catalog, for a page that
-  installs them: `solwind plugin list --json`, then `solwind plugin install <name>` and `solwind restart`.
+  installs them: `solwind plugin list --json`, then `solwind plugin install <name>` and `solwind restart`. The list may go
+  online for a newer catalog (if the last answer is older than an hour; up to 10 s without one), so don't wait for it in the UI's thread;
+  `catalog.note` says why it may not be the newest, a plugin's `needs` that it needs a newer Solwind.
 - **Adding a laptop from your UI:** `ProbePlugins` returns the drafts `solwind plugin probe` makes: the JSON text, what
   was read, what the user must check. Show them, let the user fill in what must be checked (for fans the lowest speed),
   save the file and offer `solwind helper install <file>` and `solwind helper test <Brand>/<name>`.

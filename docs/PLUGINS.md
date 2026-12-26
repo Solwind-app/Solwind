@@ -222,30 +222,35 @@ temperature, so after 15 s the safety rule would run the fan at full speed.
 
 ## 4. Send it
 
-1. Fork [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins) and add `<Brand>/<name>/<name>.plugin.json`.
-2. Open a pull request: the laptops (model and `cat /sys/class/dmi/id/board_name`), the driver and kernel version,
-   what you tested (the four checks above, as in the [hardware report](https://github.com/Solwind-app/Solwind/issues/new?template=hardware-report.yml) form), and a `solwind report`. An untested plugin is welcome too: it only reads
-   until someone tests it.
-3. Once merged, it gets an entry in Solwind's `plugin-catalog.json`, pinned to that commit:
+As a pull request to [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins): the plugin, and a small file that
+says which laptops it fits. [CONTRIBUTING.md](https://github.com/Solwind-app/Solwind-plugins/blob/main/CONTRIBUTING.md)
+there has the steps and what a review looks at. An untested plugin is welcome too: it only reads until someone tests it.
 
-   ```json
-   {
-       "id": "<Brand>/<name>",
-       "kind": "fan",
-       "description": "<one line: whose fans, through which driver>",
-       "tested": "<the model it was tested on>",
-       "commit": "<the full commit id in Solwind-plugins>",
-       "fits": { "vendors": ["<part of sys_vendor>"], "paths": ["/sys/devices/platform/<the driver's device>"] }
-   }
-   ```
+### How a plugin gets to you
 
-   Then anyone installs it by name: `solwind helper install <Brand>/<name>` for a JSON fan plugin (downloaded at that
-   commit and checked), `solwind plugin install <Brand>/<name>` for the rest. `fits` is how `solwind plugins` says it
-   fits a laptop: every kind listed must match one entry; `vendors` (in `sys_vendor`, any case), `paths` (exists under
-   `/sys/`), `programs` (on PATH), `leds` (a light matching `name`, `*` allowed, and `driver` if given).
+1. A maintainer approves the pull request and merges it.
+2. A maintainer publishes the catalog: the list of every plugin with its exact commit. It is signed on their own computer
+   with a key that isn't on GitHub, and pushed to the branch `catalog` of Solwind-plugins.
+3. Your Solwind asks for it: `solwind plugins` and the window's Plugins page when the last answer is older than an hour,
+   `solwind plugin update` every time, `solwind plugin install` and `solwind helper install` also when they don't know the
+   name. solwindd itself never goes online. Then anyone installs the plugin by name: `solwind helper install <Brand>/<name>` for a JSON fan
+   plugin, `solwind plugin install <Brand>/<name>` for the rest.
 
-A review checks that nothing outside the driver's files is written, the lowest speed, that every way out (quit,
-crash, an error halfway) leaves the fans on automatic, and that `trust` matches what was really tested.
+Solwind uses a published catalog only if
+
+- it is signed (`ssh-keygen -Y`, OpenSSH 8.1 or newer) with a key in Solwind's `catalog-signers`, for this purpose. A key
+  comes and goes only with a new Solwind;
+- its number is higher than the one of the catalog here, so an old list can't be given out again.
+
+It is kept in `~/.local/share/solwind/catalog.signed` and checked again at every use. If the server can't be reached or has
+something that isn't right, Solwind says so and stays with the last good one; without any, with the catalog it came with.
+A server that keeps answering with the same old, correctly signed list can't be told from one with nothing new: `solwind
+plugins` shows the list's date.
+
+If the newest version of a plugin needs a newer Solwind (`needs`), the one you have stays, and a new install gets the one
+your Solwind came with, if it had it. A package that shouldn't go online for this ships an empty `catalog-signers`.
+
+**A new Solwind release** takes the published `catalog.json` as its `plugin-catalog.json`, unchanged.
 
 ## C++ plugins
 

@@ -22,8 +22,11 @@ struct Fits {
 struct Entry {
     QString id, kind, description, tested, commit;
     QString needs;                        // the oldest Solwind it works with ("" = any)
+    QString older;                        // the commit that came with this Solwind, if the newest one needs a newer one
     Fits fits;
     bool forThisSolwind() const;
+    // What this Solwind can install ("": nothing)
+    QString commitHere() const { return forThisSolwind() ? commit : older; }
 };
 
 struct Catalog {

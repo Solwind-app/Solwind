@@ -18,7 +18,7 @@ public:
     struct Files {
         QString bundled;                  // the catalog that came with this Solwind (plugin-catalog.json)
         QString signers;                  // the keys (ssh-keygen's allowed signers). None in it: only the bundled one is used
-        QString kept;                     // the file a published one is kept in: its signature, then its text
+        QString kept;                     // the file a published one is kept in, with its signature
     };
     explicit CatalogStore(Files files) : m_files(std::move(files)) {}
 
@@ -27,7 +27,7 @@ public:
         bool published = false;           // else the bundled one
     };
     // The newest one here; nullopt and why: there is none that can be read. A plugin whose newest version needs a newer
-    // Solwind stays the one that came with this Solwind, if it had it
+    // Solwind also has the commit that came with this one, if it had it (Entry::older)
     std::optional<Loaded> load(QString *why) const;
 
     enum class Refresh {

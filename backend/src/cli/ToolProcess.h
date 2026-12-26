@@ -15,7 +15,8 @@ namespace PluginTool {
 QProcessEnvironment toolEnvironment();
 // Runs a program, its output into the log file; the exit code, -1 if it didn't start or took too long
 int runLogged(const QString &program, const QStringList &args, const QString &dir, int timeoutMs, const QString &log);
-// Runs a program and gives what it printed; nullopt if it failed (*error: its error message, or why it didn't run)
+// Runs a program and gives what it printed; nullopt if it failed (*error: its error message, or why it didn't run).
+// maxFile: the biggest file it may write (0: any)
 std::optional<QByteArray> toolOutput(const QString &program, const QStringList &args, int timeoutMs, QString *error,
-                                     const QByteArray &input = {});
+                                     const QByteArray &input = {}, qint64 maxFile = 0);
 }

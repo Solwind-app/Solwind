@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRandomGenerator>
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -86,6 +87,27 @@ class TstCatalogStore : public QObject
         return l->catalog.plugins.value(0).id.section(u'/', 1) + u' ' + QString::number(l->catalog.serial) + (l->published ? u" published"_s : QString());
     }
     CatalogStore::Asked ask(qint64 maxAge = 0) const { return store().refresh(maxAge, 20000); }
+
+    // A solwind-plugin command: what it prints; said: what it says on stderr
+    QString tool(const QStringList &args, int *code = nullptr, QString *said = nullptr) const
+    {
+        Options o;
+        o.catalog = root(u"bundled.json"_s);
+        o.signers = root(u"signers"_s);
+        o.keptCatalog = root(u"home/catalog.signed"_s);
+        o.pluginDir = root(u"plugins"_s);
+        o.cacheDir = root(u"cache"_s);
+        o.lang = u"en"_s;
+        I18n i18n;
+        QString outText, errText;
+        QTextStream out(&outText), err(&errText);
+        const int rc = PluginTool::run(args, o, i18n, out, err);
+        out.flush();
+        err.flush();
+        if (code) *code = rc;
+        if (said) *said = errText;
+        return outText;
+    }
 
 private slots:
     void initTestCase()
@@ -170,6 +192,34 @@ private slots:
         QCOMPARE(ask().what, Refresh::New);
         QCOMPARE(used(), u"next 8 published"_s);
     }
+    // ssh-keygen also takes a signature without its last line end, or with something after it: whatever the server makes of
+    // the one that is here already, it must not take that one away (an older one would count as newer then)
+    void theSameOneSignedALittleDifferently()
+    {
+        publish(9, "nine");
+        QCOMPARE(ask().what, Refresh::New);
+        const QByteArray t = text(9, "nine"), s = sign(t);
+        for (const QByteArray &sig : { s.trimmed(), s + "x\n", s + s, "\n" + s }) {
+            server(t, sig);
+            ask();
+            QCOMPARE(used(), u"nine 9 published"_s);
+            publish(4, "old");
+            QCOMPARE(ask().what, Refresh::Refused);
+            QCOMPARE(used(), u"nine 9 published"_s);
+        }
+    }
+    // Far more than a catalog: given up while it comes, not after it filled the disk
+    void aServerThatSendsTooMuch()
+    {
+        QByteArray much(40 << 20, 0);
+        QRandomGenerator::global()->fillRange(reinterpret_cast<quint32 *>(much.data()), much.size() / 4);
+        server(text(4, "four"), much);
+        const CatalogStore::Asked a = ask();
+        QCOMPARE(a.what, Refresh::Failed);
+        QVERIFY2(!a.why.isEmpty(), qPrintable(a.why));
+        qInfo("%s", qPrintable(a.why));
+        QCOMPARE(used(), u"bundled 3"_s);
+    }
     void olderThanTheBundledOne()
     {
         publish(2, "old");
@@ -222,42 +272,41 @@ private slots:
     // is listed but not for this Solwind
     void forANewerSolwind()
     {
-        auto needing = [this](QByteArray t) { return t.replace("\"kind\"", "\"needs\": \"999.0\", \"kind\"").replace(QByteArray(40, 'a'), QByteArray(40, 'b')); };
+        auto needing = [](QByteArray t) { return t.replace("\"kind\"", "\"needs\": \"999.0\", \"kind\"").replace(QByteArray(40, 'a'), QByteArray(40, 'b')); };
         QByteArray t = needing(text(4, "bundled"));
         server(t, sign(t));
         QCOMPARE(ask().what, Refresh::New);
         QString why;
         auto l = store().load(&why);
         QVERIFY(l && l->published);
-        QCOMPARE(l->catalog.plugins[0].commit, QString(40, u'a'));
+        QCOMPARE(l->catalog.plugins[0].commitHere(), QString(40, u'a'));
         t = needing(text(5, "new"));
         server(t, sign(t));
         QCOMPARE(ask().what, Refresh::New);
         l = store().load(&why);
-        QVERIFY(l && !l->catalog.plugins[0].forThisSolwind());
+        QVERIFY(l && l->catalog.plugins[0].commitHere().isEmpty());
+    }
+    // Somebody has a published version newer than the one that came with this Solwind, then one is published that needs
+    // a newer Solwind: what they have stays, and is never "updated" to the older one
+    void neverBackToAnOlderVersion()
+    {
+        const QString plugins = root(u"plugins"_s);
+        FakeWorld::writeAt(plugins + u"/T/bundled.so"_s, "x");
+        FakeWorld::writeAt(plugins + u"/T/bundled.json"_s, "{\"source\": \"catalog\", \"commit\": \"" + QByteArray(40, 'c') + "\", \"sdk\": \"" SOLWIND_SDK_ID "\"}");
+        const QByteArray t = text(4, "bundled").replace("\"kind\"", "\"needs\": \"999.0\", \"kind\"").replace(QByteArray(40, 'a'), QByteArray(40, 'b'));
+        server(t, sign(t));
+        const QJsonObject list = QJsonDocument::fromJson(tool({ u"list"_s, u"--json"_s }).toUtf8()).object();
+        QCOMPARE(list.value(u"plugins"_s).toArray()[0].toObject().value(u"state"_s).toString(), u"current"_s);
+        int code = 1;
+        const QString outText = tool({ u"update"_s }, &code);
+        QCOMPARE(code, 0);
+        QVERIFY2(outText.contains(u"the newest one needs Solwind 999.0"_s) && !outText.contains(u"Downloading"_s), qPrintable(outText));
     }
     // The commands: a new plugin is there without a new Solwind; what went wrong is said, and the list still comes
     void commands()
     {
-        Options o;
-        o.catalog = root(u"bundled.json"_s);
-        o.signers = root(u"signers"_s);
-        o.keptCatalog = root(u"home/catalog.signed"_s);
-        o.pluginDir = root(u"plugins"_s);
-        o.cacheDir = root(u"cache"_s);
-        o.lang = u"en"_s;
-        I18n i18n;
         QString said;
-        auto run = [&](const QStringList &args, int *code = nullptr) {
-            QString text;
-            said.clear();
-            QTextStream out(&text), err(&said);
-            const int rc = PluginTool::run(args, o, i18n, out, err);
-            if (code) *code = rc;
-            out.flush();
-            err.flush();
-            return text;
-        };
+        auto run = [&](const QStringList &args, int *code = nullptr) { return tool(args, code, &said); };
         publish(4, "four");
         QVERIFY(run({ u"list"_s }).contains(u"T/four  (fans)"_s));
         QVERIFY2(said.isEmpty(), qPrintable(said));
@@ -279,17 +328,17 @@ private slots:
         QVERIFY(run({ u"list"_s }).contains(u"needs Solwind 999.0 or newer"_s));
         // Another key: said, in the window's list too
         server(text(8, "evil"), sign(text(8, "evil"), u"theirs"_s));
-        run({ u"update"_s }, &code);
-        QCOMPARE(code, 0);
+        QVERIFY(!run({ u"update"_s }, &code).contains(u"Everything is up to date"_s));
+        QCOMPARE(code, 1);
         QVERIFY2(said.contains(u"isn't trusted"_s), qPrintable(said));
-        QVERIFY(QFile::remove(o.keptCatalog));
+        QVERIFY(QFile::remove(root(u"home/catalog.signed"_s)));
         const QJsonObject j = QJsonDocument::fromJson(run({ u"list"_s, u"--json"_s }).toUtf8()).object();
         QVERIFY(j.value(u"catalog"_s).toObject().value(u"note"_s).toString().contains(u"isn't trusted"_s));
         QCOMPARE(j.value(u"plugins"_s).toArray()[0].toObject().value(u"id"_s).toString(), u"T/bundled"_s);
         // No network
         QVERIFY(QDir().rename(root(u"repo.git"_s), root(u"gone"_s)));
         QVERIFY(run({ u"list"_s }).contains(u"T/bundled"_s));
-        QVERIFY2(said.contains(u"Couldn't ask for a newer plugin list"_s), qPrintable(said));
+        QVERIFY2(said.contains(u"Couldn't get a newer plugin list"_s), qPrintable(said));
     }
     void changedInTheHomeFolder()
     {
@@ -297,8 +346,10 @@ private slots:
         QCOMPARE(ask().what, Refresh::New);
         QFile f(root(u"home/catalog.signed"_s));
         QVERIFY(f.open(QIODevice::ReadWrite));
-        const QByteArray t = f.readAll().replace(": 4,", ": 9,").replace("T/four", "T/evil");
-        QVERIFY(t.contains("T/evil") && t.contains(": 9,") && f.seek(0) && f.write(t) == t.size());
+        QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        o.insert(u"catalog.json"_s, QString::fromLatin1(text(9, "evil").toBase64()));
+        const QByteArray t = QJsonDocument(o).toJson();
+        QVERIFY(o.contains(u"catalog.json.sig"_s) && f.seek(0) && f.resize(0) && f.write(t) == t.size());
         f.close();
         QCOMPARE(used(), u"bundled 3"_s);
         QCOMPARE(ask().what, Refresh::New);

@@ -53,7 +53,7 @@ var dict = {
         "The plugin list is of %1": "Eklenti listesinin tarihi: %1",
         "installed, the newest one needs Solwind %1": "kurulu, en yenisi Solwind %1 istiyor",
         "%1: the newest one needs Solwind %2 or newer, left as it is": "%1: en yenisi Solwind %2 veya daha yenisini istiyor, olduğu gibi bırakıldı",
-        "Couldn't ask for a newer plugin list, using the one here: %1": "Daha yeni bir eklenti listesi sorulamadı, buradaki kullanılıyor: %1",
+        "Couldn't get a newer plugin list, using the one here: %1": "Daha yeni bir eklenti listesi alınamadı, buradaki kullanılıyor: %1",
         "The plugin list on the server isn't trusted and isn't used, the last good one stays: %1": "Sunucudaki eklenti listesine güvenilmiyor ve kullanılmıyor, son sağlam liste kalıyor: %1",
         "installed, an update is in the catalog: solwind plugin update": "kurulu, katalogda güncellemesi var: solwind plugin update",
         "installed, built for another Solwind: solwind plugin update": "kurulu, başka bir Solwind için derlenmiş: solwind plugin update",
