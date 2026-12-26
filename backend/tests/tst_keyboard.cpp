@@ -550,6 +550,14 @@ private slots:
         QTRY_VERIFY(!k->permBusy());
         QCOMPARE(k->error(), u"Cancelled."_s);
         QVERIFY(QString::fromUtf8(w->calls()).contains(u"pkexec sh -c rm -f /etc/udev/rules.d/90-solwind.rules"_s));
+        // Everything else pkexec couldn't do (127: not authorized, no password dialog on this desktop) is no "cancelled":
+        // it says why
+        w->write(u"pkexec-noexec"_s, "127");
+        w->write(u"pkexec-says"_s, "Error executing command as another user: Not authorized\n");
+        k->revokePermission();
+        QTRY_VERIFY(!k->permBusy());
+        QCOMPARE(k->error(), u"Failed: Error executing command as another user: Not authorized"_s);
+        QFile::remove(w->cct() + u"/pkexec-says"_s);
     }
 
     // ---------- reading one at a time, theme ----------

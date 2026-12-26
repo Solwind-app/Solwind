@@ -693,10 +693,11 @@ void KeyboardController::revokePermission()
 void KeyboardController::permDone(int code, const QByteArray &out, const QByteArray &err)
 {
     m_permBusy = false;
-    // 126/127: password dialog dismissed / not authorised
+    // (pkexec: 126 is the password dialog dismissed; 127 everything it couldn't do - not authorized, no dialog on this
+    // desktop, pkexec itself missing - and it says which)
     if (code != 0) {
         const QString text = js::trim(QString::fromUtf8(err.isEmpty() ? out : err));
-        m_error = code == 126 || code == 127 ? m_i18n.t(u"Cancelled."_s) : m_i18n.t(u"Failed: %1"_s).arg(text.section(u'\n', 0, 0));
+        m_error = code == 126 ? m_i18n.t(u"Cancelled."_s) : m_i18n.t(u"Failed: %1"_s).arg(text.section(u'\n', 0, 0));
     } else {
         restoreSavedEffect();                             // a write that failed earlier may have stopped the effect
         m_lostEffect = false;
