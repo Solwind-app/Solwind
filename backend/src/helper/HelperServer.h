@@ -78,9 +78,13 @@ public:
     std::function<bool(uid_t)> sessionActive;  // sd_uid_get_state(uid) == "active" (to claim)
     std::function<bool(uid_t)> sessionOpen;    // ... "active" or "online": still logged in (to keep the lease)
     void tick();
+    // ms until tick() has something to do: a lease or a hand-back being tried is looked at once a second, a waiting speed
+    // and the end of a lease at their time, a silent connection after its minute. nullopt: nothing, and no timer runs
+    std::optional<qint64> dueIn() const;
     bool hasLease() const { return m_lease != nullptr; }
 
 private:
+    void schedule();                           // the timer to dueIn(): after everything that can change it
     struct Client;
     struct Lease;
     void accept();

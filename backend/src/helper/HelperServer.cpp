@@ -157,9 +157,9 @@ HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(par
         ::free(state);
         return open;
     };
-    m_timer.setInterval(100);
-    connect(&m_timer, &QTimer::timeout, this, &HelperServer::tick);
-    m_timer.start();
+    m_timer.setSingleShot(true);
+    m_timer.setTimerType(Qt::PreciseTimer);               // (a coarse one may end 5 % early, and would be started again)
+    connect(&m_timer, &QTimer::timeout, this, [this] { tick(); schedule(); });
 }
 
 HelperServer::~HelperServer()
@@ -231,8 +231,9 @@ void HelperServer::adopt(QLocalSocket *s)
         c->uid = cr.uid;
         c->pid = cr.pid;
         m_clients << c;
-        connect(s, &QLocalSocket::readyRead, this, [this, c] { read(c); });
-        connect(s, &QLocalSocket::disconnected, this, [this, c] { drop(c); });
+        connect(s, &QLocalSocket::readyRead, this, [this, c] { read(c); schedule(); });
+        connect(s, &QLocalSocket::disconnected, this, [this, c] { drop(c); schedule(); });
+        schedule();
     }
 }
 
@@ -524,6 +525,7 @@ QStringList HelperServer::handBackLeftManual()
         if (!left.failed.isEmpty()) m_handBacks.push_back(std::move(d));
     }
     for (const QString &f : done) log(u"left on manual, back to automatic: "_s + f);
+    schedule();
     return done;
 }
 
@@ -570,6 +572,29 @@ void HelperServer::hotRule()
     if (change) log(u"%1: at the temperature limit (%2 °C): 100 %"_s.arg(l.plugin).arg(std::isfinite(t) ? QString::number(t) : u"none"_s));
     // (and again each second while the write fails)
     if (change || !l.lastError.isEmpty()) apply();
+}
+
+std::optional<qint64> HelperServer::dueIn() const
+{
+    const qint64 at = now();
+    std::optional<qint64> due;
+    const auto by = [&](qint64 when) { due = std::min(due.value_or(when), when); };
+    for (const Client *c : m_clients)
+        if (!m_lease || m_lease->client != c) by(c->lastSeen + helper::idleMs);
+    if (m_lease || !m_handBacks.empty()) by(m_lastCheck < 0 ? at : m_lastCheck + 1000);
+    if (m_lease) {
+        by(m_lease->lastPing + helper::leaseMs);
+        if (m_lease->dirty) by(m_lease->lastApply + helper::applyEveryMs);
+    }
+    return due ? std::optional(std::max<qint64>(0, *due - at)) : std::nullopt;
+}
+
+void HelperServer::schedule()
+{
+    const auto in = dueIn();
+    // (a timer can end a moment before its time by now(): then again shortly, never in a busy loop)
+    if (in) m_timer.start(int(std::clamp<qint64>(*in, 20, helper::idleMs)));
+    else m_timer.stop();
 }
 
 void HelperServer::tick()

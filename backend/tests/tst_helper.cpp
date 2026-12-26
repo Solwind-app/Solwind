@@ -8,6 +8,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -781,6 +782,61 @@ private slots:
             advance(3000);
             QCOMPARE(file(u"pwm1_enable"_s), 1);
         }
+    }
+    // It sleeps until something is due, and forever while nobody is connected and nothing is left to hand back
+    void sleepsUntilSomethingIsDue()
+    {
+        world();
+        QVERIFY(!h->dueIn());
+        auto c = std::make_unique<Client>();
+        QVERIFY(c->open(sock));
+        QVERIFY(c->hello().value(u"ok"_s).toBool());
+        QCOMPARE(h->dueIn(), std::optional<qint64>(60000));         // (a silent connection is closed then)
+        const qint64 claimed = t;
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        advance(100);
+        QCOMPARE(h->dueIn(), std::optional<qint64>(1000));          // the lease: its files, once a second
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        t += 600;
+        QCOMPARE(h->dueIn(), std::optional<qint64>(400));
+        QCOMPARE(code(setFan(*c, 0, 70)), u"ok"_s);                 // (waits: at most one write a second)
+        t += 390;
+        h->tick();
+        QCOMPARE(file(u"pwm1"_s), 153);
+        QCOMPARE(h->dueIn(), std::optional<qint64>(10));
+        // Without a ping: the end of the lease, 15 s after the claim, and not a second later
+        while (h->hasLease()) { t += std::max<qint64>(1, *h->dueIn()); h->tick(); }
+        QCOMPARE(t, claimed + 15000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        c.reset();
+        QTRY_VERIFY(!h->dueIn());
+        // A hand-back that failed keeps it awake until it took
+        c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner);
+        c.reset();
+        QTRY_VERIFY(!h->hasLease());
+        QVERIFY(h->dueIn() && *h->dueIn() <= 1000);
+        QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner | QFile::WriteOwner);
+        advance(1100);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(!h->dueIn());
+    }
+    // The same by its own timer, on the real clock: a speed that has to wait is written a second after the last one
+    void waitingSpeedByItsOwnTimer()
+    {
+        world();
+        QElapsedTimer real;
+        real.start();
+        h->now = [&] { return real.elapsed(); };
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        QCOMPARE(code(setFan(*c, 0, 70)), u"ok"_s);
+        QCOMPARE(file(u"pwm1"_s), 153);
+        QTRY_COMPARE_WITH_TIMEOUT(file(u"pwm1"_s), 179, 1500);
+        QVERIFY(h->hasLease());
     }
     // At the hard limit a 100 % that fails is written again each second
     void hotWriteRetried()
