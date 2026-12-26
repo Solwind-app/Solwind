@@ -1,5 +1,7 @@
 #include "Catalog.h"
 
+#include "plugins/Sysfs.h"
+
 #include <QDate>
 #include <QDir>
 #include <QFile>
@@ -77,7 +79,10 @@ bool parseFits(const QJsonObject &o, Fits *f, QString *why)
             ok = stringList(*it, &f->paths, [](const QString &s) { return s.startsWith(u"/sys/"_s) && !s.contains(u".."_s); });
         else if (k == u"vendors"_s)
             ok = stringList(*it, &f->vendors, [](const QString &s) { return !s.trimmed().isEmpty(); });
-        else if (k == u"leds"_s && it->isArray()) {
+        else if (k == u"hwmon"_s)
+            ok = stringList(*it, &f->hwmon, [](const QString &s) { return !s.isEmpty() && !s.contains(u'/'); });
+        else if (k != u"leds"_s) { f->newer = true; continue; }
+        else if (it->isArray()) {
             ok = !it->toArray().isEmpty();
             for (const QJsonValue &x : it->toArray()) {
                 const QJsonObject l = x.toObject();
@@ -127,6 +132,9 @@ bool parseCatalog(const QByteArray &json, Catalog *out, QString *why)
         if (en.description.trimmed().isEmpty()) return bad(u"no description"_s);
         if (o.contains(u"fits"_s) && (!o.value(u"fits"_s).isObject() || !parseFits(o.value(u"fits"_s).toObject(), &en.fits, why)))
             return bad(why->isEmpty() ? u"fits isn't an object"_s : *why);
+        en.sha256 = o.value(u"sha256"_s).toString();
+        static const QRegularExpression sha256(u"\\A[0-9a-f]{64}\\z"_s);
+        if (o.contains(u"sha256"_s) && !sha256.match(en.sha256).hasMatch()) return bad(u"sha256 isn't a checksum"_s);
         en.needs = o.value(u"needs"_s).toString();
         static const QRegularExpression version(u"\\A[0-9]{1,4}(\\.[0-9]{1,4}){1,2}\\z"_s);
         if (o.contains(u"needs"_s) && !version.match(en.needs).hasMatch()) return bad(u"needs isn't a version (1.2.0)"_s);
@@ -146,6 +154,8 @@ Fit fits(const Fits &f, const QString &sysRoot)
 {
     if (f.empty()) return Fit::Unknown;
     const QString sys = sysRoot + u"/sys"_s;
+    Paths paths;
+    paths.sysRoot = sysRoot;
     if (!f.programs.isEmpty()
         && std::none_of(f.programs.begin(), f.programs.end(), [](const QString &p) { return !QStandardPaths::findExecutable(p).isEmpty(); }))
         return Fit::No;
@@ -158,6 +168,9 @@ Fit fits(const Fits &f, const QString &sysRoot)
         if (std::none_of(f.vendors.begin(), f.vendors.end(), [&](const QString &x) { return vendor.contains(x, Qt::CaseInsensitive); }))
             return Fit::No;
     }
+    if (!f.hwmon.isEmpty()
+        && std::none_of(f.hwmon.begin(), f.hwmon.end(), [&](const QString &name) { return !sysfs::findHwmon(paths, name).isEmpty(); }))
+        return Fit::No;
     if (!f.leds.isEmpty()) {
         const QStringList lights = QDir(sys + u"/class/leds"_s).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System);
         bool any = false;
@@ -172,6 +185,6 @@ Fit fits(const Fits &f, const QString &sysRoot)
         }
         if (!any) return Fit::No;
     }
-    return Fit::Yes;
+    return f.newer ? Fit::Unknown : Fit::Yes;
 }
 }

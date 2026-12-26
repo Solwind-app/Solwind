@@ -5,6 +5,7 @@
 #include "cli/PluginTool.h"
 #include "core/I18n.h"
 
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QScopeGuard>
 #include <QJsonDocument>
@@ -86,7 +87,7 @@ private slots:
             catalogWith(entry(", \"fits\": {\"paths\": [\"/sys/../etc\"]}")), catalogWith(entry(", \"fits\": {\"leds\": [{\"name\": \"a/b\"}]}")),
             catalogWith(entry(", \"fits\": {\"leds\": [{\"name\": \"x\", \"driver\": \"y\", \"run\": \"z\"}]}")),
             catalogWith(entry(", \"fits\": {\"leds\": [{\"name\": \"x\", \"driver\": 1}]}")),
-            catalogWith(entry(", \"fits\": {\"commands\": [\"x\"]}")),
+            catalogWith(entry(", \"fits\": {\"hwmon\": [\"a/b\"]}")), catalogWith(entry(", \"sha256\": \"12\"")),
             catalogWith("3"),
         };
         for (const QByteArray &b : bad) {
@@ -116,6 +117,64 @@ private slots:
             QVERIFY2(!parseCatalog(with(head, entry()), &c, &why), head);
         for (const char *needs : { "\"\"", "\"new\"", "2", "\"1.2.0; x\"" })
             QVERIFY2(!parseCatalog(catalogWith(entry(", \"needs\": " + QByteArray(needs))), &c, &why), needs);
+    }
+    // A way to fit that only a later Solwind knows: the plugin stays in the list, nobody says whether it fits
+    void fitsOfANewerSolwind()
+    {
+        Catalog c;
+        QString why;
+        QVERIFY2(parseCatalog(catalogWith(entry(", \"fits\": {\"moonPhase\": [\"full\"]}")), &c, &why), qPrintable(why));
+        QCOMPARE(fits(c.plugins[0].fits, QString()), Fit::Unknown);
+    }
+    // A JSON fan plugin of the catalog (it has a checksum) is the fan helper's: the list says how it stands there and
+    // which command it takes, update says when there is a newer one (root installs it, not this tool)
+    void aFanPluginOfTheHelper()
+    {
+        QTemporaryDir d;
+        const QString helper = d.path() + u"/helper"_s;
+        const QByteArray json = R"({"solwind": 1, "id": "HP/x", "kind": "fan", "version": "1", "description": "x",
+            "fan": {"trust": "untested", "hwmon": {"name": "hp"}, "mode": {"file": "pwm1_enable", "manual": 1, "auto": 2},
+                    "fans": [{"name": "CPU", "pwm": "pwm1"}], "minPercent": 42}})";
+        auto catalogOf = [&](const QByteArray &text) {
+            FakeWorld::writeAt(d.path() + u"/catalog.json"_s, catalogWith(entry(", \"sha256\": \""
+                + QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex() + "\"").replace("keyboard", "fan")));
+        };
+        Options o;
+        o.catalog = d.path() + u"/catalog.json"_s;
+        o.pluginDir = d.path() + u"/plugins"_s;
+        o.cacheDir = d.path() + u"/cache"_s;
+        o.lang = u"en"_s;
+        I18n i18n;
+        auto tool = [&](const QStringList &args, int code = 0) {
+            QString outText, errText;
+            QTextStream out(&outText), err(&errText);
+            const int rc = run(args, o, i18n, out, err);
+            out.flush();
+            return rc == code ? outText : u"<%1> "_s.arg(rc) + errText;
+        };
+        auto row = [&] {
+            const QJsonObject p = QJsonDocument::fromJson(tool({ u"list"_s, u"--json"_s }).toUtf8()).object().value(u"plugins"_s).toArray()[0].toObject();
+            return p.value(u"state"_s).toString() + (p.value(u"helper"_s).toBool() ? u" helper"_s : QString());
+        };
+        qputenv("SOLWIND_HELPER_PLUGINS", QFile::encodeName(helper));
+        const auto unset = qScopeGuard([] { qunsetenv("SOLWIND_HELPER_PLUGINS"); });
+        catalogOf(json);
+        QCOMPARE(row(), u"none helper"_s);
+        QVERIFY(tool({ u"list"_s }).contains(u"not installed: solwind helper install HP/x"_s));
+        FakeWorld::writeAt(helper + u"/HP/x.plugin.json"_s, json);
+        QCOMPARE(row(), u"current helper"_s);
+        QVERIFY(tool({ u"list"_s }).contains(u"installed for the fan helper, up to date"_s));
+        QCOMPARE(tool({ u"update"_s }), u"Everything is up to date\n"_s);
+        QCOMPARE(tool({ u"update"_s, u"HP/x"_s }), u"Everything is up to date\n"_s);
+        catalogOf(QByteArray(json).replace("42", "45"));
+        QCOMPARE(row(), u"update helper"_s);
+        QVERIFY(tool({ u"list"_s }).contains(u"an update is in the catalog: solwind helper install HP/x"_s));
+        QCOMPARE(tool({ u"update"_s }), u"HP/x: an update for the fan helper is in the catalog: solwind helper install HP/x\n"_s);
+        // One in your own folder too: the helper's is the one that counts, and the row is about that
+        FakeWorld::writeAt(o.pluginDir + u"/HP/x.plugin.json"_s, json);
+        QCOMPARE(row(), u"update helper"_s);
+        QFile::remove(helper + u"/HP/x.plugin.json"_s);
+        QCOMPARE(row(), u"hand"_s);
     }
     // Solwind's own catalog: valid, every plugin says when it fits
     void solwindsCatalog()
@@ -162,6 +221,16 @@ private slots:
         QCOMPARE(fits(p, w.sysRoot()), Fit::No);
         FakeWorld::writeAt(sys + u"/class/dmi/id/sys_vendor"_s, "HP\n");
         QCOMPARE(fits(p, w.sysRoot()), Fit::Yes);
+
+        Fits h;
+        h.hwmon = { u"asus_custom_fan_curve"_s };
+        QCOMPARE(fits(h, w.sysRoot()), Fit::No);
+        FakeWorld::writeAt(sys + u"/class/hwmon/hwmon77/name"_s, "asus_custom_fan_curve\n");
+        QCOMPARE(fits(h, w.sysRoot()), Fit::Yes);
+        h.newer = true;                                          // (and something this Solwind doesn't know)
+        QCOMPARE(fits(h, w.sysRoot()), Fit::Unknown);
+        h.hwmon = { u"other"_s };
+        QCOMPARE(fits(h, w.sysRoot()), Fit::No);
     }
     void installedPlugins()
     {

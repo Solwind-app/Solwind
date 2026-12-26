@@ -54,7 +54,7 @@ solwind restart
 | Command | What root does |
 |---|---|
 | `solwind helper allow` / `deny` | adds / removes your uid in `helper.conf` |
-| `solwind helper install <file>` | checks the JSON fan plugin and writes it to `/etc/solwind/plugins/<Brand>/<name>.plugin.json` (root, 0644). Root reads only its text from stdin, never a path you chose. A `Brand/name` is looked up in Solwind's examples, then in the catalog (downloaded as you, at its pinned commit) |
+| `solwind helper install <file>` | checks the JSON fan plugin and writes it to `/etc/solwind/plugins/<Brand>/<name>.plugin.json` (root, 0644). Root reads only its text from stdin, never a path you chose. A `Brand/name` is one of the catalog (downloaded as you, at its pinned commit) |
 | `solwind helper remove <Brand/name>` | removes it and its test mark |
 | `solwind helper test <Brand/name> [off]` | an untested plugin may write for 2 hours (`/run/solwind/testing`) |
 

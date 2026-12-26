@@ -235,6 +235,8 @@ them to Auto and told the user; there is nothing to do.
   installs them: `solwind plugin list --json`, then `solwind plugin install <name>` and `solwind restart`. The list may go
   online for a newer catalog (if the last answer is older than an hour; up to 10 s without one), so don't wait for it in the UI's thread;
   `catalog.note` says why it may not be the newest, a plugin's `needs` that it needs a newer Solwind.
+  One with `helper: true` is the root fan helper's: `solwind helper install <name>` and `solwind helper remove <name>` (they
+  ask for the password) instead of `solwind plugin ...`.
 - **Adding a laptop from your UI:** `ProbePlugins` returns the drafts `solwind plugin probe` makes: the JSON text, what
   was read, what the user must check. Show them, let the user fill in what must be checked (for fans the lowest speed),
   save the file and offer `solwind helper install <file>` and `solwind helper test <Brand>/<name>`.

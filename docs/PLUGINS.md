@@ -55,18 +55,18 @@ here; 1: not valid (the message names the field); 3: valid, but not for this lap
 
 ### A fan plugin
 
-[`examples/plugins/HP/hp-wmi-fan.plugin.json`](examples/plugins/HP/hp-wmi-fan.plugin.json), the one that drives HP
-Victus / Omen fans:
+[`HP/hp-wmi-fan`](https://github.com/Solwind-app/Solwind-plugins/blob/main/HP/hp-wmi-fan/hp-wmi-fan.plugin.json),
+the one that drives HP Victus / Omen fans:
 
 ```json
 {
     "solwind": 1,
     "id": "HP/hp-wmi-fan",
     "kind": "fan",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "module": "hp-wmi (hp-wmi-fan-and-backlight-control)",
     "priority": 60,
-    "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2 (the C++ plugin HP/hp-wmi-fan as a JSON plugin)",
+    "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, without NBFC",
     "fan": {
         "trust": "writeTested",
         "testedBoards": ["8BBD"],
@@ -125,10 +125,10 @@ The name of the speed file says which one it is; all fans of a plugin use the sa
 | `fan<N>_boost` | 60 % of `pwmMax`, *added* to the speed the firmware chose: `minPercent` 0 is as slow as automatic, never slower | 0 (`zeroIsAutomatic`) | alienware-wmi |
 | `pwm<N>_auto_point{p}_pwm` | 60 % of `pwmMax` to every point of the firmware's curve (`{p}` = 1, 2, ...; the temperatures stay), then `manual` | `reset`, `manual`, `reset`: the factory curve is read, applied, and left to the firmware | asus-wmi |
 
-Only the first one has run on a real laptop (HP). The others were written from the kernel's sources; the examples
-[`Lenovo/lenovo-wmi-fan`](examples/plugins/Lenovo/lenovo-wmi-fan.plugin.json),
-[`Alienware/alienware-fan-boost`](examples/plugins/Alienware/alienware-fan-boost.plugin.json) and
-[`ASUS/asus-fan-curve`](examples/plugins/ASUS/asus-fan-curve.plugin.json) are `untested`: if you have such a laptop, a
+Only the first one has run on a real laptop (HP). The others were written from the kernel's sources;
+[`Lenovo/lenovo-wmi-fan`](https://github.com/Solwind-app/Solwind-plugins/blob/main/Lenovo/lenovo-wmi-fan/lenovo-wmi-fan.plugin.json),
+[`Alienware/alienware-fan-boost`](https://github.com/Solwind-app/Solwind-plugins/blob/main/Alienware/alienware-fan-boost/alienware-fan-boost.plugin.json) and
+[`ASUS/asus-fan-curve`](https://github.com/Solwind-app/Solwind-plugins/blob/main/ASUS/asus-fan-curve/asus-fan-curve.plugin.json) are `untested`: if you have such a laptop, a
 test and a report is what they need.
 
 A curve is only for a driver that can bring its factory curve back (`reset`): on others the points you write *are* the
@@ -157,7 +157,7 @@ firmware's curve from then on, and "automatic" would run your last speed at ever
 | `keyboard.tested`, `keyboard.effectsTested` | | the drivers it was tested with; software effects (they write many times a second) run only where `effectsTested` lists the driver |
 | `keyboard.atStart` | | when the saved colour is written again at start: `never` (default), `whenStaticAndOn`, `always` |
 
-More in [`examples/plugins/`](examples/plugins/) (a test keeps them valid).
+More in [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins). No plugin comes with Solwind itself.
 
 ### Trust
 
@@ -202,13 +202,13 @@ says why.
 
 `solwind helper test <id> off` when you are done.
 
-**Without real fans**, against a fake `/sys` and a D-Bus session of its own (in a Solwind checkout):
+**Without real fans**, against a fake `/sys` and a D-Bus session of its own (in a Solwind-plugins checkout):
 
 ```sh
 f=/tmp/fake; h=$f/sys/sys/class/hwmon/hwmon3
 mkdir -p $h $f/plugins/HP $f/config $f/run $f/nbfc
 echo hp > $h/name; echo 2 > $h/pwm1_enable; echo 0 > $h/pwm1; echo 0 > $h/pwm2
-cp docs/examples/plugins/HP/hp-wmi-fan.plugin.json $f/plugins/HP/
+cp HP/hp-wmi-fan/hp-wmi-fan.plugin.json $f/plugins/HP/
 touch $f/plugins/HP/hp-wmi-fan.testing         # what `solwind plugin test` makes: the plugin may write
 dbus-run-session -- sh -c "env SOLWIND_SYS=$f/sys SOLWIND_PLUGIN_PATH=$f/plugins XDG_CONFIG_HOME=$f/config \
     SOLWIND_RUNTIME_DIR=$f/run SOLWIND_NBFC_ROOT=$f/nbfc /usr/local/lib/solwind/solwindd 2>/dev/null & sleep 2;
@@ -235,6 +235,9 @@ there has the steps and what a review looks at. An untested plugin is welcome to
    `solwind plugin update` every time, `solwind plugin install` and `solwind helper install` also when they don't know the
    name. solwindd itself never goes online. Then anyone installs the plugin by name: `solwind helper install <Brand>/<name>` for a JSON fan
    plugin, `solwind plugin install <Brand>/<name>` for the rest.
+
+A JSON fan plugin the fan helper has is root's, so an update isn't put in by itself: `solwind plugins` and `solwind plugin
+update` say when there is one, `solwind helper install <Brand>/<name>` installs it.
 
 Solwind uses a published catalog only if
 

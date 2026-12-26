@@ -16,14 +16,19 @@ struct Fits {
     QList<Led> leds;
     QStringList paths;                    // exist (under /sys)
     QStringList vendors;                  // in the DMI sys_vendor (any case)
-    bool empty() const { return programs.isEmpty() && leds.isEmpty() && paths.isEmpty() && vendors.isEmpty(); }
+    QStringList hwmon;                    // /sys/class/hwmon/*/name
+    bool newer = false;                   // it also asks for something only a newer Solwind knows
+    bool empty() const { return programs.isEmpty() && leds.isEmpty() && paths.isEmpty() && vendors.isEmpty() && hwmon.isEmpty(); }
 };
 
 struct Entry {
     QString id, kind, description, tested, commit;
     QString needs;                        // the oldest Solwind it works with ("" = any)
     QString older;                        // the commit that came with this Solwind, if the newest one needs a newer one
+    QString sha256;                       // a JSON plugin: of its file (a plugin that is built has none)
     Fits fits;
+    // Root's fan helper runs the JSON fan plugins (solwind helper install); the others go into your home folder
+    bool forHelper() const { return kind == QStringLiteral("fan") && !sha256.isEmpty(); }
     bool forThisSolwind() const;
     // What this Solwind can install ("": nothing)
     QString commitHere() const { return forThisSolwind() ? commit : older; }

@@ -236,21 +236,22 @@ private slots:
                  u"keyboard: \"name\" is missing"_s);
     }
 
-    // The examples in docs/examples/plugins are valid (docs/PLUGINS.md shows them)
-    void theDocsExamples()
+    // The plugins docs/PLUGINS.md shows are valid: people start from them
+    void theGuidesExamples()
     {
-        QDirIterator it(QStringLiteral(EXAMPLES_DIR), { u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
-        int n = 0;
-        while (it.hasNext()) {
-            const QString f = it.next();
-            QFile file(f);
-            QVERIFY(file.open(QIODevice::ReadOnly));
+        QFile guide(QStringLiteral(GUIDE));
+        QVERIFY(guide.open(QIODevice::ReadOnly));
+        const QRegularExpression block(u"```json\\n(\\{.*?)```"_s, QRegularExpression::DotMatchesEverythingOption);
+        QStringList kinds;
+        for (auto it = block.globalMatch(QString::fromUtf8(guide.readAll())); it.hasNext();) {
+            const QByteArray json = it.next().captured(1).toUtf8();
+            const QString id = QJsonDocument::fromJson(json).object().value(u"id"_s).toString();
             QString why;
-            const QString id = QDir(QStringLiteral(EXAMPLES_DIR)).relativeFilePath(f).chopped(12);
-            QVERIFY2(JsonPlugin::parse(file.readAll(), id, &why), qPrintable(f + u": "_s + why));
-            ++n;
+            const auto j = JsonPlugin::parse(json, id, &why);
+            QVERIFY2(j, qPrintable(id + u": "_s + why));
+            kinds << j->meta().kind;
         }
-        QCOMPARE(n, 6);
+        QCOMPARE(kinds, (QStringList{ u"fan"_s, u"keyboard"_s }));
     }
 
     // ---------- keyboard ----------
