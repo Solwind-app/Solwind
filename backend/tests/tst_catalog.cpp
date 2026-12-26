@@ -168,8 +168,14 @@ private slots:
         QCOMPARE(tool({ u"update"_s, u"HP/x"_s }), u"Everything is up to date\n"_s);
         catalogOf(QByteArray(json).replace("42", "45"));
         QCOMPARE(row(), u"update helper"_s);
-        QVERIFY(tool({ u"list"_s }).contains(u"an update is in the catalog: solwind helper install HP/x"_s));
-        QCOMPARE(tool({ u"update"_s }), u"HP/x: an update for the fan helper is in the catalog: solwind helper install HP/x\n"_s);
+        QVERIFY(tool({ u"list"_s }).contains(u"the catalog has another version (it replaces yours): solwind helper install HP/x"_s));
+        QCOMPARE(tool({ u"update"_s }), u"HP/x: the catalog has another version than the fan helper (it replaces yours): solwind helper install HP/x\n"_s);
+        QByteArray newer = QByteArray(json).replace("42", "45");
+        FakeWorld::writeAt(d.path() + u"/catalog.json"_s, catalogWith(entry(", \"needs\": \"999.0\", \"sha256\": \""
+            + QCryptographicHash::hash(newer, QCryptographicHash::Sha256).toHex() + "\"").replace("keyboard", "fan")));
+        QCOMPARE(row(), u"current helper"_s);                    // (nothing this Solwind can put in)
+        QVERIFY(tool({ u"list"_s }).contains(u"the newest one needs Solwind 999.0"_s));
+        catalogOf(newer);
         // One in your own folder too: the helper's is the one that counts, and the row is about that
         FakeWorld::writeAt(o.pluginDir + u"/HP/x.plugin.json"_s, json);
         QCOMPARE(row(), u"update helper"_s);

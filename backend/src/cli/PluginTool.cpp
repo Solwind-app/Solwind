@@ -392,7 +392,8 @@ int Runner::list(bool json)
     for (const Entry &e : catalog->plugins) {
         const auto i = mine(e.id);
         const Standing st = standing(e);
-        QString state = st.helper && st.state == u"update"_s ? t(u"installed for the fan helper, an update is in the catalog: solwind helper install %1"_s).arg(e.id)
+        QString state = st.helper && st.state == u"update"_s ? t(u"installed for the fan helper; the catalog has another version (it replaces yours): solwind helper install %1"_s).arg(e.id)
+                      : st.helper && st.state == u"current"_s && !e.forThisSolwind() ? t(u"installed, the newest one needs Solwind %1"_s).arg(e.needs)
                       : st.helper && st.state == u"current"_s ? t(u"installed for the fan helper, up to date"_s)
                       : !i && e.commitHere().isEmpty() ? t(u"needs Solwind %1 or newer"_s).arg(e.needs)
                       : st.helper ? t(u"not installed: solwind helper install %1"_s).arg(e.id)
@@ -548,7 +549,7 @@ int Runner::update(const QStringList &ids)
     for (const HelperPlugin &h : helper) {
         const Entry *e = catalog->find(h.id);
         if (!e || (!ids.isEmpty() && !ids.contains(h.id)) || standingOf(*e, std::nullopt, helper).state != u"update"_s) continue;
-        out << t(u"%1: an update for the fan helper is in the catalog: solwind helper install %1"_s).arg(h.id) << Qt::endl;
+        out << t(u"%1: the catalog has another version than the fan helper (it replaces yours): solwind helper install %1"_s).arg(h.id) << Qt::endl;
         ++waiting;
     }
     for (const QString &id : ids)
