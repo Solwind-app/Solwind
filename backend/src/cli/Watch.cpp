@@ -68,7 +68,12 @@ private:
         char buf[16384];
         const ssize_t n = ::read(STDIN_FILENO, buf, sizeof buf);
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
-        if (n <= 0) { m_in.setEnabled(false); return; }
+        if (n <= 0) {
+            m_in.setEnabled(false);
+            if (const QByteArray last = m_pending.trimmed(); !last.isEmpty()) call(last);
+            m_pending.clear();
+            return;
+        }
         m_pending.append(buf, n);
         qsizetype end;
         while ((end = m_pending.indexOf('\n')) >= 0) {

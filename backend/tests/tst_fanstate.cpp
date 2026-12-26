@@ -277,6 +277,41 @@ private slots:
         QVERIFY(!r.c.target(0));
     }
 
+    // The ids can't be used for a moment while a step waits (nothing could be written to the right fan): it goes to the
+    // fan once they can, so the fan runs at what is shown and saved
+    void draggingWhileTheIdsBreak()
+    {
+        Rig r;
+        r.s.applyEveryMs = 60;
+        r.p.fanList[0].id = u"json:a"_s;
+        r.p.fanList[1].id = u"json:b"_s;
+        r.s.restore();
+        r.s.setFan(0, fixedSt(0.30));
+        r.s.setFan(0, fixedSt(0.90));                            // (waits)
+        r.p.log.clear();
+        r.p.fanList[1].id = u"json:a"_s;
+        QTest::qWait(150);
+        QVERIFY2(!r.p.log.contains(u"spd 0 90"_s), qPrintable(r.p.log.join(u", "_s)));
+        r.p.fanList[1].id = u"json:b"_s;
+        r.c.control();                                           // (the next round sees it)
+        QTRY_COMPARE_WITH_TIMEOUT(r.c.target(0)->fixed, 0.90, 1000);
+    }
+    // A change is said once it is whole: no client is shown a mix of the old and the new settings
+    void changeFanSaysOnlyTheResult()
+    {
+        Rig r("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.11},\"1\":{\"mode\":1,\"fixed\":0.22}}}}}");
+        r.s.restore();
+        r.s.changeAll(fixedSt(0.70));
+        QStringList said;
+        const auto say = [&] { said << u"%1 %2 %3"_s.arg(r.s.globalOn()).arg(r.s.settingOf(0).fixed).arg(r.s.settingOf(1).fixed); };
+        connect(&r.settings, &Settings::changed, &r.s, say);
+        connect(&r.s, &FanState::changed, &r.s, say);
+        r.s.changeFan(0, fixedSt(0.55));
+        QVERIFY(!said.isEmpty());
+        said.removeDuplicates();
+        QCOMPARE(said, QStringList{ u"0 0.55 0.7"_s });
+    }
+
     // ---------- built-in profiles, applying one ----------
     void builtinQuiet()
     {

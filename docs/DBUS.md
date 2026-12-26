@@ -197,7 +197,7 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `SetEffect`, `SetSource` | s → s | |
 | `SetThemeCount` | i → s | 3–6 |
 | `SetColors` | as | 1–6 colors `#rrggbb` |
-| `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` | ddd, d, d, dd | The same for a UI's controls: unrounded, no answer text, refused as the others (API 2 took them and did nothing) |
+| `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` | ddd, d, d, dd | The same for a UI's controls: unrounded, no answer text, refused as the others (API 2 took them also where the light can't show them) |
 | `GrantPermission`, `RevokePermission` | | The udev rule for the user; asks for the admin password. It answers at once: `PermBusy` until it is over, then `Error` or a new `Writable` (`solwind kbd allow` / `deny` wait for that) |
 | `Refresh` | | Look for the light again |
 | `StatusText`, `InfoText`, `DetectionText` | → s | `solwind kbd`, `solwind kbd info`, the detection's raw lines |
@@ -234,4 +234,4 @@ Dragging a colour wheel or a slider needs no throttling: solwindd writes the lig
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
 | 2 | 1.1.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id`, `follows` and `linked` in `Fans`, and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
-| 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Fans.WriteBlocked` `starting`; `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when they can't work (they were taken and did nothing before) |
+| 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Fans.WriteBlocked` `starting`; `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when the light can't show them or there is none (they were taken, and saved, before) |

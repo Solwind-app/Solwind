@@ -642,6 +642,7 @@ private slots:
         for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{ { u"SetSpeedF"_s, { 0.5 } },
                  { u"SetRangeF"_s, { 0.1, 0.9 } }, { u"SetColors"_s, { QStringList{ u"#112233"_s } } } })
             QCOMPARE(kcall(method, args).errorMessage(), u"Effects are not available for this keyboard"_s);
+        QCOMPARE(kcall(u"GrantPermission"_s).errorMessage(), u"No keyboard light found"_s);   // (no password asked for nothing)
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
     }

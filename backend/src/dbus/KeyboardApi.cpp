@@ -238,6 +238,10 @@ bool KeyboardApi::permissionBusy()
 void KeyboardApi::GrantPermission()
 {
     if (changeRefused() || permissionBusy()) return;
+    if (!m_kbd.available()) {                             // (nothing the permission would be for)
+        failed(::writeBlocked(m_kbd, m_i18n).reason);
+        return;
+    }
     m_kbd.grantPermission();
     if (!m_kbd.permBusy()) failed(m_kbd.error());         // (it didn't start: said why)
 }

@@ -16,7 +16,7 @@ import Quickshell.Io
 Singleton {
     id: root
 
-    // Set these from your UI: what is on screen. The sensors are read while `fans` is wanted, faster with a page open
+    // Set this from your UI while a page with Solwind's values is on screen: the readings come faster then
     property bool pageOpen: false
 
     readonly property bool installed: problem !== "not-installed" && problem !== "too-old"

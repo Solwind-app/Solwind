@@ -106,7 +106,8 @@ void SolwindClient::readAll()
                 v.insert(u"WriteBlocked"_s, blocked(u"old-solwindd"_s, oldText(), u"solwind restart"_s));
             take(o, v);
             if (--*left > 0) return;
-            for (const QString &t : std::as_const(m_topics)) send(u"daemon"_s, u"Watch"_s, { t });
+            const QSet<QString> topics = m_topics;        // (a copy: send() edits them)
+            for (const QString &t : topics) send(u"daemon"_s, u"Watch"_s, { t });
             loadHistory();
             for (const auto &x : solwindapi::objects()) emit changed(x.name, m_state.value(x.name));   // (see take())
             setLink(Link::Connected);
@@ -173,9 +174,9 @@ void SolwindClient::onSampled(const QVariantMap &raw)
 void SolwindClient::watch(const QString &topic, bool on)
 {
     if (on == m_topics.contains(topic)) return;
+    if (connected()) return send(u"daemon"_s, on ? u"Watch"_s : u"Unwatch"_s, { topic });
     if (on) m_topics.insert(topic);
     else m_topics.remove(topic);
-    if (connected()) send(u"daemon"_s, on ? u"Watch"_s : u"Unwatch"_s, { topic });
 }
 
 // ---------- calls ----------
@@ -229,6 +230,7 @@ void SolwindClient::ask(const QDBusMessage &msg, Back back)
 
 void SolwindClient::post(const QDBusMessage &msg, const Answer &why, Back back)
 {
+    if (m_stopped) return;
     if (!why.error.isEmpty()) { if (back) back(why); return; }
     QDBusMessage m = msg;
     m.setAutoStartService(false);
@@ -247,14 +249,18 @@ void SolwindClient::send(const QString &object, const QString &method, const QVa
     if (o && !o->methods.contains(method)) why = { false, {}, u"no such method: "_s + object + u'.' + method, errUsage };
     else if (o) for (const auto &a : o->methods.value(method)) types << a.type;
     const QDBusMessage m = why.error.isEmpty() ? message(object, method, types, args, &why) : QDBusMessage();
-    // (a topic asked for as a plain call is kept too: once solwindd took it, or for when it runs)
-    if (object == u"daemon"_s && (method == u"Watch"_s || method == u"Unwatch"_s))
-        back = [this, on = method == u"Watch"_s, topic = args.value(0).toString(), back](const Answer &a) {
-            const bool kept = a.ok || nobodyThere(a.errorName);
-            if (kept && on) m_topics.insert(topic);
-            else if (kept) m_topics.remove(topic);
-            if (back) back(a);
-        };
+    // (a topic asked for as a plain call is kept too, also for when solwindd runs; not one it doesn't know)
+    if (object == u"daemon"_s && why.error.isEmpty() && (method == u"Watch"_s || method == u"Unwatch"_s)) {
+        const QString topic = args.value(0).toString();
+        if (method == u"Unwatch"_s) m_topics.remove(topic);
+        else {
+            m_topics.insert(topic);
+            back = [this, topic, back = std::move(back)](const Answer &a) {
+                if (a.errorName == u"org.freedesktop.DBus.Error.InvalidArgs"_s) m_topics.remove(topic);
+                if (back) back(a);
+            };
+        }
+    }
     post(m, why, std::move(back));
 }
 

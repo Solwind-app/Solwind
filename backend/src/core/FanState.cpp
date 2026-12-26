@@ -116,6 +116,8 @@ void FanState::applyNow(int which) { m_control.applyTarget(which, which == every
 
 void FanState::applyWaiting()
 {
+    // (the fans' ids can't be used for the moment: the step would go to a place that is forgotten once they can)
+    if (!m_waiting.isEmpty() && !m_control.quitting() && !m_control.canWrite()) { m_applyTimer.start(applyEveryMs); return; }
     m_applied = std::exchange(m_waiting, {});
     if (m_applied.isEmpty() || m_control.quitting()) return;
     m_applyTimer.start(applyEveryMs);
@@ -169,11 +171,12 @@ void FanState::changeFan(int i, const FanSt &st)
     if (!m_globalOn) return setFan(i, st);
     const bool behind = m_waiting.contains(everyFan);     // (the fans run by an older Global setting than m_globalSt)
     dropWaiting();
-    const QString id = m_plugin.configId();
+    // (the whole change first: every save below tells the clients)
     m_globalOn = false;
+    for (int k = 0; k < m_fanSt.size(); ++k) m_fanSt[k] = k == i ? full(st) : m_globalSt;
+    const QString id = m_plugin.configId();
     m_settings.setGlobal(id, m_globalOn, m_globalSt);
     for (int k = 0; k < m_fanSt.size(); ++k) {
-        m_fanSt[k] = k == i ? full(st) : m_globalSt;
         m_settings.setFan(id, k, m_fanSt[k]);
         if (k == i) apply(k, m_globalSt.mode);
         else if (behind) applyNow(k);

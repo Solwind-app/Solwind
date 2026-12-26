@@ -246,6 +246,35 @@ private slots:
         w->quit(*p);
     }
 
+    // On, off, on again faster than solwindd answers: the last word counts, also for the next solwindd. After stop()
+    // nothing comes back any more
+    void topicsAndStop()
+    {
+        SolwindClient c;
+        c.start();
+        auto p = w->solwindd();
+        QTRY_VERIFY_WITH_TIMEOUT(c.connected(), 8000);
+        for (bool on : { true, false, true }) c.watch(u"window"_s, on);
+        const auto fast = [&] { return c.call(u"daemon"_s, u"Status"_s, QString(), {}).values.value(0).toMap().value(u"sensorsFast"_s).toBool(); };
+        QTest::qWait(100);
+        QVERIFY(fast());
+        w->quit(*p);
+        QTRY_VERIFY(!c.connected());
+        p = w->solwindd();
+        QTRY_VERIFY_WITH_TIMEOUT(c.connected(), 8000);
+        QTRY_VERIFY(fast());
+        for (bool on : { false, true, false }) c.send(u"daemon"_s, on ? u"Watch"_s : u"Unwatch"_s, { u"window"_s });
+        QTest::qWait(100);
+        QVERIFY(!fast());
+        c.stop();
+        int late = 0;
+        c.send(u"fans"_s, u"BoostStatus"_s, {}, [&](const SolwindClient::Answer &) { ++late; });
+        c.send(u"fans"_s, u"Nope"_s, {}, [&](const SolwindClient::Answer &) { ++late; });
+        QTest::qWait(150);
+        QCOMPARE(late, 0);
+        w->quit(*p);
+    }
+
     // Solwind was updated and the old solwindd still runs: what it doesn't say yet isn't "not running"
     void olderSolwindd()
     {
@@ -323,7 +352,9 @@ private slots:
         r.say("what");
         QTRY_COMPARE(r.answer(QJsonValue()).value(u"ok"_s), QJsonValue(false));
         // solwindd goes and comes back; the end of stdin changes nothing
+        r.p.write(R"({"call": "fans.BoostStatus", "id": "last"})");     // (the last line needs no line end)
         r.p.closeWriteChannel();
+        QTRY_COMPARE(r.answer(u"last"_s).value(u"value"_s).toString(), u"Max fan off"_s);
         w->quit(*p);
         QTRY_VERIFY(!r.state().value(u"connected"_s).toBool(true));
         QCOMPARE(r.state().value(u"fans"_s)[u"Fans"_s].toArray().size(), 0);

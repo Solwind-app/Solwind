@@ -66,7 +66,7 @@ but `history`) writes one JSON object a line:
 {"connected":false,"fans":{"Fans":[],"WriteBlocked":{"code":"not-running",...},...},...}   solwindd stopped
 ```
 
-Write a line to its standard input to call a method:
+Write a line to its standard input to call a method (`#0` here is the fan's `id`, taken from `Fans`):
 
 ```
 {"call": "fans.ChangeFan", "args": ["#0", {"mode": 1, "fixed": 0.4}], "id": 7}
@@ -120,6 +120,7 @@ is a whole window on the module.
 
 ```sh
 busctl --user get-property --json=pretty solwind.Daemon /solwind/Fans solwind.Fans Fans
+# '#0': the fan's id as Fans has it (a JSON fan plugin's look like json:HP/hp-wmi-fan:platform/hp-wmi:pwm1)
 busctl --user call solwind.Daemon /solwind/Fans solwind.Fans ChangeFan 'sa{sv}' '#0' 2 mode i 1 fixed d 0.4
 busctl --user monitor --match "type=signal,sender=solwind.Daemon"
 ```
