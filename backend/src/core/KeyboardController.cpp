@@ -2,6 +2,7 @@
 
 #include "I18n.h"
 #include "JsCompat.h"
+#include "KeyboardRule.h"
 #include "Settings.h"
 
 #include <QDateTime>
@@ -654,41 +655,12 @@ void KeyboardController::afterWake(const char *how)
 }
 
 // ---------- write permission ----------
-// Only when the user asks, through the system password dialog. The rule template ships with the app
-// (dist/90-solwind.rules); @UID@ becomes the user who authenticated (PKEXEC_UID, set by pkexec itself), so only that
-// user gets write access. The rendered rule is written to a root-owned file first and checked line by line
-// (scripts/kbd-rule-check.sh: only the expected chown lines); nothing is changed if the check fails. Then the old
-// world-writable permissions (0666, earlier versions) are reset, the rule goes to /etc/udev/rules.d and udev applies
-// it right away.
-
-namespace {
-// Only files our rule (owner changed) or an older one (0666) touched go back to root; a permission another rule gave
-// (a group, root-owned) stays. "m": also mode 0644 (kbd_rgb_mode keeps its write-only mode).
-const QString resetPerms =
-    u"rp() { [ -e \"$1\" ] || return 0; case \"$(stat -c \"%u %a\" \"$1\")\" in \"0 666\") ;; \"0 \"*) return 0 ;; esac; "_s
-    u"chown root:root \"$1\"; [ -z \"${2:-}\" ] || chmod 0644 \"$1\"; }; "_s
-    u"for d in /sys/class/leds/*:kbd_backlight /sys/class/leds/*:kbd_backlight_* /sys/class/leds/*:kbd_zoned_backlight-*; do "_s
-    u"[ -d \"$d\" ] || continue; rp \"$d/brightness\" m; rp \"$d/multi_intensity\" m; rp \"$d/kbd_rgb_mode\"; done; "_s
-    u"for f in /sys/devices/platform/hp-wmi/rgb_zones/zone*; do rp \"$f\" m; done; "_s;
-} // namespace
-
-// The grant runs the checker and reads the rule as root: from root's files only, not from a source folder any program
-// of the user can change. (Tests: their fake pkexec runs as the user, on a fake udev root.)
-bool KeyboardController::permissionFilesSafe() const
-{
-    if (!m_paths.udevRoot.isEmpty()) return true;
-    const QFile::Permissions others = QFile::WriteGroup | QFile::WriteOther;
-    for (const QString &f : { m_paths.appDir + u"/dist/90-solwind.rules"_s, m_paths.appDir + u"/scripts/kbd-rule-check.sh"_s }) {
-        for (const QFileInfo &i : { QFileInfo(f), QFileInfo(QFileInfo(f).path()), QFileInfo(m_paths.appDir) })
-            if (!i.exists() || i.isSymLink() || i.ownerId() != 0 || (i.permissions() & others)) return false;
-    }
-    return true;
-}
+// Only when the user asks, through the system password dialog. What root runs is KeyboardRule's.
 
 void KeyboardController::grantPermission()
 {
     if (!m_control || m_perm.busy()) return;
-    if (!permissionFilesSafe()) {
+    if (!kbdrule::filesSafe(m_paths)) {
         m_error = m_i18n.t(u"Permission can only be given from an installed Solwind. From a source folder: sudo make udev"_s);
         emit changed();
         return;
@@ -700,7 +672,7 @@ void KeyboardController::grantPermission()
     m_error.clear();
     updateTimers();
     emit changed();
-    m_perm.go(permissionCommand(true),
+    m_perm.go(kbdrule::command(m_paths, true),
               [this](int code, const QByteArray &out, const QByteArray &err) { permDone(code, out, err); });
 }
 
@@ -714,25 +686,8 @@ void KeyboardController::revokePermission()
     m_error.clear();
     updateTimers();
     emit changed();
-    m_perm.go(permissionCommand(false),
+    m_perm.go(kbdrule::command(m_paths, false),
               [this](int code, const QByteArray &out, const QByteArray &err) { permDone(code, out, err); });
-}
-
-QStringList KeyboardController::permissionCommand(bool grant) const
-{
-    if (grant)
-        return { u"pkexec"_s, u"sh"_s, u"-c"_s,
-               u"uid=$PKEXEC_UID; case \"$uid\" in \"\"|*[!0-9]*) echo \"unknown user\" >&2; exit 1 ;; esac; "_s
-               u"new=/etc/udev/rules.d/90-solwind.rules.new; "_s
-               u"sed \"s/@UID@/$uid/g\" \"$1\" > \"$new\" && sh \"$2\" \"$new\" \"$uid\" || { rm -f \"$new\"; exit 1; }; "_s
-               + resetPerms +
-               u"chmod 644 \"$new\" && mv \"$new\" /etc/udev/rules.d/90-solwind.rules && "_s
-               u"udevadm control --reload-rules && udevadm trigger --action=change --subsystem-match=leds && "_s
-               u"udevadm trigger --action=change --subsystem-match=platform --sysname-match=hp-wmi && udevadm settle"_s,
-               u"sh"_s, m_paths.appDir + u"/dist/90-solwind.rules"_s, m_paths.appDir + u"/scripts/kbd-rule-check.sh"_s };
-    return { u"pkexec"_s, u"sh"_s, u"-c"_s,
-               u"rm -f /etc/udev/rules.d/90-solwind.rules && "_s
-                   u"udevadm control --reload-rules; "_s + resetPerms + u"true"_s };
 }
 
 void KeyboardController::permDone(int code, const QByteArray &out, const QByteArray &err)
