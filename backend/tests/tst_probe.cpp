@@ -3,6 +3,7 @@
 // never over a file; check's answers (valid here, not here and why, not valid, the helper's copy).
 #include "TestEnv.h"
 #include "cli/Probe.h"
+#include "core/PluginDraft.h"
 #include "core/I18n.h"
 #include "core/JsonPlugin.h"
 
@@ -83,10 +84,10 @@ private slots:
         put(hw(5) + u"/fan1_input"_s, "0");
         put(hw(5) + u"/fan1_label"_s, "CPU %1 Fan");             // (a label with a placeholder stays as it is)
         QStringList notes;
-        const auto ds = probe::drafts(paths, &notes);
+        const auto ds = plugindraft::fans(paths, &notes);
         QCOMPARE(ds.size(), 1);
         QVERIFY2(notes.isEmpty(), qPrintable(notes.join(u"; "_s)));
-        const probe::Draft &dr = ds[0];
+        const plugindraft::Draft &dr = ds[0];
         QCOMPARE(dr.id, u"ASUSTeK/hp-fan"_s);
         QString why;
         QVERIFY2(JsonPlugin::parse(dr.json, dr.id, &why), qPrintable(why));
@@ -118,7 +119,7 @@ private slots:
         put(hw(3) + u"/pwm1_enable"_s, "5");
         put(hw(3) + u"/pwm2_enable"_s, "5");                      // (pwm3 has none)
         QStringList notes;
-        const auto ds = probe::drafts(paths, &notes);
+        const auto ds = plugindraft::fans(paths, &notes);
         QCOMPARE(ds.size(), 1);
         const QJsonObject f = fanOf(ds[0].json);
         QCOMPARE(f.value(u"mode"_s).toObject(), (QJsonObject{ { u"file"_s, u"pwm{n}_enable"_s }, { u"manual"_s, 1 }, { u"auto"_s, 5 } }));
@@ -138,7 +139,7 @@ private slots:
             put(hw(n) + u"/pwm1"_s, "0");
         }
         QStringList notes;
-        const auto ds = probe::drafts(paths, &notes);
+        const auto ds = plugindraft::fans(paths, &notes);
         QCOMPARE(ds.size(), 2);
         QCOMPARE(ds[0].id, u"ASUSTeK/hp-fan"_s);
         QCOMPARE(ds[1].id, u"ASUSTeK/hp-fan-2"_s);
@@ -156,7 +157,7 @@ private slots:
         put(hw(4) + u"/pwm2_enable"_s, "2");
         put(hw(4) + u"/temp1_input"_s, "45000");
         QStringList notes;
-        const auto ds = probe::drafts(paths, &notes);
+        const auto ds = plugindraft::fans(paths, &notes);
         QCOMPARE(ds.size(), 1);
         const QJsonObject f = fanOf(ds[0].json);
         QCOMPARE(f.value(u"mode"_s).toObject().value(u"auto"_s).toInt(), 2);
@@ -171,7 +172,7 @@ private slots:
         put(hw(2) + u"/name"_s, "thinkpad");
         put(hw(2) + u"/pwm1"_s, "128");                           // (no mode file)
         QStringList notes;
-        QVERIFY(probe::drafts(paths, &notes).isEmpty());
+        QVERIFY(plugindraft::fans(paths, &notes).isEmpty());
         QVERIFY2(notes.join(u"\n"_s).contains(u"no mode file"_s), qPrintable(notes.join(u"\n"_s)));
         QString o, e;
         QCOMPARE(probeOut(QString(), &o, &e), 1);
@@ -206,7 +207,7 @@ private slots:
         put(hw(5) + u"/pwm1"_s, "0");
         put(hw(5) + u"/pwm2"_s, "0");
         QStringList notes;
-        const QByteArray json = probe::drafts(paths, &notes).value(0).json;
+        const QByteArray json = plugindraft::fans(paths, &notes).value(0).json;
         const QString file = root() + u"/hp.plugin.json"_s;
         FakeWorld::writeAt(file, json);
         QString o;
@@ -257,7 +258,7 @@ private slots:
         world();
         light(u"asus::kbd_backlight"_s, u"asus-nb-wmi"_s, true);
         QStringList notes;
-        const auto ds = probe::keyboardDrafts(paths, &notes);
+        const auto ds = plugindraft::keyboard(paths, &notes);
         QCOMPARE(ds.size(), 1);
         QCOMPARE(ds[0].id, u"ASUSTeK/asus-nb-wmi-keyboard"_s);
         QString why;
@@ -286,14 +287,14 @@ private slots:
         world();
         light(u"tpacpi::kbd_backlight"_s, u"thinkpad_acpi"_s, false);
         QStringList notes;
-        auto ds = probe::keyboardDrafts(paths, &notes);
+        auto ds = plugindraft::keyboard(paths, &notes);
         QCOMPARE(ds.size(), 1);
         QJsonObject k = QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject();
         QCOMPARE(k.value(u"backend"_s).toString(), u"led-mono"_s);
         QCOMPARE(k.value(u"rgb"_s).toBool(), false);
         world();
         for (int z = 1; z <= 4; ++z) light(u"asus::kbd_zoned_backlight-%1"_s.arg(z), u"asus-wmi"_s, true);
-        ds = probe::keyboardDrafts(paths, &notes);
+        ds = plugindraft::keyboard(paths, &notes);
         QCOMPARE(ds.size(), 1);
         k = QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject();
         QCOMPARE(k.value(u"lights"_s).toString(), u"zoned"_s);
@@ -312,7 +313,7 @@ private slots:
             light(u"input3::capslock"_s, u"other"_s, false);
             light(u"x::kbd_backlightx"_s, u"other"_s, false);
             QStringList notes;
-            const auto ds = probe::keyboardDrafts(paths, &notes);
+            const auto ds = plugindraft::keyboard(paths, &notes);
             QVERIFY2(ds.size() == 1, qPrintable(n + u": "_s + notes.join(u"\n"_s)));
             const QJsonObject k = QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject();
             QCOMPARE(k.value(u"lights"_s).toString(), u"single"_s);
@@ -326,24 +327,24 @@ private slots:
         world();
         for (int z = 0; z < 3; ++z) light(u"rgb:kbd_backlight_zone%1"_s.arg(z), u"clevo"_s, true);
         QStringList notes;
-        const auto ds = probe::keyboardDrafts(paths, &notes);
+        const auto ds = plugindraft::keyboard(paths, &notes);
         QCOMPARE(ds.size(), 1);
         QCOMPARE(QJsonDocument::fromJson(ds[0].json).object().value(u"keyboard"_s).toObject()
                      .value(u"lights"_s).toString(), u"zoned"_s);
         QVERIFY(ds[0].read.join(u"\n"_s).contains(u"3 zone lights of one keyboard (rgb:kbd_backlight_zone0"_s));
         world();
         for (int z = 1; z <= 4; ++z) light(u"rgb:kbd_zoned_backlight-%1"_s.arg(z), u"clevo"_s, true);
-        QCOMPARE(probe::keyboardDrafts(paths, &notes).size(), 1);
+        QCOMPARE(plugindraft::keyboard(paths, &notes).size(), 1);
         world();
         light(u"input3::capslock"_s, u"other"_s, false);
         light(u"kbd_backlight"_s, u"other"_s, false);   // no ':' at all: not the kernel's naming
-        QVERIFY(probe::keyboardDrafts(paths, &notes).isEmpty());
+        QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
     }
     void noKeyboardLight()
     {
         world();
         QStringList notes;
-        QVERIFY(probe::keyboardDrafts(paths, &notes).isEmpty());
+        QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
         QVERIFY2(notes.join(u"\n"_s).contains(u"OpenRGB"_s), qPrintable(notes.join(u"\n"_s)));
     }
 };

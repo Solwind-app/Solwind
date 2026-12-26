@@ -1,18 +1,16 @@
 #include "DaemonApi.h"
 
-#include "cli/Probe.h"
-
-#include <QThread>
-
 #include "ClientHints.h"
 
 #include "core/I18n.h"
-#include "core/PluginLoader.h"
 #include "core/Paths.h"
+#include "core/PluginDraft.h"
+#include "core/PluginLoader.h"
 #include "core/Settings.h"
 
 #include <QCoreApplication>
 #include <QDBusMessage>
+#include <QThread>
 #include <QTimer>
 
 using namespace Qt::StringLiterals;
@@ -128,13 +126,13 @@ VariantMapList DaemonApi::ProbePlugins(QStringList &)
         const auto t = [&](const QString &s) { return dict.value(s, s); };
         QStringList notes;
         VariantMapList out;
-        const auto add = [&](const QList<probe::Draft> &ds, const QString &kind) {
-            for (const probe::Draft &d : ds)
+        const auto add = [&](const QList<plugindraft::Draft> &ds, const QString &kind) {
+            for (const plugindraft::Draft &d : ds)
                 out.append({ { u"id"_s, d.id }, { u"kind"_s, kind }, { u"dir"_s, d.dir }, { u"json"_s, QString::fromUtf8(d.json) },
                              { u"read"_s, d.read }, { u"verify"_s, d.verify } });
         };
-        add(probe::drafts(paths, &notes, t), u"fan"_s);
-        add(probe::keyboardDrafts(paths, &notes, t), u"keyboard"_s);
+        add(plugindraft::fans(paths, &notes, t), u"fan"_s);
+        add(plugindraft::keyboard(paths, &notes, t), u"keyboard"_s);
         conn.send(msg.createReply(QVariantList{ QVariant::fromValue(out), notes }));
     });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
