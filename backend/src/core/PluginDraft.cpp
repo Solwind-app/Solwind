@@ -48,79 +48,104 @@ QStringList plugindraft::hwmonDirs(const Paths &paths)
     return out;
 }
 
+namespace {
+using Tr = std::function<QString(const QString &)>;
+
+// How a driver's fans are set, as a draft says it
+struct Way {
+    int fans = 0;                          // fan 1 to this one
+    QString mode;                          // the JSON's "mode"
+    QString speedFile;                     // (%1: the fan's number)
+    QStringList read, verify;
+};
+
+// pwm<N> with pwm<N>_enable: the kernel's usual way (sysfs-class-hwmon). nullopt: no such files, or not usable (noted)
+std::optional<Way> pwmWay(const QString &dir, const QString &where, QStringList *notes, const Tr &t)
+{
+    static const QRegularExpression pwmRe(u"^pwm([1-9][0-9]?)$"_s);
+    QList<int> pwm;
+    for (const QString &f : QDir(dir).entryList(QDir::Files | QDir::System)) {
+        const auto m = pwmRe.match(f);
+        if (m.hasMatch()) pwm << m.captured(1).toInt();
+    }
+    if (pwm.isEmpty()) return std::nullopt;               // (no fan speed files: not a fan driver)
+    std::sort(pwm.begin(), pwm.end());
+    // The fans a plugin can name: pwm1, pwm2, ... without a gap (a per-fan mode file is pwm{n}_enable of fan n)
+    int k = 0;
+    while (k < pwm.size() && pwm[k] == k + 1) ++k;
+    for (int i = k; i < pwm.size(); ++i)
+        notes->append(t(u"%1: pwm%2 is left out (the fans must be pwm1, pwm2, ... without a gap)"_s).arg(where).arg(pwm[i]));
+    int perFan = 0;
+    while (perFan < k && exists(dir, u"pwm%1_enable"_s.arg(perFan + 1))) ++perFan;
+    Way w;
+    w.speedFile = u"pwm%1"_s;
+    QString modeFile;
+    if (perFan == k && k > 0 && (k == 1 || exists(dir, u"pwm2_enable"_s))) { w.fans = k; modeFile = k == 1 ? u"pwm1_enable"_s : u"pwm{n}_enable"_s; }
+    else if (perFan >= 1 && std::none_of(pwm.begin() + 1, pwm.begin() + k, [&](int n) { return exists(dir, u"pwm%1_enable"_s.arg(n)); })) {
+        w.fans = k;                                       // one mode file, pwm1_enable, for all of them
+        modeFile = u"pwm1_enable"_s;
+    } else if (perFan >= 1) {
+        w.fans = perFan;
+        for (int n = perFan + 1; n <= k; ++n)
+            notes->append(t(u"%1: pwm%2 is left out (it has no mode file of its own, and the others do)"_s).arg(where).arg(n));
+        modeFile = perFan == 1 ? u"pwm1_enable"_s : u"pwm{n}_enable"_s;
+    }
+    if (w.fans == 0) {
+        notes->append(t(u"%1: no mode file (pwm<N>_enable): a plugin can't switch it between manual and automatic"_s).arg(where));
+        return std::nullopt;
+    }
+    const bool shared = !modeFile.contains(u"{n}"_s);
+    // The automatic value: what the mode files say now, if that is an automatic mode (2 and up) and the same for all
+    QList<int> modes;
+    for (int i = 0; i < (shared ? 1 : w.fans); ++i)
+        modes << int(sysfs::readInt(dir + u"/pwm%1_enable"_s.arg(i + 1)).value_or(-1));
+    int autoValue = 2;
+    const bool sameAuto = std::all_of(modes.begin(), modes.end(), [&](int m) { return m >= 2 && m <= 9 && m == modes.first(); });
+    if (sameAuto) {
+        autoValue = modes.first();
+        w.verify << t(u"\"auto\": %1 is what the mode file says now; that is taken for the firmware's automatic mode. If something had set it (another fan program), it may not be: check the driver's documentation"_s).arg(autoValue);
+    } else {
+        QStringList now;
+        for (int m : modes) now << QString::number(m);
+        w.verify << t(u"\"auto\": the mode file says %1 now, not one automatic mode: 2 is written (the kernel's first automatic value). Check the driver's documentation, or read it with nothing else driving the fans"_s).arg(now.join(u", "_s));
+    }
+    w.mode = u"{ \"file\": "_s + q(modeFile) + u", \"manual\": 1, \"auto\": "_s + QString::number(autoValue) + u" }"_s;
+    w.read << t(u"\"manual\": 1 and \"pwmMax\": 255: the kernel's meaning of these files (sysfs-class-hwmon); a driver may differ, check its documentation"_s);
+    w.read << (shared ? t(u"one mode file for all %1 fans: %2"_s).arg(w.fans).arg(modeFile)
+                      : t(u"%1 fan(s), each with its own mode file"_s).arg(w.fans));
+    return w;
+}
+} // namespace
+
 QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *notes, const std::function<QString(const QString &)> &tr)
 {
     const auto t = [&](const QString &s) { return tr ? tr(s) : s; };
     QList<Draft> out;
-    static const QRegularExpression hwmonRe(u"^[A-Za-z0-9_-]{1,64}$"_s), pwmRe(u"^pwm([1-9][0-9]?)$"_s);
+    static const QRegularExpression hwmonRe(u"^[A-Za-z0-9_-]{1,64}$"_s);
     const QString vendor = sysfs::dmi(paths, u"sys_vendor"_s), board = sysfs::dmi(paths, u"board_name"_s);
     QString brand = clean(vendor.section(u' ', 0, 0), 32);
     if (brand.isEmpty()) brand = u"Laptop"_s;
     const bool cpuTemp = !sysfs::cpuTempFile(paths).isEmpty();
     for (const QString &dir : hwmonDirs(paths)) {
         const QString name = sysfs::readText(dir + u"/name"_s);
-        QList<int> pwm;
-        for (const QString &f : QDir(dir).entryList(QDir::Files | QDir::System)) {
-            const auto m = pwmRe.match(f);
-            if (m.hasMatch()) pwm << m.captured(1).toInt();
-        }
-        if (pwm.isEmpty()) continue;                      // (no fan speed files: not a fan driver)
-        std::sort(pwm.begin(), pwm.end());
         const QString where = u"%1 (%2)"_s.arg(QFileInfo(dir).fileName(), name);
+        const auto way = pwmWay(dir, where, notes, t);
+        if (!way) continue;
         if (!hwmonRe.match(name).hasMatch()) {
             notes->append(t(u"%1: its name isn't one a plugin can match (letters, digits, _ and -)"_s).arg(where));
             continue;
         }
-        // The fans a plugin can name: pwm1, pwm2, ... without a gap (a per-fan mode file is pwm{n}_enable of fan n)
-        int k = 0;
-        while (k < pwm.size() && pwm[k] == k + 1) ++k;
-        for (int i = k; i < pwm.size(); ++i)
-            notes->append(t(u"%1: pwm%2 is left out (the fans must be pwm1, pwm2, ... without a gap)"_s).arg(where).arg(pwm[i]));
-        int perFan = 0;
-        while (perFan < k && exists(dir, u"pwm%1_enable"_s.arg(perFan + 1))) ++perFan;
-        int fans = 0;
-        QString modeFile;
-        if (perFan == k && k > 0 && (k == 1 || exists(dir, u"pwm2_enable"_s))) { fans = k; modeFile = k == 1 ? u"pwm1_enable"_s : u"pwm{n}_enable"_s; }
-        else if (perFan >= 1 && std::none_of(pwm.begin() + 1, pwm.begin() + k, [&](int n) { return exists(dir, u"pwm%1_enable"_s.arg(n)); })) {
-            fans = k;                                     // one mode file, pwm1_enable, for all of them
-            modeFile = u"pwm1_enable"_s;
-        } else if (perFan >= 1) {
-            fans = perFan;
-            for (int n = perFan + 1; n <= k; ++n)
-                notes->append(t(u"%1: pwm%2 is left out (it has no mode file of its own, and the others do)"_s).arg(where).arg(n));
-            modeFile = perFan == 1 ? u"pwm1_enable"_s : u"pwm{n}_enable"_s;
-        }
-        if (fans == 0) {
-            notes->append(t(u"%1: no mode file (pwm<N>_enable): a plugin can't switch it between manual and automatic"_s).arg(where));
-            continue;
-        }
         Draft d;
         d.dir = dir;
+        d.read = way->read;
+        d.verify = way->verify;
         d.id = brand + u'/' + clean(name, 48) + u"-fan"_s;
         // (two drivers of the same name: the second one's draft gets another id)
         for (int n = 2; std::any_of(out.begin(), out.end(), [&](const Draft &o) { return o.id == d.id; }); ++n)
             d.id = brand + u'/' + clean(name, 48) + u"-fan-"_s + QString::number(n);
-        const bool shared = !modeFile.contains(u"{n}"_s);
-        // The automatic value: what the mode files say now, if that is an automatic mode (2 and up) and the same for all
-        QList<int> modes;
-        for (int i = 0; i < (shared ? 1 : fans); ++i)
-            modes << int(sysfs::readInt(dir + u"/pwm%1_enable"_s.arg(i + 1)).value_or(-1));
-        int autoValue = 2;
-        const bool sameAuto = std::all_of(modes.begin(), modes.end(), [&](int m) { return m >= 2 && m <= 9 && m == modes.first(); });
-        if (sameAuto) {
-            autoValue = modes.first();
-            d.verify << t(u"\"auto\": %1 is what the mode file says now; that is taken for the firmware's automatic mode. If something had set it (another fan program), it may not be: check the driver's documentation"_s).arg(autoValue);
-        } else {
-            QStringList now;
-            for (int m : modes) now << QString::number(m);
-            d.verify << t(u"\"auto\": the mode file says %1 now, not one automatic mode: 2 is written (the kernel's first automatic value). Check the driver's documentation, or read it with nothing else driving the fans"_s).arg(now.join(u", "_s));
-        }
-        d.read << t(u"\"manual\": 1 and \"pwmMax\": 255: the kernel's meaning of these files (sysfs-class-hwmon); a driver may differ, check its documentation"_s);
-        d.read << (shared ? t(u"one mode file for all %1 fans: %2"_s).arg(fans).arg(modeFile)
-                          : t(u"%1 fan(s), each with its own mode file"_s).arg(fans));
         // Names and readings
         QStringList fanLines;
-        for (int i = 1; i <= fans; ++i) {
+        for (int i = 1; i <= way->fans; ++i) {
             QString label = sysfs::readText(dir + u"/fan%1_label"_s.arg(i)).simplified().left(32);
             if (label.isEmpty()) label = u"Fan %1"_s.arg(i);
             const auto rpm = sysfs::readInt(dir + u"/fan%1_input"_s.arg(i));
@@ -150,7 +175,7 @@ QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *not
             + u"    \"fan\": {\n        \"trust\": \"untested\",\n"_s;
         if (!board.isEmpty()) json += u"        \"match\": { \"dmi\": { \"board_name\": ["_s + q(board) + u"] } },\n"_s;
         json += u"        \"hwmon\": { \"name\": "_s + q(name) + u" },\n"_s
-            + u"        \"mode\": { \"file\": "_s + q(modeFile) + u", \"manual\": 1, \"auto\": "_s + QString::number(autoValue) + u" },\n"_s
+            + u"        \"mode\": "_s + way->mode + u",\n"_s
             + u"        \"fans\": [\n"_s + fanLines.join(u",\n"_s) + u"\n        ],\n"_s
             + u"        \"pwmMax\": 255,\n        \"minPercent\": 100,\n"_s
             + u"        \"temperature\": "_s + q(temperature) + u",\n"_s

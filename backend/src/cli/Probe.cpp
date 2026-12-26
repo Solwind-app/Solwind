@@ -19,10 +19,59 @@
 #include <QRegularExpression>
 #include <QTextStream>
 
+#include <functional>
+
 using namespace Qt::StringLiterals;
 
 namespace {
 bool exists(const QString &dir, const QString &f) { return QFileInfo::exists(dir + u'/' + f); }
+
+using Tr = std::function<QString(const QString &)>;
+
+// What a fan plugin finds on this laptop and would write; false: its driver isn't here
+bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream &out)
+{
+    // Why it would or wouldn't find its driver here
+    bool fits = true;
+    for (auto it = s.dmi.begin(); it != s.dmi.end(); ++it) {
+        const QString here = sysfs::dmi(paths, it.key());
+        const bool ok = it.value().contains(here);
+        fits = fits && ok;
+        out << t(u"  match %1: this laptop has \"%2\" (%3)"_s).arg(it.key(), here, ok ? t(u"fits"_s) : t(u"doesn't fit"_s)) << Qt::endl;
+    }
+    const QString dir = FanDriver::find(s, paths);
+    if (dir.isEmpty()) {
+        QStringList named;
+        for (const QString &h : plugindraft::hwmonDirs(paths))
+            if (sysfs::readText(h + u"/name"_s) == s.hwmonName) named << h;
+        if (named.isEmpty()) out << t(u"  No hwmon driver called \"%1\" here"_s).arg(s.hwmonName) << Qt::endl;
+        for (const QString &h : named) {
+            QStringList missing;
+            for (const QString &x : FanDriver::needs(s)) if (!exists(h, x)) missing << x;
+            if (!missing.isEmpty()) out << t(u"  %1 lacks: %2"_s).arg(h, missing.join(u", "_s)) << Qt::endl;
+        }
+        if (!fits) out << t(u"  (the match leaves this laptop out)"_s) << Qt::endl;
+        out << t(u"Its driver isn't on this laptop: Solwind wouldn't use it here."_s) << Qt::endl;
+        return false;
+    }
+    const FanDriver d(s, paths);
+    out << t(u"  driver: %1"_s).arg(dir) << Qt::endl;
+    for (const QString &m : d.modeFiles())
+        out << t(u"  %1 = %2 now (manual %3, automatic %4)"_s).arg(m, QString::number(sysfs::readInt(dir + u'/' + m).value_or(-1)))
+                   .arg(s.manual).arg(s.autoValue) << Qt::endl;
+    for (int i = 0; i < s.fans.size(); ++i) {
+        const auto pwm = sysfs::readInt(dir + u'/' + s.fans[i].pwm);
+        const auto rpm = s.fans[i].rpm.isEmpty() ? std::nullopt : sysfs::readInt(dir + u'/' + s.fans[i].rpm);
+        out << u"  %1 (%2): %3%4"_s.arg(s.fans[i].name, s.fans[i].pwm, pwm ? QString::number(*pwm) : u"?"_s,
+                                        rpm ? u", %1 RPM"_s.arg(*rpm)
+                                            : s.fans[i].rpm.isEmpty() ? t(u" (no \"rpm\" file: a fan that doesn't turn isn't noticed)"_s) : u", RPM ?"_s) << Qt::endl;
+    }
+    out << t(u"  lowest speed written: %1 % = %2 of %3"_s).arg(s.minPercent).arg(d.valueOf(0, 0)).arg(s.pwmMax) << Qt::endl;
+    const auto trust = s.trustHere(paths);
+    out << t(u"  trust here: %1"_s).arg(trust == JsonFanSpec::Trust::WriteTested ? u"writeTested"_s
+                                        : trust == JsonFanSpec::Trust::Untested ? u"untested"_s : u"readOnly"_s) << Qt::endl;
+    return true;
+}
 }
 
 int probe::runProbe(const Paths &paths, const QString &outDir, const QString &lang, const I18n &i18n, QTextStream &out, QTextStream &err)
@@ -93,46 +142,7 @@ int probe::runCheck(const Paths &paths, const QString &file, const QString &help
         for (const KbdLight &l : takes) out << t(u"  takes %1 (driver %2)"_s).arg(l.name, l.driver) << Qt::endl;
         return 0;
     }
-    const JsonFanSpec &s = j->fanSpec();
-    // Why it would or wouldn't find its driver here
-    bool fits = true;
-    for (auto it = s.dmi.begin(); it != s.dmi.end(); ++it) {
-        const QString here = sysfs::dmi(paths, it.key());
-        const bool ok = it.value().contains(here);
-        fits = fits && ok;
-        out << t(u"  match %1: this laptop has \"%2\" (%3)"_s).arg(it.key(), here, ok ? t(u"fits"_s) : t(u"doesn't fit"_s)) << Qt::endl;
-    }
-    const QString dir = FanDriver::find(s, paths);
-    if (dir.isEmpty()) {
-        QStringList named;
-        for (const QString &h : plugindraft::hwmonDirs(paths))
-            if (sysfs::readText(h + u"/name"_s) == s.hwmonName) named << h;
-        if (named.isEmpty()) out << t(u"  No hwmon driver called \"%1\" here"_s).arg(s.hwmonName) << Qt::endl;
-        for (const QString &h : named) {
-            QStringList missing;
-            for (const QString &x : FanDriver::needs(s)) if (!exists(h, x)) missing << x;
-            if (!missing.isEmpty()) out << t(u"  %1 lacks: %2"_s).arg(h, missing.join(u", "_s)) << Qt::endl;
-        }
-        if (!fits) out << t(u"  (the match leaves this laptop out)"_s) << Qt::endl;
-        out << t(u"Its driver isn't on this laptop: Solwind wouldn't use it here."_s) << Qt::endl;
-        return 3;
-    }
-    const FanDriver d(s, paths);
-    out << t(u"  driver: %1"_s).arg(dir) << Qt::endl;
-    for (const QString &m : d.modeFiles())
-        out << t(u"  %1 = %2 now (manual %3, automatic %4)"_s).arg(m, QString::number(sysfs::readInt(dir + u'/' + m).value_or(-1)))
-                   .arg(s.manual).arg(s.autoValue) << Qt::endl;
-    for (int i = 0; i < s.fans.size(); ++i) {
-        const auto pwm = sysfs::readInt(dir + u'/' + s.fans[i].pwm);
-        const auto rpm = s.fans[i].rpm.isEmpty() ? std::nullopt : sysfs::readInt(dir + u'/' + s.fans[i].rpm);
-        out << u"  %1 (%2): %3%4"_s.arg(s.fans[i].name, s.fans[i].pwm, pwm ? QString::number(*pwm) : u"?"_s,
-                                        rpm ? u", %1 RPM"_s.arg(*rpm)
-                                            : s.fans[i].rpm.isEmpty() ? t(u" (no \"rpm\" file: a fan that doesn't turn isn't noticed)"_s) : u", RPM ?"_s) << Qt::endl;
-    }
-    out << t(u"  lowest speed written: %1 % = %2 of %3"_s).arg(s.minPercent).arg(d.valueOf(0, 0)).arg(s.pwmMax) << Qt::endl;
-    const auto trust = s.trustHere(paths);
-    out << t(u"  trust here: %1"_s).arg(trust == JsonFanSpec::Trust::WriteTested ? u"writeTested"_s
-                                        : trust == JsonFanSpec::Trust::Untested ? u"untested"_s : u"readOnly"_s) << Qt::endl;
+    if (!checkFan(paths, j->fanSpec(), t, out)) return 3;
     QFile h(helperDir + u'/' + id + u".plugin.json"_s);
     if (!h.open(QIODevice::ReadOnly)) out << t(u"  not installed for the fan helper (solwind helper install %1)"_s).arg(file) << Qt::endl;
     else if (h.read(256 * 1024 + 1) == text) out << t(u"  installed for the fan helper, the same file"_s) << Qt::endl;
