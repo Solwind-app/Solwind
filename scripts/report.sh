@@ -68,7 +68,9 @@ else: print(json.dumps(d, ensure_ascii=False))' "$1"
 dtext() { printf '\n--- %s\n' "$1"; shift; dcall "$@" | plain call; }
 dprop() { printf '\n--- %s\n' "$1"; shift; dget "$@" | plain prop; }
 
-(: > "$out") 2>/dev/null || { t "The report couldn't be written: $out" "Rapor yazılamadı: $out" >&2; exit 1; }
+# (also half written, a full disk: the names in it may not be replaced then, so nothing of it stays)
+failed() { rm -f "$out"; t "The report couldn't be written: $out" "Rapor yazılamadı: $out" >&2; exit 1; }
+(: > "$out") 2>/dev/null || failed
 {
 printf 'Solwind diagnostic report, created %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 
@@ -183,7 +185,8 @@ echo; echo "--- fan helper ($hetc)"
 if [ -d "$hetc" ]; then
     printf 'helper.conf [%s]: %s\n' "$(stat -c '%a %U' "$hetc/helper.conf" 2>&1)" "$(rd "$hetc/helper.conf" | tr -s ' \n' ' ')"
     printf 'your uid: %s\n' "$(id -u)"
-    for f in /run/solwind/testing/*/*; do [ -e "$f" ] && printf 'being tested: %s, since %s\n' "${f#/run/solwind/testing/}" "$(date -r "$f" '+%Y-%m-%d %H:%M')"; done
+    # (a mark counts for 2 hours)
+    find /run/solwind/testing -type f -mmin -120 -printf 'being tested: %P, since %TY-%Tm-%Td %TH:%TM\n' 2>/dev/null
 else
     echo 'not installed'
 fi
@@ -193,6 +196,10 @@ echo; echo '--- hwmon (/sys/class/hwmon)'
 for h in /sys/class/hwmon/hwmon*; do
     [ -r "$h/name" ] || continue
     n=$(rd "$h/name"); line=""
+    # (a sleeping graphics card would be woken by the reads)
+    case "$n:$(rd "$h/device/power/runtime_status")" in
+        i915:suspended|xe:suspended|amdgpu:suspended|nouveau:suspended) printf '%s (%s): asleep\n' "${h##*/}" "$n"; continue ;;
+    esac
     case "$n" in
         coretemp|k10temp|zenpower|acpitz|i915|xe|amdgpu|nouveau|hp|msi_wmi_platform|msi_ec|asus|asus_wmi_sensors|dell_smm|thinkpad)
             for f in "$h"/temp*_input; do
@@ -299,17 +306,18 @@ if have qs && [ -d "$rt" ]; then
     done
 fi
 [ -n "$found" ] || echo '(no window log found; they are cleared on reboot)'
-} > "$out" 2>&1
+echo; echo '(end of the report)'
+} > "$out" 2>&1 || failed
 
 # Terminal colour codes (qs log) out
-sed -i 's/\x1b\[[0-9;]*m//g' "$out"
+sed -i 's/\x1b\[[0-9;]*m//g' "$out" || failed
 # Privacy: home folder, user name and computer name out
 host=$(cat /proc/sys/kernel/hostname 2>/dev/null)
 user=$(id -un)
 esc() { printf '%s' "$1" | sed 's/[][\.*^$/|&]/\\&/g'; }
-sed -i "s|$(esc "$HOME")|~|g" "$out"
-[ ${#user} -ge 3 ] && sed -i "s|\b$(esc "$user")\b|<user>|g" "$out"
-[ ${#host} -ge 3 ] && sed -i "s|\b$(esc "$host")\b|<host>|g" "$out"
+sed -i "s|$(esc "$HOME")|~|g" "$out" || failed
+[ ${#user} -lt 3 ] || sed -i "s|\b$(esc "$user")\b|<user>|g" "$out" || failed
+[ ${#host} -lt 3 ] || sed -i "s|\b$(esc "$host")\b|<host>|g" "$out" || failed
 
 t "Report saved: $out" "Rapor kaydedildi: $out"
 t "Please read it before sharing; attach it to a GitHub issue: https://github.com/Solwind-app/Solwind/issues" \
