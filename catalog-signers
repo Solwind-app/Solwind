@@ -1,4 +1,5 @@
 # The keys a published plugin catalog may be signed with (ssh-keygen(1), ALLOWED SIGNERS), one per line:
 #   catalog@solwind namespaces="plugin-catalog@solwind" ssh-ed25519 AAAA...
-# No key here: only the plugin-catalog.json that came with Solwind is used, and nothing is asked over the network.
+# Without a key only the plugin-catalog.json that came with Solwind is used, and nothing is asked over the network.
 # To change the key, put the new one next to the old one, and take the old one out in a later version.
+catalog@solwind namespaces="plugin-catalog@solwind" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqFzFbikFwKWOxNhzqfboZxkTyq1jwZyHjuzR6s/Y7U
