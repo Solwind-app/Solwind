@@ -200,6 +200,28 @@ private slots:
         QCOMPARE(wait([&](FanPlugin::Done dn) { p->setPercent(0, 60, dn); }), QString());
         QCOMPARE(file(u"pwm1_enable"_s), 1);
     }
+    // Quitting with a saved fan setting, but without the lease (its user isn't allowed, or no helper runs): Solwind never
+    // wrote these fans, so nobody is told that they may stay at a fixed speed
+    void quitWithoutTheLease()
+    {
+        for (const bool helper : { true, false }) {
+            world();
+            if (helper) put(root() + u"/etc/helper.conf"_s, "{\"allow\": []}");
+            else h.reset();
+            load();
+            FanController c(*p, host->i18n);
+            QVERIFY(settle([&] { return p->blockedReason().contains(helper ? u"solwind helper allow"_s : u"isn't running"_s); }));
+            FanSt st;
+            st.mode = 1;
+            st.fixed = 0.6;
+            c.applyTarget(0, st);
+            std::optional<FanController::QuitResult> got;
+            c.quit([&](const FanController::QuitResult &r) { got = r; });
+            QVERIFY(settle([&] { return got.has_value(); }));
+            QVERIFY2(!got->handBackFailed, qPrintable(got->error));
+            QCOMPARE(file(u"pwm1_enable"_s), 2);
+        }
+    }
     // WriteBlocked through the fan helper: the code and the command a client offers
     void writeBlockedThroughTheHelper()
     {

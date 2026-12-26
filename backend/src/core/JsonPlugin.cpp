@@ -407,11 +407,16 @@ void JsonFan::setAuto(int fan, Done done)
 void JsonFan::releaseAll(Done done)
 {
     if (!m_helperSha.isEmpty()) {
+        // Without the lease there is nothing to give back: the helper did it when the lease ended, or there never was one
+        if (!m_helper || !m_helper->held()) { finish(done, QString()); return; }
         // (quitting: the lease ends after it, which hands everything back too)
         helperChange(-1, -1, done);
         return;
     }
-    change([&] { m_pct.fill(-1); }, done);
+    // Files that can't be written are no failure while no fan has a speed: Solwind never wrote one
+    bool held = false;
+    for (int i = 0; i < m_pct.size(); ++i) held = held || m_pct[i] >= 0 || manual(i);
+    change([&] { m_pct.fill(-1); }, held ? done : [done](bool, const QString &) { if (done) done(true, QString()); });
 }
 
 // ---------- through solwind-helper ----------

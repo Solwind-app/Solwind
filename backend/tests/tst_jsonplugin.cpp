@@ -389,6 +389,22 @@ private slots:
         QCOMPARE(back.count(), 1);
         QCOMPARE(now(), 2);
     }
+    // Quitting: files that can't be written are no failed hand-back while no fan has a speed of Solwind's
+    void releaseWithoutTheWritePermission()
+    {
+        world();
+        const QString mode = hw + u"/pwm1_enable"_s;
+        QVERIFY(QFile::setPermissions(mode, QFile::ReadOwner));
+        load(sharedFan, u"Test/shared"_s);
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }), QString());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        world();
+        load(sharedFan, u"Test/shared"_s);
+        percent(0, 60);
+        QVERIFY(QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner));
+        QVERIFY(!wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }).isEmpty());
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
     void leftoverManualGoesBack()
     {
         world();
