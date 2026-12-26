@@ -140,6 +140,7 @@ private:
     QString helperReason() const;          // why the helper doesn't take speeds now
     // Fans asked to turn that read 0 RPM for notTurningMs: their position (they are given back by the caller)
     QList<int> notTurning();
+    bool manual(int fan) const;            // it runs at a speed Solwind set, as far as the driver tells
     void finish(const Done &done, const QString &error);
 
     const QString m_id;
@@ -151,7 +152,7 @@ private:
     QList<Fan> m_fans;
     QList<int> m_pct;                      // what was asked, per fan: -1 automatic
     QList<bool> m_linked;                  // (linked(), per fan)
-    QList<FanDriver::Mode> m_mode;         // per fan, as last read (Unknown is taken for Automatic: m_mode never has it)
+    QList<FanDriver::Mode> m_mode;         // per fan, as last read or written
     double m_temp = std::numeric_limits<double>::quiet_NaN();
     bool m_writable = false, m_nbfc = false, m_up = false;
     const QByteArray m_helperSha;          // "" = written in place

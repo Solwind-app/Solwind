@@ -19,7 +19,8 @@ public:
     enum class Problem { None, NotThere, Nbfc, NotWritable, WriteFailed };
     // What decides a fan's speed now
     enum class Mode {
-        Unknown,                           // the file couldn't be read
+        Unknown,                           // the file couldn't be read this time
+        Untold,                            // the driver never tells: its mode file can only be written (dell_smm)
         Automatic,                         // the firmware
         Manual,                            // the speed written to it
         Other,                             // neither value of the spec (pwm<N>_enable 0: full speed)
@@ -55,7 +56,8 @@ public:
     Problem apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error) const;
     // Every fan that isn't automatic goes there. What failed, "<file>: <the system's message>"; empty: all are
     QStringList handBack() const;
-    // Every mode file found on manual goes to automatic (a hand-back for fans nothing watches); the files written
+    // Every mode file on manual, or that doesn't say what it is on, goes to automatic (a hand-back for fans nothing
+    // watches: after a crash "not known" must not be taken for "automatic"); the files written
     QStringList handBackLeftManual() const;
     // The command that does the same without this process (no shell expansion of anything from the file)
     QStringList handBackCommand() const;

@@ -4,6 +4,7 @@
 
 #include "plugins/Sysfs.h"
 
+#include <QFile>
 #include <QFileInfo>
 
 #include <algorithm>
@@ -52,7 +53,9 @@ QList<FanDriver::Mode> FanDriver::modes() const
 {
     const auto read = [&](const QString &file) {
         const auto v = sysfs::readInt(m_dir + u'/' + file);
-        if (!v) return Mode::Unknown;
+        // (no read permission for anyone is how sysfs shows a write-only file: root can't read it either)
+        if (!v) return QFile::permissions(m_dir + u'/' + file) & (QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther)
+                       ? Mode::Unknown : Mode::Untold;
         return *v == m_spec.manual ? Mode::Manual : *v == m_spec.autoValue ? Mode::Automatic : Mode::Other;
     };
     if (m_spec.sharedMode()) return QList<Mode>(m_spec.fans.size(), read(m_spec.modeFile));
@@ -170,11 +173,11 @@ QStringList FanDriver::handBackLeftManual() const
 {
     QStringList done;
     if (!sameDriver()) return done;
-    for (const QString &f : modeFiles())
-        if (sysfs::readInt(m_dir + u'/' + f) == m_spec.manual) {
-            QString e;
-            if (put(f, m_spec.autoValue, &e)) done << f;
-        }
+    for (const QString &f : modeFiles()) {
+        const auto v = sysfs::readInt(m_dir + u'/' + f);
+        QString e;
+        if ((!v || *v == m_spec.manual) && put(f, m_spec.autoValue, &e)) done << f;
+    }
     return done;
 }
 

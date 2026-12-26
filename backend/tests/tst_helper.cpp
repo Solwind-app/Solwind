@@ -590,6 +590,41 @@ private slots:
         QCOMPARE(file(u"pwm1_enable"_s), 1);
     }
 
+    // A driver whose mode file can only be written (dell_smm: the BIOS has no command that tells it): a helper that died
+    // may have left it on manual, and nothing says so. Automatic is written then; never for a plugin that may not write
+    void handBackOfAWriteOnlyMode()
+    {
+        world();
+        const QString mode = hw + u"/pwm1_enable"_s;
+        const auto left = [&] {
+            QVERIFY(QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner));
+            put(mode, "1");
+            QVERIFY(QFile::setPermissions(mode, QFile::WriteOwner));
+        };
+        const auto now = [&] {
+            [&] { QVERIFY(QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner)); }();
+            return file(u"pwm1_enable"_s);
+        };
+        left();
+        QCOMPARE(h->handBackLeftManual(), QStringList{ mode });
+        QCOMPARE(now(), 2);
+        left();
+        plugin(hpPlugin(R"("untested")"));
+        QVERIFY(h->handBackLeftManual().isEmpty());
+        QCOMPARE(now(), 1);
+        // With a lease: manual, the speed, and back
+        plugin(hpPlugin());
+        QVERIFY(QFile::setPermissions(mode, QFile::WriteOwner));
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        QCOMPARE(now(), 1);
+        QCOMPARE(file(u"pwm1"_s), 153);
+        QVERIFY(QFile::setPermissions(mode, QFile::WriteOwner));
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QCOMPARE(now(), 2);
+    }
+
     // ---------- status, idle connections ----------
     void statusAndIdle()
     {

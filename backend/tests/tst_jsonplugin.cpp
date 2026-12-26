@@ -258,6 +258,49 @@ private slots:
         QVERIFY(p->readOnly());
         percent(0, 50, u"Solwind can't write the fan speed: these files of the driver need a write permission: pwm1_enable, pwm1, pwm2"_s);
     }
+    // A mode file that can only be written (dell_smm): what was asked is taken to hold, so a driven fan isn't shown on
+    // automatic, one that doesn't turn is noticed, and automatic is written whenever it is asked for
+    void writeOnlyMode()
+    {
+        world();
+        put(hw + u"/fan1_input"_s, "2400");
+        const QString mode = hw + u"/pwm1_enable"_s;
+        const auto hide = [&] { QVERIFY(QFile::setPermissions(mode, QFile::WriteOwner)); };
+        const auto now = [&] {
+            [&] { QVERIFY(QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner)); }();
+            const int v = file(u"pwm1_enable"_s);
+            hide();
+            return v;
+        };
+        put(mode, "1");                                          // (left by a solwindd that died)
+        hide();
+        QByteArray withRpm = sharedFan;
+        withRpm.replace("\"pwm\": \"pwm1\" }", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\" }");
+        load(withRpm, u"Test/shared"_s);
+        QCOMPARE(now(), 2);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 3'000'000;
+        jf->now = [&] { return t; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        jf->readNow();
+        QVERIFY(p->fans()[0].autoControl && p->fans()[1].autoControl);
+        percent(0, 60);
+        jf->readNow();
+        QCOMPARE(now(), 1);
+        QVERIFY(!p->fans()[0].autoControl);
+        QCOMPARE(p->fans()[0].target, 60.0);
+        QVERIFY(jf->linked(1));
+        QCOMPARE(back.count(), 0);                               // (no firmware "took it back": nobody can see that)
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->setAuto(-1, dn); }), QString());
+        QCOMPARE(now(), 2);
+        jf->readNow();
+        QVERIFY(p->fans()[0].autoControl);
+        percent(0, 60);
+        put(hw + u"/fan1_input"_s, "0");
+        for (int s = 0; s < 4; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(now(), 2);
+    }
     void leftoverManualGoesBack()
     {
         world();

@@ -226,9 +226,8 @@ void JsonFan::poll()
     const bool nbfc = m_spec.conflictsNbfc && sysfs::nbfcRuns(paths);
     const bool writable = m_helperSha.isEmpty() ? sysfs::allWritable(dir, m_drv.writeFiles()) : m_helper && m_helper->held();
     const bool up = m_drv.sameDriver();
-    bool modesRead = up && m_up;                          // (just back: nothing is judged from this first read)
     m_mode = up ? m_drv.modes() : QList<Mode>(m_pct.size(), Mode::Unknown);
-    for (Mode &m : m_mode) if (m == Mode::Unknown) { modesRead = false; m = Mode::Automatic; }
+    const bool modesRead = up && m_up && !m_mode.contains(Mode::Unknown);   // (just back: nothing is judged yet)
     m_temp = sysfs::readMilliCelsius(m_tempFile);
 
     // The firmware took fans back by itself (only if the file says it does that on purpose): left to it. Only from a
@@ -246,8 +245,8 @@ void JsonFan::poll()
         f.current = up ? m_drv.speed(i).value_or(0) : 0;
         // What the driver really does; with one mode file, a fan asked to be automatic next to one with a speed runs
         // with that one (it counts as handed back)
-        const bool manual = m_mode[i] == Mode::Manual, linked = manual && m_pct[i] < 0 && run[i] >= 0;
-        f.autoControl = !manual || linked;
+        const bool linked = manual(i) && m_pct[i] < 0 && run[i] >= 0;
+        f.autoControl = !manual(i) || linked;
         if (m_linked.size() != fans.size()) m_linked = QList<bool>(fans.size(), false);
         m_linked[i] = linked;
         f.target = f.autoControl ? f.current : m_pct[i];
@@ -303,6 +302,12 @@ void JsonFan::poll()
     if (changedNow) emit changed();
 }
 
+// (a driver that never tells its mode: what was asked is taken to hold)
+bool JsonFan::manual(int fan) const
+{
+    return m_mode[fan] == Mode::Manual || (m_mode[fan] == Mode::Untold && m_drv.runsAt(m_pct)[fan] >= 0);
+}
+
 QList<int> JsonFan::notTurning()
 {
     QList<int> out;
@@ -310,7 +315,7 @@ QList<int> JsonFan::notTurning()
     const qint64 t = now();
     for (int i = 0; i < m_pct.size(); ++i) {
         // (the speed file says it too: a command that didn't get there yet isn't the fan's fault)
-        const bool still = m_mode[i] == Mode::Manual && run[i] >= 50 && m_fans[i].current >= 50 && m_drv.rpm(i) == 0;
+        const bool still = manual(i) && run[i] >= 50 && m_fans[i].current >= 50 && m_drv.rpm(i) == 0;
         if (!still) { m_stillSince[i].reset(); m_stillReads[i] = 0; continue; }
         if (!m_stillSince[i] || t < *m_stillSince[i]) { m_stillSince[i] = t; m_stillReads[i] = 0; }
         ++m_stillReads[i];
@@ -363,8 +368,9 @@ void JsonFan::change(const std::function<void()> &what, const Done &done)
     if (!error.isEmpty()) {
         m_pct = before;
         // A fan apply() put back on automatic after a failed write is automatic now, not "taken back by the firmware"
-        for (int i = 0; i < m_pct.size(); ++i)
-            if (m_mode[i] != Mode::Manual) m_pct[i] = -1;
+        QList<int> kept = before;
+        for (int i = 0; i < kept.size(); ++i) if (!manual(i)) kept[i] = -1;
+        m_pct = kept;
     }
     finish(done, error);
 }
