@@ -432,7 +432,7 @@ QJsonObject HelperServer::set(Client *c, const QJsonObject &req, bool toAuto)
     if (l.hot && p < 100) return fail(u"hot"_s, u"at the temperature limit only 100 % is written"_s);
     if (spec.conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return fail(u"nbfc-runs"_s, u"the NBFC service runs"_s);
     l.pct[fan] = l.asked[fan] = int(p);
-    const int pwm = l.drv->pwmOf(int(p));
+    const int pwm = l.drv->valueOf(fan, int(p));
     // At most one write a second: a newer speed waits and replaces this one (100 % goes at once)
     if (p < 100 && l.lastApply >= 0 && now() - l.lastApply < helper::applyEveryMs) {
         l.dirty = true;
@@ -462,7 +462,7 @@ QString HelperServer::apply()
     case FanDriver::Problem::WriteFailed: break;
     }
     const QList<int> run = d.runsAt(l.pct);
-    for (int i = 0; i < run.size(); ++i) l.written[i] = error.isEmpty() && run[i] >= 0 ? d.pwmOf(run[i]) : -1;
+    for (int i = 0; i < run.size(); ++i) l.written[i] = error.isEmpty() && run[i] >= 0 ? d.valueOf(i, run[i]) : -1;
     if (!error.isEmpty()) log(u"writing %1 failed: %2"_s.arg(l.plugin, error));
     l.lastError = error;
     return error;

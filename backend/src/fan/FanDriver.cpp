@@ -87,8 +87,9 @@ QList<int> FanDriver::runsAt(const QList<int> &pct) const
 
 // ---------- writing ----------
 
-int FanDriver::pwmOf(int percent) const
+int FanDriver::valueOf(int fan, int percent) const
 {
+    Q_UNUSED(fan)
     const int floor = int(std::ceil(m_spec.minPercent * m_spec.pwmMax / 100.0));
     return std::clamp(int(std::lround(std::clamp(percent, 0, 100) * m_spec.pwmMax / 100.0)), floor, m_spec.pwmMax);
 }
@@ -122,41 +123,48 @@ FanDriver::Problem FanDriver::apply(const QList<int> &pct, QList<Mode> &mode, bo
     // Back to the firmware only needs the permission, NBFC or not: it never leaves a fan slower than the firmware would
     if (anySpeed && nbfc) return Problem::Nbfc;
     if (!writable) return Problem::NotWritable;
-    if (m_spec.sharedMode()) {
-        const auto all = [&](Mode m, int value, QString *why) {
-            if (!put(m_spec.modeFile, value, why)) return false;
-            mode.fill(m);
-            return true;
-        };
-        if (!anySpeed) return all(Mode::Automatic, m_spec.autoValue, error) ? Problem::None : Problem::WriteFailed;
-        if (mode[0] != Mode::Manual && !all(Mode::Manual, m_spec.manual, error)) return Problem::WriteFailed;
-        const QList<int> run = runsAt(pct);
-        for (int i = 0; i < run.size(); ++i) {
-            if (put(m_spec.fans[i].pwm, pwmOf(run[i]), error)) continue;
-            // Not left in manual mode at a speed nobody chose
-            QString ignored;
-            all(Mode::Automatic, m_spec.autoValue, &ignored);
-            return Problem::WriteFailed;
-        }
-        return Problem::None;
-    }
-    for (int i = 0; i < pct.size(); ++i) {
-        const auto set = [&](Mode m, int value, QString *why) {
-            if (!put(m_spec.modeOf(i), value, why)) return false;
-            mode[i] = m;
-            return true;
-        };
-        if (pct[i] < 0) {
-            if (mode[i] != Mode::Automatic && !set(Mode::Automatic, m_spec.autoValue, error)) return Problem::WriteFailed;
-            continue;
-        }
-        if (mode[i] != Mode::Manual && !set(Mode::Manual, m_spec.manual, error)) return Problem::WriteFailed;
-        if (put(m_spec.fans[i].pwm, pwmOf(pct[i]), error)) continue;
-        QString ignored;
-        set(Mode::Automatic, m_spec.autoValue, &ignored);
-        return Problem::WriteFailed;
+    const QList<int> run = runsAt(pct);
+    for (const QList<int> &fans : groups()) {
+        const int first = fans.first();
+        // (one mode file for all: automatic is written whatever it says)
+        const bool done = run[first] >= 0 ? drive(fans, run, mode, error)
+            : (!m_spec.sharedMode() && mode[first] == Mode::Automatic) || release(fans, mode, error);
+        if (!done) return Problem::WriteFailed;
     }
     return Problem::None;
+}
+
+QList<QList<int>> FanDriver::groups() const
+{
+    QList<QList<int>> out;
+    for (int i = 0; i < m_spec.fans.size(); ++i) {
+        if (i == 0 || !m_spec.sharedMode()) out << QList<int>();
+        out.last() << i;
+    }
+    return out;
+}
+
+bool FanDriver::release(const QList<int> &fans, QList<Mode> &mode, QString *error) const
+{
+    if (!put(m_spec.modeOf(fans.first()), m_spec.autoValue, error)) return false;
+    for (int i : fans) mode[i] = Mode::Automatic;
+    return true;
+}
+
+bool FanDriver::drive(const QList<int> &fans, const QList<int> &run, QList<Mode> &mode, QString *error) const
+{
+    if (mode[fans.first()] != Mode::Manual) {
+        if (!put(m_spec.modeOf(fans.first()), m_spec.manual, error)) return false;
+        for (int i : fans) mode[i] = Mode::Manual;
+    }
+    for (int i : fans) {
+        if (put(m_spec.fans[i].pwm, valueOf(i, run[i]), error)) continue;
+        // Not left in manual mode at a speed nobody chose
+        QString ignored;
+        release(fans, mode, &ignored);
+        return false;
+    }
+    return true;
 }
 
 QStringList FanDriver::handBack() const

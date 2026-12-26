@@ -49,8 +49,8 @@ public:
     // ---------- writing ----------
     QStringList modeFiles() const;         // one, or one per fan
     QStringList writeFiles() const;        // the mode files and every pwm file
-    int pwmOf(int percent) const;          // the value a percentage is written as, the lower limit included
-    bool put(const QString &file, int value, QString *error) const;
+    // The value a percentage is written as, the lower limit included
+    int valueOf(int fan, int percent) const;
     // Writes the speeds (per fan, -1: automatic). mode: as last known, per fan, updated with what was written.
     // writable / nbfc: as last seen. On a failed write *error is the system's message.
     Problem apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error) const;
@@ -63,6 +63,13 @@ public:
     QStringList handBackCommand() const;
 
 private:
+    bool put(const QString &file, int value, QString *error) const;
+    // Fans that share a mode file switch together: all of them, or each one alone
+    QList<QList<int>> groups() const;
+    // One group: back to automatic / at these speeds (runsAt()). mode follows what was written
+    bool release(const QList<int> &fans, QList<Mode> &mode, QString *error) const;
+    bool drive(const QList<int> &fans, const QList<int> &run, QList<Mode> &mode, QString *error) const;
+
     JsonFanSpec m_spec;
     Paths m_paths;
     QString m_dir;

@@ -94,7 +94,6 @@ public:
     // viaHelperSha256 non-empty: the plugin is the helper's, written through it
     JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *parent = nullptr, QByteArray viaHelperSha256 = {});
     static QString find(const JsonFanSpec &spec, const Paths &paths) { return FanDriver::find(spec, paths); }
-    int pwmOf(int percent) const { return m_drv.pwmOf(percent); }
 
     // A fan at half its speed or more whose rpm file reads 0 for this long (and 3 reads) is handed back (tests change it)
     qint64 notTurningMs = 15000;
