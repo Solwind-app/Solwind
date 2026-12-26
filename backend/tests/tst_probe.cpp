@@ -3,9 +3,10 @@
 // never over a file; check's answers (valid here, not here and why, not valid, the helper's copy).
 #include "TestEnv.h"
 #include "cli/Probe.h"
-#include "core/PluginDraft.h"
 #include "core/I18n.h"
 #include "core/JsonPlugin.h"
+#include "core/PluginDraft.h"
+#include "fan/FanDriver.h"
 
 #include <QDir>
 #include <QTemporaryDir>
@@ -176,8 +177,81 @@ private slots:
         QVERIFY2(notes.join(u"\n"_s).contains(u"no mode file"_s), qPrintable(notes.join(u"\n"_s)));
         QString o, e;
         QCOMPARE(probeOut(QString(), &o, &e), 1);
-        QVERIFY2(e.contains(u"NBFC"_s), qPrintable(e));
+        // The kernel has a driver for these fans: not sent to NBFC, told which driver it is and why there is no draft
+        QVERIFY2(!e.contains(u"NBFC"_s) && e.contains(u"a fan driver for this laptop (thinkpad)"_s) && e.contains(u"no mode file"_s), qPrintable(e));
         QVERIFY(o.isEmpty());
+    }
+    // No fan driver at all, or one that only tells the RPM: NBFC may be the way
+    void noFanDriver()
+    {
+        world();
+        put(hw(2) + u"/name"_s, "system76_acpi");
+        put(hw(2) + u"/fan1_input"_s, "2100");
+        QString o, e;
+        QCOMPARE(probeOut(QString(), &o, &e), 1);
+        QVERIFY2(e.contains(u"NBFC"_s) && e.contains(u"hwmon2 (system76_acpi): only tells how fast the fans turn"_s), qPrintable(e));
+    }
+    // Drivers without pwm<N> whose rules are known from the kernel's sources: a draft each, that finds its driver and
+    // is untested
+    void otherWays()
+    {
+        world();
+        put(hw(3) + u"/name"_s, "asus");                        // (asus-wmi's other hwmon: only a switch)
+        put(hw(3) + u"/pwm1_enable"_s, "2");
+        put(hw(3) + u"/fan1_input"_s, "2400");
+        put(hw(4) + u"/name"_s, "asus_custom_fan_curve");
+        for (int n = 1; n <= 2; ++n) {
+            put(hw(4) + u"/pwm%1_enable"_s.arg(n), "2");
+            for (int k = 1; k <= 8; ++k) put(hw(4) + u"/pwm%1_auto_point%2_pwm"_s.arg(n).arg(k), QByteArray::number(20 * k));
+        }
+        put(hw(5) + u"/name"_s, "lenovo_wmi_other");
+        for (const char *n : { "1", "4" }) {                       // (its fans can have a gap)
+            const QString f = hw(5) + u"/fan"_s + QLatin1String(n);
+            put(f + u"_target"_s, "0");
+            put(f + u"_min"_s, "1600");
+            put(f + u"_max"_s, "5200");
+            put(f + u"_input"_s, "2300");
+        }
+        put(hw(6) + u"/name"_s, "alienware_wmi");
+        put(hw(6) + u"/fan1_boost"_s, "0");
+        put(hw(6) + u"/fan1_input"_s, "1800");
+        put(hw(6) + u"/fan1_max"_s, "5000");
+        put(hw(6) + u"/fan1_label"_s, "Processor Fan");
+        QStringList notes;
+        const auto ds = plugindraft::fans(paths, &notes);
+        QCOMPARE(ds.size(), 3);
+        const auto one = [&](int i) { return fanOf(ds[i].json); };
+        const auto fan = [&](int i, int k) { return one(i).value(u"fans"_s).toArray().at(k).toObject(); };
+        for (const auto &d : ds) {
+            QString why;
+            const auto j = JsonPlugin::parse(d.json, d.id, &why);
+            QVERIFY2(j, qPrintable(why));
+            QCOMPARE(FanDriver::find(j->fanSpec(), paths), d.dir);
+            QCOMPARE(j->fanSpec().trust, JsonFanSpec::Trust::Untested);
+            QVERIFY2(d.verify.join(u"\n"_s).contains(u"hasn't been tried on a real laptop"_s), qPrintable(d.verify.join(u"\n"_s)));
+        }
+        QCOMPARE(one(0).value(u"mode"_s).toObject(), (QJsonObject{ { u"file"_s, u"pwm{n}_enable"_s }, { u"manual"_s, 1 }, { u"auto"_s, 2 }, { u"reset"_s, 3 } }));
+        QCOMPARE(fan(0, 1), (QJsonObject{ { u"name"_s, u"GPU Fan"_s }, { u"pwm"_s, u"pwm2_auto_point{p}_pwm"_s } }));
+        QCOMPARE(one(0).value(u"minPercent"_s).toInt(), 100);
+        QCOMPARE(one(1).value(u"zeroIsAutomatic"_s).toBool(), true);
+        QVERIFY(!one(1).contains(u"pwmMax"_s) && !one(1).contains(u"mode"_s));
+        QCOMPARE(fan(1, 1), (QJsonObject{ { u"name"_s, u"Fan 4"_s }, { u"pwm"_s, u"fan4_target"_s }, { u"rpm"_s, u"fan4_input"_s } }));
+        QCOMPARE(one(1).value(u"minPercent"_s).toInt(), 0);        // (the driver's own fan<N>_min holds)
+        QCOMPARE(fan(2, 0), (QJsonObject{ { u"name"_s, u"Processor Fan"_s }, { u"pwm"_s, u"fan1_boost"_s }, { u"rpm"_s, u"fan1_input"_s } }));
+        QCOMPARE(one(2).value(u"minPercent"_s).toInt(), 0);        // (never slower than the firmware alone)
+        QVERIFY2(ds[2].verify.join(u"\n"_s).contains(u"custom"_s), qPrintable(ds[2].verify.join(u"\n"_s)));
+    }
+    // The same files from a driver whose rules aren't known: no draft that guesses them, and said
+    void unknownDriver()
+    {
+        world();
+        put(hw(4) + u"/name"_s, "newdriver");
+        put(hw(4) + u"/fan1_target"_s, "0");
+        put(hw(4) + u"/fan1_min"_s, "1600");
+        put(hw(4) + u"/fan1_max"_s, "5200");
+        QString o, e;
+        QCOMPARE(probeOut(QString(), &o, &e), 1);
+        QVERIFY2(e.contains(u"hwmon4 (newdriver): has fan1_target"_s) && !e.contains(u"NBFC"_s), qPrintable(e));
     }
     // --out writes <Brand>/<name>.plugin.json, never over an existing one
     void outFolder()
@@ -234,6 +308,26 @@ private slots:
         o.clear();
         QCOMPARE(check(file, &o), 3);
         QVERIFY2(o.contains(hw(5) + u" lacks: pwm2"_s), qPrintable(o));
+        put(hw(5) + u"/pwm2"_s, "0");
+        // a mode file that can only be written (dell_smm)
+        QVERIFY(QFile::setPermissions(hw(5) + u"/pwm1_enable"_s, QFile::WriteOwner));
+        o.clear();
+        QCOMPARE(check(file, &o), 0);
+        QVERIFY2(o.contains(u"pwm1_enable can only be written"_s) && !o.contains(u"-1"_s), qPrintable(o));
+        // the other kinds of speed files
+        put(hw(6) + u"/name"_s, "lenovo_wmi_other");
+        put(hw(6) + u"/fan1_target"_s, "0");
+        put(hw(6) + u"/fan1_min"_s, "1600");
+        put(hw(6) + u"/fan1_max"_s, "5200");
+        const QString rpmFile = root() + u"/rpm.plugin.json"_s;
+        FakeWorld::writeAt(rpmFile, plugindraft::fans(paths, &notes).value(1).json);
+        o.clear();
+        QCOMPARE(check(rpmFile, &o), 0);
+        QVERIFY2(o.contains(u"fan1_target = 0 now (0 is automatic)"_s) && o.contains(u"Fan 1: written from 1600 to 5200 RPM"_s), qPrintable(o));
+        put(hw(6) + u"/fan1_max"_s, "x");
+        o.clear();
+        QCOMPARE(check(rpmFile, &o), 0);
+        QVERIFY2(o.contains(u"Fan 1: the driver doesn't say which speeds it takes"_s), qPrintable(o));
         // not valid
         QByteArray bad = json;
         bad.replace("\"minPercent\": 100", "\"minPercent\": 150");

@@ -250,7 +250,7 @@ private slots:
             QVERIFY2(JsonPlugin::parse(file.readAll(), id, &why), qPrintable(f + u": "_s + why));
             ++n;
         }
-        QCOMPARE(n, 3);
+        QCOMPARE(n, 6);
     }
 
     // ---------- keyboard ----------

@@ -53,11 +53,32 @@ using Tr = std::function<QString(const QString &)>;
 
 // How a driver's fans are set, as a draft says it
 struct Way {
-    int fans = 0;                          // fan 1 to this one
-    QString mode;                          // the JSON's "mode"
+    QList<int> fans;                       // their numbers
+    QStringList names;                     // what the fans are called without a fan<N>_label ("Fan <N>" if empty)
+    QString automatic;                     // the JSON's "mode" or "zeroIsAutomatic"
     QString speedFile;                     // (%1: the fan's number)
+    bool pwmMax = true;                    // 0-255
+    bool rpmTaken = false;                 // fan<N>_input is only taken for this fan's: to be checked
+    int minPercent = 100;
     QStringList read, verify;
 };
+
+// The files of a hwmon folder that set something for a fan
+QStringList controlFiles(const QString &dir)
+{
+    static const QRegularExpression re(u"\\A(pwm[1-9][0-9]?(_enable|_auto_point[0-9]+_pwm)?|fan[1-9][0-9]?_(target|boost|enable))\\z"_s);
+    QStringList out;
+    for (const QString &f : QDir(dir).entryList(QDir::Files | QDir::System)) if (re.match(f).hasMatch()) out << f;
+    return out;
+}
+
+// The numbers <N> of the files fitting a pattern like fan%1_target
+QList<int> numbers(const QString &dir, const QString &pattern)
+{
+    QList<int> out;
+    for (int n = 1; n <= 8; ++n) if (exists(dir, pattern.arg(n))) out << n;
+    return out;
+}
 
 // pwm<N> with pwm<N>_enable: the kernel's usual way (sysfs-class-hwmon). nullopt: no such files, or not usable (noted)
 std::optional<Way> pwmWay(const QString &dir, const QString &where, QStringList *notes, const Tr &t)
@@ -78,26 +99,29 @@ std::optional<Way> pwmWay(const QString &dir, const QString &where, QStringList 
     int perFan = 0;
     while (perFan < k && exists(dir, u"pwm%1_enable"_s.arg(perFan + 1))) ++perFan;
     Way w;
+    int fans = 0;
     w.speedFile = u"pwm%1"_s;
+    w.rpmTaken = true;
     QString modeFile;
-    if (perFan == k && k > 0 && (k == 1 || exists(dir, u"pwm2_enable"_s))) { w.fans = k; modeFile = k == 1 ? u"pwm1_enable"_s : u"pwm{n}_enable"_s; }
+    if (perFan == k && k > 0 && (k == 1 || exists(dir, u"pwm2_enable"_s))) { fans = k; modeFile = k == 1 ? u"pwm1_enable"_s : u"pwm{n}_enable"_s; }
     else if (perFan >= 1 && std::none_of(pwm.begin() + 1, pwm.begin() + k, [&](int n) { return exists(dir, u"pwm%1_enable"_s.arg(n)); })) {
-        w.fans = k;                                       // one mode file, pwm1_enable, for all of them
+        fans = k;                                         // one mode file, pwm1_enable, for all of them
         modeFile = u"pwm1_enable"_s;
     } else if (perFan >= 1) {
-        w.fans = perFan;
+        fans = perFan;
         for (int n = perFan + 1; n <= k; ++n)
             notes->append(t(u"%1: pwm%2 is left out (it has no mode file of its own, and the others do)"_s).arg(where).arg(n));
         modeFile = perFan == 1 ? u"pwm1_enable"_s : u"pwm{n}_enable"_s;
     }
-    if (w.fans == 0) {
+    if (fans == 0) {
         notes->append(t(u"%1: no mode file (pwm<N>_enable): a plugin can't switch it between manual and automatic"_s).arg(where));
         return std::nullopt;
     }
+    for (int n = 1; n <= fans; ++n) w.fans << n;
     const bool shared = !modeFile.contains(u"{n}"_s);
     // The automatic value: what the mode files say now, if that is an automatic mode (2 and up) and the same for all
     QList<int> modes;
-    for (int i = 0; i < (shared ? 1 : w.fans); ++i)
+    for (int i = 0; i < (shared ? 1 : fans); ++i)
         modes << int(sysfs::readInt(dir + u"/pwm%1_enable"_s.arg(i + 1)).value_or(-1));
     int autoValue = 2;
     const bool sameAuto = std::all_of(modes.begin(), modes.end(), [&](int m) { return m >= 2 && m <= 9 && m == modes.first(); });
@@ -109,13 +133,92 @@ std::optional<Way> pwmWay(const QString &dir, const QString &where, QStringList 
         for (int m : modes) now << QString::number(m);
         w.verify << t(u"\"auto\": the mode file says %1 now, not one automatic mode: 2 is written (the kernel's first automatic value). Check the driver's documentation, or read it with nothing else driving the fans"_s).arg(now.join(u", "_s));
     }
-    w.mode = u"{ \"file\": "_s + q(modeFile) + u", \"manual\": 1, \"auto\": "_s + QString::number(autoValue) + u" }"_s;
+    w.automatic = u"\"mode\": { \"file\": "_s + q(modeFile) + u", \"manual\": 1, \"auto\": "_s + QString::number(autoValue) + u" }"_s;
     w.read << t(u"\"manual\": 1 and \"pwmMax\": 255: the kernel's meaning of these files (sysfs-class-hwmon); a driver may differ, check its documentation"_s);
-    w.read << (shared ? t(u"one mode file for all %1 fans: %2"_s).arg(w.fans).arg(modeFile)
-                      : t(u"%1 fan(s), each with its own mode file"_s).arg(w.fans));
+    w.read << (shared ? t(u"one mode file for all %1 fans: %2"_s).arg(fans).arg(modeFile)
+                      : t(u"%1 fan(s), each with its own mode file"_s).arg(fans));
     return w;
 }
+
+// asus-wmi's asus_custom_fan_curve (drivers/platform/x86/asus-wmi.c, v7.2)
+std::optional<Way> asusCurve(const QString &dir, const Tr &t)
+{
+    Way w;
+    // (a per-fan mode file is pwm{n}_enable of fan n: 1, 2, ... without a gap)
+    for (int n : numbers(dir, u"pwm%1_auto_point1_pwm"_s)) if (n == w.fans.size() + 1 && exists(dir, u"pwm%1_enable"_s.arg(n))) w.fans << n;
+    if (w.fans.isEmpty()) return std::nullopt;
+    w.names = { u"CPU Fan"_s, u"GPU Fan"_s, u"Mid Fan"_s };
+    w.speedFile = u"pwm%1_auto_point{p}_pwm"_s;
+    w.automatic = u"\"mode\": { \"file\": \"pwm{n}_enable\", \"manual\": 1, \"auto\": 2, \"reset\": 3 }"_s;
+    w.read << t(u"every point of the firmware's fan curve gets the same speed (their temperatures stay): this driver has no other way to set one"_s)
+           << t(u"\"mode\": 1 applies the curve, 2 is automatic, 3 also brings the factory curve back (the kernel's asus-wmi source)"_s);
+    w.verify << t(u"This driver tells no RPM here: a fan that doesn't turn isn't noticed"_s)
+             << t(u"Switching the power profile puts the fans back on automatic (the driver does); Solwind writes its speed again a few seconds later"_s);
+    return w;
+}
+
+// lenovo-wmi-other (Documentation/wmi/devices/lenovo-wmi-other.rst, drivers/platform/x86/lenovo/wmi-other.c)
+std::optional<Way> lenovoTarget(const QString &dir, const Tr &t)
+{
+    Way w;
+    for (int n : numbers(dir, u"fan%1_target"_s)) if (exists(dir, u"fan%1_min"_s.arg(n)) && exists(dir, u"fan%1_max"_s.arg(n))) w.fans << n;
+    if (w.fans.isEmpty()) return std::nullopt;
+    w.speedFile = u"fan%1_target"_s;
+    w.automatic = u"\"zeroIsAutomatic\": true"_s;
+    w.pwmMax = false;
+    w.read << t(u"a speed is an RPM from the driver's fan<N>_min to its fan<N>_max, and 0 is automatic (the kernel's lenovo-wmi-other documentation)"_s);
+    // (the driver refuses less than fan<N>_min, which the firmware told it: the lowest speed is known here)
+    if (std::all_of(w.fans.begin(), w.fans.end(), [&](int n) { return sysfs::readInt(dir + u"/fan%1_min"_s.arg(n)).value_or(0) > 0; })) {
+        w.minPercent = 0;
+        w.read << t(u"\"minPercent\": 0 is each fan's own fan<N>_min: the driver takes nothing slower"_s);
+    }
+    return w;
+}
+
+// alienware-wmi's thermal control (Documentation/admin-guide/laptops/alienware-wmi.rst)
+std::optional<Way> alienwareBoost(const QString &dir, const Tr &t)
+{
+    Way w;
+    w.fans = numbers(dir, u"fan%1_boost"_s);
+    if (w.fans.isEmpty()) return std::nullopt;
+    w.speedFile = u"fan%1_boost"_s;
+    w.automatic = u"\"zeroIsAutomatic\": true"_s;
+    w.minPercent = 0;
+    w.read << t(u"a boost (0-255) is added to the speed the firmware chose, 0 adds nothing (the kernel's alienware-wmi documentation): \"minPercent\" 0 is never slower than the firmware alone"_s);
+    w.verify << t(u"On some of these laptops a boost works reliably only with the platform profile \"custom\" (the kernel's documentation): try it if a fan doesn't follow"_s);
+    return w;
+}
+
+// How the fans of a driver are set. nullopt: it sets none, or not in a way that is known (noted)
+std::optional<Way> wayOf(const QString &dir, const QString &name, const QString &where, QStringList *notes, const Tr &t)
+{
+    const QStringList files = controlFiles(dir);
+    if (files.isEmpty()) {
+        if (!numbers(dir, u"fan%1_input"_s).isEmpty()) notes->append(t(u"%1: only tells how fast the fans turn, it takes no speeds"_s).arg(where));
+        return std::nullopt;
+    }
+    static const QRegularExpression pwm(u"\\Apwm[1-9][0-9]?\\z"_s);
+    if (!files.filter(pwm).isEmpty()) return pwmWay(dir, where, notes, t);
+    std::optional<Way> w;
+    if (name == u"asus_custom_fan_curve"_s) w = asusCurve(dir, t);
+    else if (name == u"lenovo_wmi_other"_s) w = lenovoTarget(dir, t);
+    else if (name == u"alienware_wmi"_s) w = alienwareBoost(dir, t);
+    if (w) {
+        w->verify << t(u"This way of setting fans was written from the kernel's sources and hasn't been tried on a real laptop: stay with it, and watch the temperature and the RPM"_s);
+        return w;
+    }
+    notes->append(t(u"%1: has %2, but how this driver takes a speed isn't known here: no draft. If its documentation says it, the plugin can be written by hand (docs/PLUGINS.md)"_s)
+                      .arg(where, (files.size() > 4 ? files.mid(0, 4) << u"..."_s : files).join(u", "_s)));
+    return std::nullopt;
+}
 } // namespace
+
+QStringList plugindraft::fanDrivers(const Paths &paths)
+{
+    QStringList out;
+    for (const QString &dir : hwmonDirs(paths)) if (!controlFiles(dir).isEmpty()) out << sysfs::readText(dir + u"/name"_s);
+    return out;
+}
 
 QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *notes, const std::function<QString(const QString &)> &tr)
 {
@@ -129,7 +232,7 @@ QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *not
     for (const QString &dir : hwmonDirs(paths)) {
         const QString name = sysfs::readText(dir + u"/name"_s);
         const QString where = u"%1 (%2)"_s.arg(QFileInfo(dir).fileName(), name);
-        const auto way = pwmWay(dir, where, notes, t);
+        const auto way = wayOf(dir, name, where, notes, t);
         if (!way) continue;
         if (!hwmonRe.match(name).hasMatch()) {
             notes->append(t(u"%1: its name isn't one a plugin can match (letters, digits, _ and -)"_s).arg(where));
@@ -145,17 +248,18 @@ QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *not
             d.id = brand + u'/' + clean(name, 48) + u"-fan-"_s + QString::number(n);
         // Names and readings
         QStringList fanLines;
-        for (int i = 1; i <= way->fans; ++i) {
+        for (int i : way->fans) {
+            const QString file = way->speedFile.arg(i);
             QString label = sysfs::readText(dir + u"/fan%1_label"_s.arg(i)).simplified().left(32);
-            if (label.isEmpty()) label = u"Fan %1"_s.arg(i);
+            if (label.isEmpty()) label = way->names.value(i - 1, u"Fan %1"_s.arg(i));
             const auto rpm = sysfs::readInt(dir + u"/fan%1_input"_s.arg(i));
             // (fan<N>_input next to pwm<N>: the usual pairing, not a rule of the kernel's: said to check)
-            fanLines << u"            { \"name\": "_s + q(label) + u", \"pwm\": \"pwm"_s + QString::number(i) + u"\""_s
+            fanLines << u"            { \"name\": "_s + q(label) + u", \"pwm\": "_s + q(file)
                             + (rpm ? u", \"rpm\": \"fan"_s + QString::number(i) + u"_input\""_s : QString()) + u" }"_s;
-            if (rpm)
+            if (rpm && way->rpmTaken)
                 d.verify << t(u"\"rpm\": fan%1_input is taken for the fan pwm%1 drives (a fan that doesn't turn at half its speed or more is handed back). Check it: set one fan faster than the others and watch which RPM follows"_s).arg(i);
-            const auto now = sysfs::readInt(dir + u"/pwm%1"_s.arg(i));
-            d.read << t(u"pwm%1 = %2 now%3"_s).arg(i).arg(now ? QString::number(*now) : u"?"_s)
+            const auto now = sysfs::readInt(dir + u'/' + QString(file).replace(u"{p}"_s, u"1"_s));
+            d.read << t(u"%1 = %2 now%3"_s).arg(QString(file).replace(u"{p}"_s, u"1"_s), now ? QString::number(*now) : u"?"_s)
                           .arg(rpm ? u", fan%1_input = %2 RPM"_s.arg(i).arg(*rpm) : t(u" (no fan%1_input: the RPM can't be watched)"_s).arg(i));
         }
         QString temperature = u"cpu"_s;
@@ -165,7 +269,8 @@ QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *not
         } else if (!cpuTemp) {
             d.verify << t(u"\"temperature\": no CPU temperature found (coretemp / k10temp): the safety limit can't work without one"_s);
         }
-        d.verify << t(u"\"minPercent\": 100 in the draft (the fans never go slower than full speed while Solwind drives them). Find the lowest speed your fans really run at, and lower it to that: it can't be read from the files"_s);
+        if (way->minPercent == 100)
+            d.verify << t(u"\"minPercent\": 100 in the draft (the fans never go slower than full speed while Solwind drives them). Find the lowest speed your fans really run at, and lower it to that: it can't be read from the files"_s);
         d.verify << t(u"\"match\": only this board (%1). Another laptop with the same driver needs its board added, after it was tried there"_s).arg(board.isEmpty() ? u"?"_s : board);
         // (pieces joined, not .arg(): a label read from the driver could hold a "%1")
         QString json = u"{\n    \"solwind\": 1,\n    \"id\": "_s + q(d.id) + u",\n    \"kind\": \"fan\",\n"_s
@@ -175,9 +280,10 @@ QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *not
             + u"    \"fan\": {\n        \"trust\": \"untested\",\n"_s;
         if (!board.isEmpty()) json += u"        \"match\": { \"dmi\": { \"board_name\": ["_s + q(board) + u"] } },\n"_s;
         json += u"        \"hwmon\": { \"name\": "_s + q(name) + u" },\n"_s
-            + u"        \"mode\": "_s + way->mode + u",\n"_s
+            + u"        "_s + way->automatic + u",\n"_s
             + u"        \"fans\": [\n"_s + fanLines.join(u",\n"_s) + u"\n        ],\n"_s
-            + u"        \"pwmMax\": 255,\n        \"minPercent\": 100,\n"_s
+            + (way->pwmMax ? u"        \"pwmMax\": 255,\n"_s : QString())
+            + u"        \"minPercent\": "_s + QString::number(way->minPercent) + u",\n"_s
             + u"        \"temperature\": "_s + q(temperature) + u",\n"_s
             + u"        \"configId\": "_s + q(brand + u" {board_name}"_s) + u",\n"_s
             + u"        \"conflicts\": [\"nbfc\"]\n    }\n}\n"_s;

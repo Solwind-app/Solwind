@@ -51,6 +51,7 @@ public:
     QList<int> runsAt(const QList<int> &pct) const;
     // ---------- writing ----------
     QStringList modeFiles() const;         // one, or one per fan
+    QStringList speedFiles(int fan) const; // one, or every point of its curve
     QStringList writeFiles() const;        // the mode files and every speed file
     // The values a fan's speed file takes from Solwind: for 0 % (the plugin's and the driver's lower limit; never one
     // that means automatic) and for 100 %. nullopt: the driver doesn't say (fan<N>_min, fan<N>_max)
@@ -74,7 +75,6 @@ private:
     bool putAutomatic(const QString &modeFile, QString *error) const;
     // What a mode file reads proves that the firmware drives the fan
     bool provesAutomatic(std::optional<qint64> value) const;
-    QStringList speedFiles(int fan) const; // one, or every point of its curve
     // Fans that share a mode file switch together: all of them, or each one alone
     QList<QList<int>> groups() const;
     // One group: back to automatic / at these speeds (runsAt()). mode follows what was written

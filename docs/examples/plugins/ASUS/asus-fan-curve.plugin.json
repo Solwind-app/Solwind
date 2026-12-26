@@ -1,0 +1,20 @@
+{
+    "solwind": 1,
+    "id": "ASUS/asus-fan-curve",
+    "kind": "fan",
+    "version": "0.1.0",
+    "module": "asus-wmi (asus_custom_fan_curve)",
+    "description": "ASUS fans through the kernel's custom fan curves: every point of the curve at the same speed. Never tried on a real laptop: minPercent stays 100 until someone finds the lowest speed the fans run at",
+    "fan": {
+        "trust": "untested",
+        "hwmon": { "name": "asus_custom_fan_curve" },
+        "mode": { "file": "pwm{n}_enable", "manual": 1, "auto": 2, "reset": 3 },
+        "fans": [
+            { "name": "CPU Fan", "pwm": "pwm1_auto_point{p}_pwm" },
+            { "name": "GPU Fan", "pwm": "pwm2_auto_point{p}_pwm" }
+        ],
+        "minPercent": 100,
+        "configId": "ASUS {board_name}",
+        "conflicts": ["nbfc"]
+    }
+}

@@ -28,6 +28,39 @@ bool exists(const QString &dir, const QString &f) { return QFileInfo::exists(dir
 
 using Tr = std::function<QString(const QString &)>;
 
+// The driver's files as they are now, and the speeds that would be written
+void checkFiles(const FanDriver &d, const Tr &t, QTextStream &out)
+{
+    const JsonFanSpec &s = d.spec();
+    const auto now = [&](const QString &f) { const auto v = sysfs::readInt(d.dir() + u'/' + f); return v ? QString::number(*v) : u"?"_s; };
+    const QStringList switches = d.modeFiles();
+    const QList<FanDriver::Mode> modes = d.modes();
+    for (int i = 0; i < switches.size(); ++i) {
+        if (s.zeroIsAutomatic) out << t(u"  %1 = %2 now (0 is automatic)"_s).arg(switches[i], now(switches[i])) << Qt::endl;
+        else if (modes[i] == FanDriver::Mode::Untold)
+            out << t(u"  %1 can only be written: the driver never says what it is on (manual %2, automatic %3)"_s)
+                       .arg(switches[i]).arg(s.manual).arg(s.autoValue) << Qt::endl;
+        else out << t(u"  %1 = %2 now (manual %3, automatic %4)"_s).arg(switches[i], now(switches[i])).arg(s.manual).arg(s.autoValue) << Qt::endl;
+    }
+    for (int i = 0; i < s.fans.size(); ++i) {
+        QStringList speeds;
+        for (const QString &f : d.speedFiles(i)) speeds << now(f);
+        const auto rpm = d.rpm(i);
+        out << u"  %1 (%2): %3%4"_s.arg(s.fans[i].name, s.fans[i].pwm, speeds.join(u' '),
+                                        rpm ? u", %1 RPM"_s.arg(*rpm)
+                                            : s.fans[i].rpm.isEmpty() ? t(u" (no \"rpm\" file: a fan that doesn't turn isn't noticed)"_s) : u", RPM ?"_s) << Qt::endl;
+    }
+    if (s.speed != JsonFanSpec::Speed::Target) {
+        if (const auto r = d.range(0)) out << t(u"  lowest speed written: %1 % = %2 of %3"_s).arg(d.lowestPercent(0)).arg(r->low).arg(r->high) << Qt::endl;
+        return;
+    }
+    for (int i = 0; i < s.fans.size(); ++i) {
+        const auto r = d.range(i);
+        out << (r ? t(u"  %1: written from %2 to %3 RPM"_s).arg(s.fans[i].name).arg(r->low).arg(r->high)
+                  : t(u"  %1: the driver doesn't say which speeds it takes (fan<N>_min, fan<N>_max)"_s).arg(s.fans[i].name)) << Qt::endl;
+    }
+}
+
 // What a fan plugin finds on this laptop and would write; false: its driver isn't here
 bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream &out)
 {
@@ -56,17 +89,7 @@ bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream
     }
     const FanDriver d(s, paths);
     out << t(u"  driver: %1"_s).arg(dir) << Qt::endl;
-    for (const QString &m : d.modeFiles())
-        out << t(u"  %1 = %2 now (manual %3, automatic %4)"_s).arg(m, QString::number(sysfs::readInt(dir + u'/' + m).value_or(-1)))
-                   .arg(s.manual).arg(s.autoValue) << Qt::endl;
-    for (int i = 0; i < s.fans.size(); ++i) {
-        const auto pwm = sysfs::readInt(dir + u'/' + s.fans[i].pwm);
-        const auto rpm = s.fans[i].rpm.isEmpty() ? std::nullopt : sysfs::readInt(dir + u'/' + s.fans[i].rpm);
-        out << u"  %1 (%2): %3%4"_s.arg(s.fans[i].name, s.fans[i].pwm, pwm ? QString::number(*pwm) : u"?"_s,
-                                        rpm ? u", %1 RPM"_s.arg(*rpm)
-                                            : s.fans[i].rpm.isEmpty() ? t(u" (no \"rpm\" file: a fan that doesn't turn isn't noticed)"_s) : u", RPM ?"_s) << Qt::endl;
-    }
-    out << t(u"  lowest speed written: %1 % = %2 of %3"_s).arg(s.minPercent).arg(d.valueOf(0, 0).value_or(-1)).arg(s.pwmMax) << Qt::endl;
+    checkFiles(d, t, out);
     const auto trust = s.trustHere(paths);
     out << t(u"  trust here: %1"_s).arg(trust == JsonFanSpec::Trust::WriteTested ? u"writeTested"_s
                                         : trust == JsonFanSpec::Trust::Untested ? u"untested"_s : u"readOnly"_s) << Qt::endl;
@@ -82,7 +105,12 @@ int probe::runProbe(const Paths &paths, const QString &outDir, const QString &la
     ds += plugindraft::keyboard(paths, &notes, t);
     for (const QString &n : notes) err << n << Qt::endl;
     if (ds.isEmpty()) {
-        err << t(u"No fan driver with speed files (pwm<N> and pwm<N>_enable in /sys/class/hwmon) and no keyboard light a JSON plugin can describe on this laptop. Fans in the embedded controller only: NBFC is the way (docs/PLUGINS.md)."_s) << Qt::endl;
+        // (NBFC only where the kernel has nothing for these fans: two programs on them would fight)
+        const QStringList drivers = plugindraft::fanDrivers(paths);
+        if (drivers.isEmpty())
+            err << t(u"No fan driver that takes speeds in /sys/class/hwmon, and no keyboard light a JSON plugin can describe on this laptop. NBFC can drive fans that only the embedded controller knows, if it has a config for this laptop (docs/PLUGINS.md)."_s) << Qt::endl;
+        else
+            err << t(u"The kernel has a fan driver for this laptop (%1), but no draft can be made for it: the reason is above. Please report it with what solwind report prints, so that Solwind can learn it."_s).arg(drivers.join(u", "_s)) << Qt::endl;
         return 1;
     }
     for (const plugindraft::Draft &d : ds) {

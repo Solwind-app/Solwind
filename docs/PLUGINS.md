@@ -11,13 +11,16 @@ your laptop's driver offers:
 
 | Your laptop has | You need |
 |---|---|
-| a fan driver with hwmon speed files (`/sys/class/hwmon/hwmon*/pwm1`, `pwm1_enable`) | **a JSON fan plugin**: one file, no code |
+| a fan driver in `/sys/class/hwmon/hwmon*/` with one of these: `pwm1` and `pwm1_enable`; `fan1_target`; `fan1_boost`; `pwm1_auto_point1_pwm` and `pwm1_enable` | **a JSON fan plugin**: one file, no code (*Ways to set a fan* below) |
 | a keyboard light in `/sys/class/leds` (`*:kbd_backlight`, its zones `*:kbd_backlight_zone<N>`, `*:kbd_zoned_backlight-<N>`) | **a JSON keyboard plugin** |
-| fans only in the embedded controller (no hwmon speed files; most older laptops) | [NBFC](https://github.com/nbfc-linux/nbfc-linux) with a config for your laptop, and the `NBFC/nbfc` plugin. Nothing to write for Solwind |
+| fans only in the embedded controller (no such files; most older laptops) | [NBFC](https://github.com/nbfc-linux/nbfc-linux) with a config for your laptop, and the `NBFC/nbfc` plugin. Nothing to write for Solwind |
 | a USB keyboard with a protocol of its own | `OpenRGB/openrgb` if [OpenRGB](https://openrgb.org) supports it, else a C++ plugin |
-| something else: a service, a socket, firmware fan curves (`pwm<N>_auto_point*`), on/off files (MSI's `cooler_boost`) | **a C++ plugin** (JSON can't describe these yet) |
+| fans behind a program or service of their own, as NBFC's are | **a C++ fan plugin** that talks to it |
+| fans set by other files (MSI's `cooler_boost`, a curve without a way back) | nothing yet: please open an issue |
 
-Start with JSON if you can; the id and the users' saved settings stay if it becomes C++ later.
+A C++ fan plugin is no way around the last row. The fan files in `/sys` belong to root, only the
+[fan helper](HELPER.md) writes them, and it runs JSON plugins only: no plugin's code ever runs as root. In C++ you can
+read such fans, not set them.
 
 ## 1. Draft it from your laptop
 
@@ -30,17 +33,21 @@ solwind plugin check ~/drafts/ASUS/asus-fan.plugin.json
 
 - **`minPercent`** is 100 in the draft, so the fans never run slower than full speed. Find the lowest speed your fans
   really run at (set a speed, watch the RPM) and lower it to that.
-- **`auto`** is the mode file's value when you ran `probe`. Run it with nothing driving the fans (Solwind quit, no
+- **`auto`** (for `pwm<N>` files) is the mode file's value when you ran `probe`. Run it with nothing driving the fans (Solwind quit, no
   other fan program); otherwise it writes 2 and says so.
 - **`rpm`** pairs `fan<N>_input` with `pwm<N>`, the usual pairing but not a rule: set one fan faster than the other
   and check which RPM follows.
 - **`match`** names only your board; **`trust`** is `untested`.
 
+If the kernel has a fan driver here that `probe` can't draft, it names it and says why; `solwind report` then collects
+what an issue needs. For files other than `pwm<N>` it drafts only the drivers whose rules were read in the kernel's
+sources: `asus_custom_fan_curve`, `lenovo_wmi_other`, `alienware_wmi`.
+
 A keyboard draft takes the light Solwind's detection picks: colour if it has `multi_intensity` with red, green and
 blue, brightness if it has `brightness`, only for its driver.
 
 `check` reads a file the way solwindd does and says what it finds here: whether `match` fits, the driver folder (or
-the files it lacks), the mode files and speeds now, the lowest speed it would write, the trust on this board, whether
+the files it lacks), the mode files and speeds now (a mode file that can only be written says so: Dell's), the lowest speed it would write, the trust on this board, whether
 the fan helper has the same file; for a keyboard plugin, the lights it takes. Exit code 0: valid and its hardware is
 here; 1: not valid (the message names the field); 3: valid, but not for this laptop.
 
@@ -91,10 +98,12 @@ Victus / Omen fans:
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only where `/sys/class/dmi/id/<field>` is one of the values; every field listed must match |
 | `fan.hwmon.name` | required | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
 | `fan.hwmon.files` | | more files the driver must have |
-| `fan.mode.file` | required | the manual/automatic switch: `pwm1_enable` (one file for every fan) or `pwm{n}_enable` (one per fan, `{n}` = 1, 2, ...) |
-| `fan.mode.manual`, `fan.mode.auto` | required | its values (0–9) |
-| `fan.fans` | required | 1–8 fans: `name`, `pwm` (`pwm<N>` or `fan<N>_target`; nothing else can be written), `rpm` (`fan<N>_input`, optional but give it: a fan asked for half speed or more that reads 0 RPM for 15 s goes back to automatic and the user is told) |
-| `fan.pwmMax` | | the speed file's top value (default 255) |
+| `fan.mode.file` | this or `zeroIsAutomatic` | the manual/automatic switch: `pwm1_enable` (one file for every fan) or `pwm{n}_enable` (one per fan, `{n}` = 1, 2, ...) |
+| `fan.mode.manual`, `fan.mode.auto` | with `mode` | its values (0–9) |
+| `fan.mode.reset` | with a curve | the value that brings the firmware's own curve back and is automatic too (ASUS: 3) |
+| `fan.zeroIsAutomatic` | instead of `mode` | `true`: there is no switch, 0 in the speed file is automatic. Only with `fan<N>_target` and `fan<N>_boost` |
+| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the speed file, see *Ways to set a fan*; nothing else can be written), `rpm` (`fan<N>_input`, optional but give it: a fan asked for half speed or more that reads 0 RPM for 15 s goes back to automatic and the user is told) |
+| `fan.pwmMax` | | the speed file's top value (default 255). Not with `fan<N>_target`: the driver's `fan<N>_max` is |
 | `fan.minPercent` | required | 0–100: no speed is written below this. `0` only if 0 is safe on this driver |
 | `fan.temperature` | | `cpu` (coretemp / k10temp, default) or a file in the driver's folder (millidegrees) |
 | `fan.configId` | | the name fan settings are saved under (default: the id); `{board_name}` and other DMI fields are filled in |
@@ -102,9 +111,28 @@ Victus / Omen fans:
 | `fan.firmwareTakesOver` | | `true`: when the mode file turns to `auto` by itself, the firmware took the fans on purpose (a power profile change); solwindd sets them to Auto and tells the user instead of writing again |
 
 solwindd finds the first `hwmon<n>` with that name and those files, checks it again before every read and write (a
-reloaded driver can come back as another number), writes `manual` before a speed and `auto` to go back, and a speed as
-`percent × pwmMax / 100`. With one mode file for all fans, a fan on Auto next to a driven one runs at the highest speed
-asked.
+reloaded driver can come back as another number) and goes back to automatic whenever a write fails halfway. With one
+mode file for all fans, a fan on Auto next to a driven one runs at the highest speed asked.
+
+#### Ways to set a fan
+
+The name of the speed file says which one it is; all fans of a plugin use the same.
+
+| `pwm` | 60 % is written as | Back to automatic | Kernel driver |
+|---|---|---|---|
+| `pwm<N>` | `manual` to the mode file, then 60 % of `pwmMax` | `auto` to the mode file | most: hp-wmi, acer-wmi, thinkpad_acpi, cros_ec, dell_smm |
+| `fan<N>_target` | 60 % of the driver's `fan<N>_max`, in RPM, never below its `fan<N>_min` | 0 (`zeroIsAutomatic`), or a mode file | lenovo-wmi-other |
+| `fan<N>_boost` | 60 % of `pwmMax`, *added* to the speed the firmware chose: `minPercent` 0 is as slow as automatic, never slower | 0 (`zeroIsAutomatic`) | alienware-wmi |
+| `pwm<N>_auto_point{p}_pwm` | 60 % of `pwmMax` to every point of the firmware's curve (`{p}` = 1, 2, ...; the temperatures stay), then `manual` | `reset`, `manual`, `reset`: the factory curve is read, applied, and left to the firmware | asus-wmi |
+
+Only the first one has run on a real laptop (HP). The others were written from the kernel's sources; the examples
+[`Lenovo/lenovo-wmi-fan`](examples/plugins/Lenovo/lenovo-wmi-fan.plugin.json),
+[`Alienware/alienware-fan-boost`](examples/plugins/Alienware/alienware-fan-boost.plugin.json) and
+[`ASUS/asus-fan-curve`](examples/plugins/ASUS/asus-fan-curve.plugin.json) are `untested`: if you have such a laptop, a
+test and a report is what they need.
+
+A curve is only for a driver that can bring its factory curve back (`reset`): on others the points you write *are* the
+firmware's curve from then on, and "automatic" would run your last speed at every temperature.
 
 ### A keyboard plugin
 

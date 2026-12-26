@@ -10,8 +10,10 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
 ## Its rules
 
 1. **Only the plugin's files and values.** Only the files a root-owned JSON fan plugin in `/etc/solwind/plugins`
-   names, in its driver's folder (checked again before every write); speeds only as `percent × pwmMax / 100`, never
-   below the plugin's `minPercent`; mode files only its `manual` / `auto`.
+   names, in its driver's folder (checked again before every write). Speeds only as a percentage of the file's top
+   value (`pwmMax`, or the driver's `fan<N>_max` for an RPM target), never below the plugin's `minPercent` or the
+   driver's `fan<N>_min`; a value that means automatic is never written as a speed. Mode files only its `manual` /
+   `auto` / `reset`.
 2. **The fans go back when the client goes.** The writing connection holds a *lease*. When it closes (the kernel
    closes it however the process dies) or sends no ping for 15 s, every fan goes back to automatic. solwindd pings only
    after a finished reading and control round, so a stuck solwindd stops pinging.
@@ -36,7 +38,8 @@ ones; 100 % and automatic go at once).
 
 **The fans also go back** when the helper stops, and after a crash, a kill or a stuck write (`WatchdogSec=10`) through
 `ExecStopPost=solwind-helper --hand-back`. At start it sets a mode file left on manual by a helper that died back to
-automatic. A hand-back write that fails is tried again every second. Without a lease it leaves alone a mode file it finds
+automatic, and every one that can't tell: a file that can only be written (Dell), or a firmware curve's (on ASUS the
+driver can say automatic while the last curve still runs). A hand-back write that fails is tried again every second. Without a lease it leaves alone a mode file it finds
 on manual (another tool may have set it), so its limit covers only fans it set. It doesn't exit while it holds a lease.
 
 ## Setting it up
@@ -78,7 +81,7 @@ is `{"ok": false, "code": "...", "error": "..."}`.
 |---|---|
 | `{"op":"hello","protocol":1}`, first | `{"ok":true,"protocol":1}`; another protocol: `code` `protocol`, closed |
 | `{"op":"claim","plugin":"HP/hp-wmi-fan","sha256":"<the file solwindd read>"}` | ok, or `busy`, `not-allowed`, `no-session`, `not-trusted`, `not-found`, `nbfc-runs`, `stale-plugin` (the files differ), `bad-config` |
-| `{"op":"set","fan":0,"pwm":"pwm1","percent":60}` | `{"ok":true,"pwm":153}` (`"pending":true` if it waits for the next second), or `hot`, `no-lease`, `bad-fan`, `not-trusted`, `write-failed` |
+| `{"op":"set","fan":0,"pwm":"pwm1","percent":60}` (`pwm`: the fan's speed file, as the plugin writes it) | `{"ok":true,"pwm":153}` (the value written, in the file's own unit; `"pending":true` if it waits for the next second), or `hot`, `no-lease`, `bad-fan`, `not-trusted`, `write-failed` |
 | `{"op":"auto","fan":0,"pwm":"pwm1"}` (`"fan":-1`: all) | ok / error |
 | `{"op":"ping"}` | `{"ok":true,"hot":false}` or `no-lease` |
 | `{"op":"release"}` | every fan to automatic, the lease ends |
