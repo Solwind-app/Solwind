@@ -16,6 +16,9 @@
     <property name="EffectsAllowed" type="b" access="read"/>
     <property name="Tested" type="b" access="read"/>
     <property name="Writable" type="b" access="read"/>
+    <property name="WriteBlocked" type="a{sv}" access="read">
+      <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
+    </property>
     <property name="RuleAt" type="s" access="read"/>
     <property name="RuleLegacy" type="b" access="read"/>
     <property name="RuleOld" type="b" access="read"/>
@@ -23,6 +26,7 @@
     <property name="Error" type="s" access="read"/>
     <property name="MaxBrightness" type="i" access="read"/>
     <property name="Brightness" type="i" access="read"/>
+    <property name="BrightnessPercent" type="i" access="read"/>
     <property name="Color" type="s" access="read"/>
     <property name="ColorF" type="ad" access="read">
       <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;double&gt;"/>

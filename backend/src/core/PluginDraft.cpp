@@ -206,7 +206,7 @@ QList<plugindraft::Draft> plugindraft::keyboard(const Paths &paths, QStringList 
         if (l.name.contains(u"kbd_backlight"_s) && std::none_of(lights.begin(), lights.end(), [&](const KbdLight &x) { return x.name == l.name; }))
             notes->append(t(u"Keyboard: %1 isn't the light Solwind picks; a plugin for it says \"lights\": \"named\", \"name\": \"%1\""_s).arg(l.name));
     d.verify << t(u"\"tested\" and \"effectsTested\" are empty: the colour and brightness are written, but the window says it isn't tested, and software effects (breathing, colour cycle: many writes a second) don't run. Add the driver to them after watching it work"_s);
-    d.verify << t(u"Writing needs the keyboard permission: \"Grant permission\" on the Keyboard page, or sudo make udev"_s);
+    d.verify << t(u"Writing needs the keyboard permission: solwind kbd allow"_s);
     d.verify << t(u"\"driver\": only lights of %1. Another laptop's keyboard of the same driver may need other values"_s).arg(first.driver);
     QString json = u"{\n    \"solwind\": 1,\n    \"id\": "_s + q(d.id) + u",\n    \"kind\": \"keyboard\",\n"_s
         + u"    \"version\": \"0.1.0\",\n    \"module\": "_s + q(first.driver) + u",\n"_s

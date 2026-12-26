@@ -269,7 +269,7 @@ private slots:
         QCOMPARE(k.value(u"rgb"_s).toBool(), true);
         QCOMPARE(k.value(u"driver"_s).toString(), u"asus-nb-wmi"_s);
         QCOMPARE(k.value(u"tested"_s).toArray(), QJsonArray());
-        QVERIFY(ds[0].verify.join(u"\n"_s).contains(u"Grant permission"_s));
+        QVERIFY(ds[0].verify.join(u"\n"_s).contains(u"solwind kbd allow"_s));
         // check: it takes the light here; with another driver it takes none
         const QString file = root() + u"/kbd.plugin.json"_s;
         FakeWorld::writeAt(file, ds[0].json);

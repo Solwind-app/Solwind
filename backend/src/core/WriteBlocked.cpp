@@ -3,6 +3,7 @@
 #include "FanController.h"
 #include "I18n.h"
 #include "JsonPlugin.h"
+#include "KeyboardController.h"
 #include "plugins/FanPlugin.h"
 
 using namespace Qt::StringLiterals;
@@ -56,4 +57,16 @@ WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, c
     }
     if (service) return { u"service-read-only"_s, why, {}, u"SetReadOnly"_s };
     return { u"read-only"_s, why, {}, {} };
+}
+
+WriteBlock writeBlocked(const KeyboardController &k, const I18n &i18n)
+{
+    if (k.quitting()) return { u"quitting"_s, i18n.t(u"Solwind is quitting"_s), {}, {} };
+    if (!k.ready()) return { u"starting"_s, i18n.t(u"The keyboard light wasn't looked for yet, try again"_s), {}, {} };
+    if (k.notes().contains(u"no-plugin"_s)) return { u"no-plugin"_s, k.noteText(u"no-plugin"_s), u"solwind plugins"_s, {} };
+    if (!k.available())
+        return { u"no-light"_s, k.notes().isEmpty() ? i18n.t(u"No keyboard light found"_s) : k.noteText(k.notes().first()), {}, {} };
+    if (k.permBusy()) return { u"busy"_s, i18n.t(u"The write permission is being changed"_s), {}, {} };
+    if (!k.writable()) return { u"no-permission"_s, k.noPermissionText(), u"solwind kbd allow"_s, u"GrantPermission"_s };
+    return {};
 }

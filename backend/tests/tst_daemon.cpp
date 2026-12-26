@@ -529,6 +529,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(getProperty(kbdPath, kbdIface, u"Ready"_s).toBool(), 5000);
         QCOMPARE(getProperty(kbdPath, kbdIface, u"Available"_s).toBool(), false);
         QCOMPARE(getProperty(kbdPath, kbdIface, u"Notes"_s).toStringList(), QStringList{ u"no-plugin"_s });
+        const QVariantMap blocked = getProperty(kbdPath, kbdIface, u"WriteBlocked"_s).toMap();
+        QCOMPARE(blocked.value(u"code"_s).toString(), u"no-plugin"_s);
+        QCOMPARE(blocked.value(u"command"_s).toString(), u"solwind plugins"_s);
         r = QDBusInterface(service, kbdPath, kbdIface).call(u"StatusText"_s);
         QCOMPARE(r.arguments().value(0).toString(),
                  u"Found the keyboard light hp::kbd_backlight (driver hp-wmi), but no installed plugin supports it."_s);

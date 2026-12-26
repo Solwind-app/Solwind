@@ -33,6 +33,8 @@ class KeyboardApi : public QObject, protected QDBusContext
     Q_PROPERTY(bool EffectsAllowed READ effectsAllowed)      // software effects (only where tested)
     Q_PROPERTY(bool Tested READ tested)
     Q_PROPERTY(bool Writable READ writable)                  // write permission
+    // (API 3) Why the light can't be changed now and what fixes it: code, reason, command, action (as Fans.WriteBlocked)
+    Q_PROPERTY(QVariantMap WriteBlocked READ writeBlocked)
     Q_PROPERTY(QString RuleAt READ ruleAt)                   // the permission rule: etc | lib | ""
     Q_PROPERTY(bool RuleLegacy READ ruleLegacy)              // an older, less strict rule is installed
     Q_PROPERTY(bool RuleOld READ ruleOld)                    // always false since API 2 (was: the rule had Ccenter's name)
@@ -40,6 +42,7 @@ class KeyboardApi : public QObject, protected QDBusContext
     Q_PROPERTY(QString Error READ error)
     Q_PROPERTY(int MaxBrightness READ maxBrightness)
     Q_PROPERTY(int Brightness READ brightness)
+    Q_PROPERTY(int BrightnessPercent READ brightnessPercent) // (API 3) the same as SetBrightness takes it, 0..100
     Q_PROPERTY(QString Color READ color)                     // the chosen colour, "#RRGGBB"
     Q_PROPERTY(DoubleList ColorF READ colorF)                // the same unrounded: r, g, b 0..1 (the UI's colour wheel)
     Q_PROPERTY(QString Effect READ effect)                   // static | breathing | cycle
@@ -78,6 +81,7 @@ public:
     bool effectsAllowed() const;
     bool tested() const;
     bool writable() const;
+    QVariantMap writeBlocked() const;
     QString ruleAt() const;
     bool ruleLegacy() const;
     bool ruleOld() const;
@@ -85,6 +89,7 @@ public:
     QString error() const;
     int maxBrightness() const;
     int brightness() const;
+    int brightnessPercent() const;
     QString color() const;
     DoubleList colorF() const;
     QString effect() const;
@@ -117,17 +122,21 @@ public slots:
     Q_SCRIPTABLE QString SetThemeCount(int n);               // 3..6 (clamped)
     Q_SCRIPTABLE QString SetRange(int low, int high);        // breathing levels, percent
     Q_SCRIPTABLE void SetColors(const QStringList &colors);  // 1..6 colours "#rrggbb"
-    // The UI's controls (colour wheel, sliders) as they are: no rounding to percent or 8 bits, and no
-    // checks beyond its own (it shows them only where they work); no answer text
+    // The same for a UI's colour wheel and sliders, without rounding to percent or 8 bits; no answer text
     Q_SCRIPTABLE void SetColorF(double r, double g, double b);   // 0..1 each
     Q_SCRIPTABLE void SetBrightnessRaw(double level);            // in the light's own steps, 0..MaxBrightness
     Q_SCRIPTABLE void SetSpeedF(double v);                       // 0..1
     Q_SCRIPTABLE void SetRangeF(double low, double high);        // 0..1 each
-    Q_SCRIPTABLE void GrantPermission();                     // the admin password dialog (pkexec)
+    Q_SCRIPTABLE void GrantPermission();                     // the admin password dialog (pkexec); PermBusy until it is over
     Q_SCRIPTABLE void RevokePermission();
 
 private:
     bool changeRefused();
+    // What a change of the light needs; missing: refused, saying which, and true
+    bool lacksLight(bool has, const QString &why);
+    bool lacksEffects();
+    bool lacksPermission();
+    bool permissionBusy();
     QString usage(const QString &msg);
     QString failed(const QString &msg);
 

@@ -141,8 +141,8 @@ More in [`examples/plugins/`](examples/plugins/) (a test keeps them valid).
 
 ## 3. Install and try it
 
-**A keyboard plugin** goes to your home folder; writing it needs the keyboard permission (**Grant permission**, or
-`sudo make udev`):
+**A keyboard plugin** goes to your home folder; writing it needs the keyboard permission
+(`solwind kbd allow`):
 
 ```sh
 mkdir -p ~/.local/share/solwind/plugins/MSI && cp msi-ec-keyboard.plugin.json ~/.local/share/solwind/plugins/MSI/

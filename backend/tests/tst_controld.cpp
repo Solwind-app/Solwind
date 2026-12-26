@@ -48,6 +48,7 @@ class TstControlD : public QObject
     Q_OBJECT
 
     std::unique_ptr<FakeWorld> w;
+    bool fakeUdev = true;       // (off: the real rules' folders, only read; giving the permission is refused then)
     FakeNotifications notes;
     QString runtime;
 
@@ -69,6 +70,7 @@ class TstControlD : public QObject
         QProcessEnvironment env = w->env();
         env.insert(u"XDG_RUNTIME_DIR"_s, runtime);
         env.insert(u"LANG"_s, u"en_US.UTF-8"_s);
+        if (fakeUdev) env.insert(u"SOLWIND_UDEV_ROOT"_s, w->cct() + u"/udev"_s);
         auto p = std::make_unique<QProcess>();
         p->setProcessEnvironment(env);
         p->setProcessChannelMode(QProcess::ForwardedErrorChannel);
@@ -118,6 +120,7 @@ class TstControlD : public QObject
         m << u"solwind.Keyboard"_s << name;
         return QDBusConnection::sessionBus().call(m).arguments().value(0).value<QDBusVariant>().variant();
     }
+    QVariantMap kblocked() { return qdbus_cast<QVariantMap>(kprop(u"WriteBlocked"_s).value<QDBusArgument>()); }
     // A fake RGB keyboard light of the hp-wmi driver (writable, or not)
     QString kbdLight(bool writable = true)
     {
@@ -165,6 +168,7 @@ private slots:
     }
     void init()
     {
+        fakeUdev = true;
         w = std::make_unique<FakeWorld>();
         w->state(true, false, u"TestA"_s, 50, { { u"CPU Fan"_s }, { u"GPU Fan"_s } });
         runtime = w->cct() + u"/run"_s;
@@ -525,6 +529,7 @@ private slots:
         r = kcall(u"SetBrightness"_s, { 50 });
         QCOMPARE(r.arguments().value(0).toString(), u"Brightness: 50%"_s);
         QTRY_COMPARE(content(d + u"/brightness"_s), u"128"_s);
+        QCOMPARE(kprop(u"BrightnessPercent"_s).toInt(), 50);     // (what SetBrightness takes; Brightness is in the light's steps)
         QCOMPARE(kcall(u"SetEffect"_s, { u"x"_s }).errorMessage(), u"Effect: static | breathing | cycle"_s);
         QCOMPARE(kcall(u"SetSource"_s, { u"single"_s }).arguments().value(0).toString(), u"Color source: single"_s);
         QCOMPARE(kcall(u"SetEffect"_s, { u"breathing"_s }).arguments().value(0).toString(), u"Effect: breathing"_s);
@@ -550,7 +555,7 @@ private slots:
         QCOMPARE(kprop(u"Speed"_s).toDouble(), 0.25);
         QCOMPARE(kprop(u"KindText"_s).toString(), u"RGB, single zone"_s);
         QCOMPARE(kprop(u"SupportText"_s).toString(), u"full (tested)"_s);
-        QCOMPARE(kprop(u"NoPermissionText"_s).toString(), u"No write permission: Keyboard tab > 'Grant permission' (or: sudo make udev)"_s);
+        QCOMPARE(kblocked().value(u"code"_s).toString(), QString());
         QCOMPARE(kprop(u"NoteTexts"_s).toStringList(), QStringList());
         const QString det = kcall(u"DetectionText"_s).arguments().value(0).toString();   // (for the report)
         QVERIFY2(det.contains(u"led|hp::kbd_backlight|hp-wmi"_s), qPrintable(det));
@@ -562,6 +567,8 @@ private slots:
         QCOMPARE(content(d + u"/multi_intensity"_s), u"0 255 0"_s);
         QCOMPARE(content(d + u"/brightness"_s), u"128"_s);
     }
+    // Nothing about the light is taken and then does nothing: refused, and WriteBlocked says why and what fixes it
+    // before anyone tries (API 3, the same shape as the fans')
     void keyboardRefusals()
     {
         const QString d = kbdLight(false);                       // no write permission
@@ -569,9 +576,72 @@ private slots:
         startAndWait(p);
         QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
         QVERIFY(!kprop(u"Writable"_s).toBool());
-        QDBusMessage r = kcall(u"SetColor"_s, { u"#00ff00"_s });
+        const QString why = u"Solwind has no permission to write the keyboard light. To give it: solwind kbd allow"_s;
+        const QList<std::pair<QString, QVariantList>> changes{ { u"SetColor"_s, { u"#00ff00"_s } }, { u"SetColorF"_s, { 0.0, 1.0, 0.0 } },
+            { u"SetBrightness"_s, { 50 } }, { u"SetBrightnessRaw"_s, { 50.0 } }, { u"SetEffect"_s, { u"breathing"_s } } };
+        for (const auto &[method, args] : changes) {
+            const QDBusMessage r = kcall(method, args);
+            QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+            QCOMPARE(r.errorMessage(), why);
+        }
+        QCOMPARE(kblocked(), (QVariantMap{ { u"code"_s, u"no-permission"_s }, { u"reason"_s, why },
+                                           { u"command"_s, u"solwind kbd allow"_s }, { u"action"_s, u"GrantPermission"_s } }));
+        QCOMPARE(kprop(u"NoPermissionText"_s).toString(), why);
+
+        // solwind kbd allow: what it does, the password dialog dismissed, then given (the fake pkexec only logs; here
+        // the test opens the files, as udev's rule would)
+        const auto allow = [&](QString *out, QString *err) {
+            QProcess c;
+            QProcessEnvironment env = w->env();
+            env.insert(u"SOLWIND_NO_SYSTEMD"_s, u"1"_s);
+            env.insert(u"SOLWIND_LANG"_s, u"en"_s);
+            env.insert(u"SOLWIND_DIR"_s, QStringLiteral(SOLWIND_SOURCE_APP_DIR));
+            env.insert(u"SOLWIND_LIB"_s, QFileInfo(QStringLiteral(SOLWINDD_PATH)).path());
+            c.setProcessEnvironment(env);
+            c.start(QStringLiteral(SOLWIND_SOURCE_APP_DIR) + u"/bin/solwind"_s, { u"kbd"_s, u"allow"_s });
+            c.waitForFinished(20000);
+            *out = QString::fromUtf8(c.readAllStandardOutput());
+            *err = QString::fromUtf8(c.readAllStandardError());
+            return c.exitCode();
+        };
+        QString out, err;
+        w->write(u"pkexec-noexec"_s, "126");
+        QCOMPARE(allow(&out, &err), 1);
+        QVERIFY2(out.contains(u"/etc/udev/rules.d/90-solwind.rules"_s) && out.contains(u"solwind kbd deny"_s), qPrintable(out));
+        QVERIFY2(err.contains(u"Cancelled."_s), qPrintable(err));
+        w->write(u"pkexec-noexec"_s, "0");
+        for (const char *f : { "brightness", "multi_intensity" })
+            QFile(d + u'/' + QString::fromLatin1(f)).setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        QCOMPARE(allow(&out, &err), 0);
+        QCOMPARE(kblocked().value(u"code"_s).toString(), QString());
+        QCOMPARE(kcall(u"SetBrightnessRaw"_s, { 50.0 }).type(), QDBusMessage::ReplyMessage);
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+
+        // From a source folder root would run files any program of the user can change: refused, not just noted
+        fakeUdev = false;
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        const QDBusMessage r = kcall(u"GrantPermission"_s);
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
-        QCOMPARE(r.errorMessage(), u"No write permission: Keyboard tab > 'Grant permission' (or: sudo make udev)"_s);
+        QCOMPARE(r.errorMessage(), u"Permission can only be given from an installed Solwind. From a source folder: sudo make udev"_s);
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+    }
+    // No light: every change refused with that; a light without colours or effects: those refused with that
+    void keyboardWithoutLightOrColour()
+    {
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        QCOMPARE(kblocked().value(u"code"_s).toString(), u"no-light"_s);
+        QCOMPARE(kblocked().value(u"reason"_s).toString(), u"No keyboard light found"_s);
+        for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{ { u"SetColorF"_s, { 0.0, 1.0, 0.0 } },
+                 { u"SetBrightnessRaw"_s, { 50.0 } } })
+            QCOMPARE(kcall(method, args).errorMessage(), u"No keyboard light found"_s);
+        for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{ { u"SetSpeedF"_s, { 0.5 } },
+                 { u"SetRangeF"_s, { 0.1, 0.9 } }, { u"SetColors"_s, { QStringList{ u"#112233"_s } } } })
+            QCOMPARE(kcall(method, args).errorMessage(), u"Effects are not available for this keyboard"_s);
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
     }

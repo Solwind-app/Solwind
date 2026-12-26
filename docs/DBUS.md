@@ -176,9 +176,11 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `Dmi` | a{sv} | `vendor`, `product`, `family`, `board` |
 | `Notes` | as | `legion-usb`, `rog-usb`, `hp-none`, `no-plugin` (a light was found, but no installed plugin takes it; `NoteTexts` names it) |
 | `Rgb`, `HasBrightness`, `EffectsAllowed`, `Tested` | b | What this light can do; effects only where tested |
+| `WriteBlocked` | a{sv} | (API 3) Why the light can't be changed now and what fixes it, as the fans' `WriteBlocked`: `code` (`""` = it can), `reason`, `command`, `action`. See *Why the light can't be changed* below |
 | `Writable`, `RuleAt`, `RuleLegacy`, `RuleOld`, `PermBusy` | b, s, b, b, b | The write permission and its udev rule (`RuleOld` is always false since API 2) |
 | `Error` | s | The last write error |
-| `MaxBrightness`, `Brightness` | i | In the light's own steps |
+| `BrightnessPercent` | i | (API 3) 0–100, as `SetBrightness` takes it |
+| `MaxBrightness`, `Brightness` | i | In the light's own steps (`SetBrightnessRaw`) |
 | `Color`, `ColorF` | s, ad | The chosen color: `#RRGGBB`, and unrounded r, g, b (0–1) |
 | `Effect`, `Source` | s | `static` / `breathing` / `cycle`; `single` / `multi` / `theme` |
 | `Colors`, `ThemeColors`, `ThemeCount` | as, as, i | The color list; the Caelestia colors the effect uses; their number (3–6) |
@@ -188,16 +190,32 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 
 | Method | Arguments → answer | |
 |---|---|---|
-| `SetColor` | s → s | `#rrggbb` |
+| `SetColor` | s → s | `#rrggbb`. The light shows it while `Effect` is `static`, and as the breath's color while `Source` is `single`; with `multi` or `theme` it is kept for later. A light that is off turns on |
 | `SetBrightness`, `SetSpeed` | i → s | Percent |
 | `SetRange` | i low, i high → s | Percent |
 | `SetEffect`, `SetSource` | s → s | |
 | `SetThemeCount` | i → s | 3–6 |
 | `SetColors` | as | 1–6 colors `#rrggbb` |
-| `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` | ddd, d, d, dd | A UI's controls, unrounded (no answer text) |
-| `GrantPermission`, `RevokePermission` | | The udev rule for the user; asks for the admin password |
+| `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` | ddd, d, d, dd | The same for a UI's controls: unrounded, no answer text, refused as the others (API 2 took them and did nothing) |
+| `GrantPermission`, `RevokePermission` | | The udev rule for the user; asks for the admin password. It answers at once: `PermBusy` until it is over, then `Error` or a new `Writable` (`solwind kbd allow` / `deny` wait for that) |
 | `Refresh` | | Look for the light again |
 | `StatusText`, `InfoText`, `DetectionText` | → s | `solwind kbd`, `solwind kbd info`, the detection's raw lines |
+
+**Why the light can't be changed** (`WriteBlocked.code`, API 3), in the order they are checked:
+
+| code | | `command` / `action` |
+|---|---|---|
+| `quitting` | Solwind is quitting | |
+| `starting` | the light wasn't looked for yet (`Ready` false) | |
+| `no-plugin` | a light was found, but no installed plugin takes it | `solwind plugins` |
+| `no-light` | no keyboard light (`reason` says more for laptops that need something else) | |
+| `busy` | the permission is being given or taken back | |
+| `no-permission` | the user may not write it yet | `solwind kbd allow` / action `GrantPermission` |
+
+What this light can't do at all is in `Rgb`, `HasBrightness` and `EffectsAllowed`. New codes may come, as for the fans.
+
+Dragging a colour wheel or a slider needs no throttling: solwindd writes the light at most every 80 ms (one zone) or
+250 ms (more), the newest value.
 
 ## Versions
 
@@ -215,4 +233,4 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
 | 2 | 1.1.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id`, `follows` and `linked` in `Fans`, and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
-| 3 | not released | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms |
+| 3 | not released | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when they can't work (they were taken and did nothing before) |

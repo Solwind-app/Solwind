@@ -5,7 +5,7 @@ when solwindd first connects to its socket. solwindd (your user) tells it the sp
 whatever it is told. Clients never talk to it: they talk to solwindd over D-Bus ([WRITING-A-UI.md](WRITING-A-UI.md)).
 
 NBFC is not involved: it has its own root service. Keyboard lights are written by solwindd after a udev rule
-(**Grant permission**), not by the helper.
+(`solwind kbd allow`), not by the helper.
 
 ## Its rules
 

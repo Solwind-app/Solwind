@@ -766,7 +766,7 @@ QString KeyboardController::noteText(const QString &n) const
 
 QString KeyboardController::noPermissionText() const
 {
-    return m_i18n.t(u"No write permission: Keyboard tab > 'Grant permission' (or: sudo make udev)"_s);
+    return m_i18n.t(u"Solwind has no permission to write the keyboard light. To give it: solwind kbd allow"_s);
 }
 
 QString KeyboardController::statusText() const

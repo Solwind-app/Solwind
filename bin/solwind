@@ -78,6 +78,7 @@ Kullanım: solwind [komut]
   kbd speed <%>      Efekt hızı 0-100
   kbd range <% %>    Nefesin en düşük ve en yüksek seviyesi (ör. kbd range 10 90)
   kbd themecount <n> Caelestia kaynağında renk sayısı (3-6)
+  kbd allow | deny   Klavye ışığını yazma izni: kullanıcına ver / geri al (udev kuralı; yönetici şifresi ister)
   lang [tr|en]       Arayüz dili; boşsa: şu anki dili göster
   plugins            Eklentiler: katalogdakiler, kurulu olanlar ve bu bilgisayara uyanlar
   plugin install <ad>
@@ -131,6 +132,8 @@ Usage: solwind [command]
   kbd speed <%>      Effect speed 0-100
   kbd range <% %>    Lowest and highest breathing level (e.g. kbd range 10 90)
   kbd themecount <n> Number of colors with the Caelestia source (3-6)
+  kbd allow | deny   Permission to write the keyboard light: give it to your user / take it back (a udev rule; asks
+                     for the admin password)
   lang [tr|en]       UI language; without one: show the current language
   plugins            Plugins: the catalog's, the installed ones and the ones that fit this computer
   plugin install <name>
@@ -282,6 +285,35 @@ quit_all() {
     exit 0
 }
 
+# kbd allow | deny: what it does, then solwindd asks for the password (pkexec) and runs it; this waits for the outcome
+kbd_permission() {
+    if [ "$1" = allow ]; then
+        method=GrantPermission; want=true
+        t "Your user ($(id -un)) may then write the keyboard light: a udev rule, /etc/udev/rules.d/90-solwind.rules. It asks for the admin password." \
+          "Kullanıcın ($(id -un)) bundan sonra klavye ışığını yazabilir: bir udev kuralı, /etc/udev/rules.d/90-solwind.rules. Yönetici şifresi istenir."
+        t "Undo: solwind kbd deny" "Geri almak için: solwind kbd deny"
+    else
+        method=RevokePermission; want=false
+        t "Removes /etc/udev/rules.d/90-solwind.rules; the keyboard light goes back to root. It asks for the admin password." \
+          "/etc/udev/rules.d/90-solwind.rules kaldırılır, klavye ışığı root'a geri verilir. Yönetici şifresi istenir."
+    fi
+    dcall keyboard "$method" || return $?
+    while [ "$("$daemon" --get keyboard PermBusy 2>/dev/null)" = true ]; do sleep 0.3; done
+    # (the light is looked at again right after: a moment until its new state shows)
+    n=0
+    while [ "$n" -lt 15 ]; do
+        said=$("$daemon" --get keyboard Error 2>/dev/null)
+        [ -z "$said" ] || { printf '%s\n' "$said" >&2; return 1; }
+        [ "$("$daemon" --get keyboard Writable 2>/dev/null)" = "$want" ] && {
+            if [ "$1" = allow ]; then t "Allowed" "İzin verildi"; else t "Taken back" "Geri alındı"; fi
+            return 0
+        }
+        sleep 0.2; n=$((n + 1))
+    done
+    "$daemon" --call keyboard StatusText >&2
+    return 1
+}
+
 # solwind <command> --help
 case "${2:-}" in -h|--help) case "${1:-}" in ""|-*) ;; *) usage_for "$1"; exit 0 ;; esac ;; esac
 
@@ -383,7 +415,7 @@ case "${1:-}" in
     kbd)
         # wrong usage is reported before "not running"
         case "${2:-}" in
-            ""|info) ;;
+            ""|info|allow|deny) ;;
             color) [ $# -ge 3 ] || usage_error "Usage: solwind kbd color <#rrggbb>" "Kullanım: solwind kbd color <#rrggbb>" ;;
             effect) [ $# -ge 3 ] || usage_error "Usage: solwind kbd effect <static|breathing|cycle>" "Kullanım: solwind kbd effect <static|breathing|cycle>" ;;
             source) [ $# -ge 3 ] || usage_error "Usage: solwind kbd source <single|multi|theme>" "Kullanım: solwind kbd source <single|multi|theme>" ;;
@@ -404,6 +436,7 @@ case "${1:-}" in
             source) dcall keyboard SetSource s "$3" ;;
             range) dcall keyboard SetRange ii "$3" "$4" ;;
             speed) dcall keyboard SetSpeed i "$3" ;;
+            allow|deny) kbd_permission "$2" ;;
         esac ;;
     helper)
         # solwind-helper (docs/HELPER.md): root, the only one that writes fan files. These change only its own files
