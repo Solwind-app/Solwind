@@ -300,6 +300,57 @@ private slots:
     // ---------- fans with ids ----------
     // A plugin that gives ids may list its fans in another order: each fan's setting and the loop's state for it (the
     // speed sent, the safety hold, a curve's level) go with the fan, not with the position
+    // What Solwind does with a fan, in one word (Fans "state"), and the temperature its curve looks at
+    void whatItDoes()
+    {
+        using D = FanController::Doing;
+        Rig r;
+        r.temp(50);
+        r.gpu = 70;
+        r.round();
+        QCOMPARE(r.c.doing(0), D::Auto);
+        QVERIFY(std::isnan(r.c.followsTemp(0)));
+        r.c.applyTarget(0, fixedSt(0.4));
+        r.c.applyTarget(1, curveSt({ { 40, 20 }, { 80, 100 } }, true, 3, u"max"_s));
+        r.round();
+        QCOMPARE(r.c.doing(0), D::Fixed);
+        QVERIFY(std::isnan(r.c.followsTemp(0)));                 // (a Fixed fan follows none)
+        QCOMPARE(r.c.doing(1), D::Curve);
+        QCOMPARE(r.c.followsTemp(1), 70.0);                      // the hotter of both
+        r.gpu = 95;                                              // over the limit: both fans, whatever they follow
+        r.round();
+        QCOMPARE(r.c.doing(0), D::Safety);
+        QCOMPARE(r.c.doing(1), D::Safety);
+        QVERIFY(r.c.setBoost(-1));                               // max fan is what drives them while it runs
+        QCOMPARE(r.c.doing(0), D::Boost);
+        r.gpu = 60;
+        r.c.setBoost(0);
+        r.round();
+        QCOMPARE(r.c.doing(0), D::Fixed);
+        // Nothing to go by for 15 s: full speed, which is the safety rule's too
+        r.temp(NaN);
+        r.gpu = NaN;
+        r.round();
+        QCOMPARE(r.c.doing(1), D::Curve);
+        QVERIFY(std::isnan(r.c.followsTemp(1)));
+        r.t += 15000;
+        r.round();
+        QCOMPARE(r.c.doing(0), D::Safety);
+        QCOMPARE(r.c.doing(1), D::Safety);
+        r.temp(50);
+        r.round();
+        QCOMPARE(r.c.doing(1), D::Curve);
+        // Solwind can't drive them now: they are the laptop's own
+        r.p.isReadOnly = true;
+        QCOMPARE(r.c.doing(0), D::Auto);
+        r.p.isReadOnly = false;
+        r.p.isRunning = false;
+        QCOMPARE(r.c.doing(0), D::Auto);
+        r.p.isRunning = true;
+        QCOMPARE(r.c.doing(0), D::Fixed);
+        r.p.trustLevel = FanPlugin::Trust::ReadOnly;
+        QCOMPARE(r.c.doing(0), D::Auto);
+    }
     void stateFollowsTheFanId()
     {
         Rig r(2);

@@ -107,6 +107,7 @@ public:
     // A fan asked to be automatic that runs at another fan's speed: one mode file for all fans, and another one has a
     // speed (Fans.Fans "linked"; as of the last read)
     bool linked(int fan) const { return m_linked.value(fan, false); }
+    int minPercent() const { return m_spec.minPercent; }   // no lower speed is written (Fans.Fans "min")
 
     QString id() const override { return m_id; }
     Trust trust() const override;

@@ -692,6 +692,9 @@ private slots:
             QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
             QVERIFY2(r.errorMessage().contains(u"solwind plugin test Test/jfan"_s), qPrintable(r.errorMessage()));
             QCOMPARE(read(hw + u"/pwm1_enable"_s), QByteArray("2"));
+            const QVariantMap f = getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Fans"_s).value<VariantMapList>().value(0);
+            QCOMPARE(f.value(u"min"_s).toInt(), 20);           // the plugin's minPercent
+            QCOMPARE(f.value(u"state"_s).toString(), u"auto"_s);
             QVERIFY(signalProcess(*p, SIGTERM));
             expectCleanExit(*p);
         }

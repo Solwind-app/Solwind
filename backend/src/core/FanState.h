@@ -5,7 +5,9 @@
 #include "Settings.h"
 
 #include <QObject>
+#include <QSet>
 #include <QStringList>
+#include <QTimer>
 
 class FanController;
 class FanPlugin;
@@ -47,15 +49,25 @@ public:
     bool globalOn() const { return m_globalOn; }
     bool restored() const { return m_restored; }
     QString notReadYet() const;           // the answer while the fans weren't read yet
+    // What a fan runs by: the Global setting while it is on, else its own
+    const FanSt &settingOf(int i) const { return m_globalOn ? m_globalSt : m_fanSt[i]; }
 
     // Startup and every status read (deferred): the saved settings of the config the fans belong to
     void restore();
-    void unrestore() { m_restored = false; }                     // another config: restored on the next read
+    void unrestore();                                            // another config: restored on the next read
 
     // ---------- changes from clients ----------
+    // A setting shows, and is saved, at once. The fans get the first change at once and, while the same thing keeps
+    // changing (a slider being dragged), the newest one every applyEveryMs: each write goes to the laptop's controller.
+    // (0: every one of them)
+    int applyEveryMs = 250;
     void setFan(int i, const FanSt &st);
     void setGlobal(const FanSt &st);
     void setGlobalOn(bool on);
+    // This fan runs by st from now on, whatever ruled it: with the Global setting on, it goes off and the other fans
+    // keep it as their own, so nothing changes for them
+    void changeFan(int i, const FanSt &st);
+    void changeAll(const FanSt &st);                             // every fan runs by st: the Global setting, on
     // The fan plugin says the firmware took fans back on purpose (FanPlugin::handedBack): their setting becomes Auto,
     // saved, as if the user chose it, so the core never fights the firmware. fan -1, or any fan while the global
     // setting is on: every fan. Nothing before the saved settings are restored.
@@ -89,6 +101,10 @@ signals:
 private:
     void reapply();
     void manualEdit();
+    void apply(int which, int before);    // which: a fan, everyFan = the Global setting
+    void applyNow(int which);
+    void applyWaiting();
+    void dropWaiting();
 
     FanPlugin &m_plugin;
     FanController &m_control;
@@ -100,4 +116,8 @@ private:
     bool m_globalOn = false;
     bool m_restored = false;
     bool m_applying = false;          // loading from settings / a profile: not a manual edit
+    // A slider being dragged (applyEveryMs): what went to the fans since the timer started, and what waits for its end
+    static constexpr int everyFan = -1;
+    QTimer m_applyTimer;
+    QSet<int> m_applied, m_waiting;
 };

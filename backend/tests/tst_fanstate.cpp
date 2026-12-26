@@ -163,6 +163,120 @@ private slots:
         QCOMPARE(r.settings.globalOf(u"TestA"_s)->on, false);
     }
 
+    // One fan changed while the Global setting (a built-in profile) rules every fan: that fan gets it, the others keep
+    // what they run by, without a new command
+    void changeFanLeavesGlobal()
+    {
+        Rig r;
+        r.s.restore();
+        QVERIFY(r.s.applyByName(u"quiet"_s, false).ok);
+        const FanSt quiet = r.s.globalSt();
+        QCOMPARE(r.s.settingOf(0).curve, quiet.curve);          // (what the fan runs by, not its own "auto")
+        QCOMPARE(r.s.fanSt()[0].mode, 0);
+        r.p.log.clear();
+        r.s.changeFan(0, fixedSt(0.55));
+        QVERIFY(!r.s.globalOn());
+        QCOMPARE(r.p.log, QStringList{ u"spd 0 55"_s });
+        QCOMPARE(r.s.settingOf(0).fixed, 0.55);
+        QCOMPARE(r.s.settingOf(1).mode, 2);
+        QCOMPARE(r.s.settingOf(1).curve, quiet.curve);
+        QCOMPARE(r.c.target(1)->curve, quiet.curve);
+        QCOMPARE(r.settings.fanOf(u"TestA"_s, 1)->curve, quiet.curve);   // saved: the same after a restart
+        QCOMPARE(r.settings.globalOf(u"TestA"_s)->on, false);
+        QCOMPARE(r.settings.activeOf(u"TestA"_s), QString());
+    }
+    // ... also when the newest Global setting hadn't reached the fans yet: the others get that one
+    void changeFanLeavesGlobalWhileDragged()
+    {
+        Rig r;
+        r.s.restore();
+        r.s.changeAll(fixedSt(0.30));
+        r.s.changeAll(fixedSt(0.40));
+        r.s.changeAll(fixedSt(0.50));                            // (waits)
+        QCOMPARE(r.c.target(1)->fixed, 0.40);
+        r.s.changeFan(0, fixedSt(0.90));
+        QCOMPARE(r.c.target(0)->fixed, 0.90);
+        QCOMPARE(r.c.target(1)->fixed, 0.50);
+    }
+    void changeAllTurnsGlobalOn()
+    {
+        Rig r("{\"configs\":{\"TestA\":{\"fans\":{\"0\":{\"mode\":1,\"fixed\":0.4}}}}}");
+        r.s.restore();
+        r.p.log.clear();
+        r.s.changeAll(fixedSt(0.8));
+        QVERIFY(r.s.globalOn());
+        QCOMPARE(r.p.log, (QStringList{ u"spd 0 80"_s, u"spd 1 80"_s }));
+        QCOMPARE(r.settings.globalOf(u"TestA"_s)->on, true);
+        QCOMPARE(r.settings.fanOf(u"TestA"_s, 0)->fixed, 0.4);   // the fans' own settings stay
+    }
+
+    // ---------- a slider being dragged ----------
+    // Every step shows and is saved at once; the fans get the first and then the newest one, not each of them
+    void draggingWritesTheNewest()
+    {
+        Rig r;
+        r.s.applyEveryMs = 60;
+        r.s.restore();
+        r.s.setFan(0, fixedSt(0.30));
+        r.p.log.clear();
+        for (int i = 31; i <= 60; ++i) {
+            r.s.setFan(0, fixedSt(i / 100.0));
+            QCOMPARE(r.s.fanSt()[0].fixed, i / 100.0);
+        }
+        QCOMPARE(r.p.log, QStringList());                        // (30 % went out; the next waits)
+        QCOMPARE(r.settings.fanOf(u"TestA"_s, 0)->fixed, 0.60);
+        r.s.setFan(1, fixedSt(0.44));                            // another fan doesn't wait for this one
+        QCOMPARE(r.p.log, QStringList{ u"spd 1 44"_s });
+        QTRY_COMPARE(r.p.log, (QStringList{ u"spd 1 44"_s, u"spd 0 60"_s }));
+        QTest::qWait(150);
+        QCOMPARE(r.p.log.size(), 2);                             // (and nothing after it)
+        r.s.setFan(0, fixedSt(0.70));                            // a pause: at once again
+        QCOMPARE(r.p.log.last(), u"spd 0 70"_s);
+    }
+    // Another mode is no drag: automatic above all goes at once, and what waited is dropped
+    void draggingThenAuto()
+    {
+        Rig r;
+        r.s.applyEveryMs = 60;
+        r.s.restore();
+        r.s.setFan(0, fixedSt(0.30));
+        r.s.setFan(0, fixedSt(0.90));                            // (waits)
+        r.p.log.clear();
+        r.s.setFan(0, FanState::autoSt());
+        QCOMPARE(r.p.log, QStringList{ u"auto 0"_s });
+        r.s.setFan(0, FanState::autoSt());                       // (asked twice: twice at once)
+        QCOMPARE(r.p.log.size(), 2);
+        QTest::qWait(150);
+        QCOMPARE(r.p.log.size(), 2);
+        QVERIFY(!r.c.target(0));
+    }
+    // What waits never reaches fans it isn't for any more: a profile, the firmware taking the fan back, another
+    // config, quitting
+    void draggingDropped_data()
+    {
+        QTest::addColumn<int>("how");
+        QTest::newRow("profile") << 0;
+        QTest::newRow("handed back") << 1;
+        QTest::newRow("another config") << 2;
+        QTest::newRow("quitting") << 3;
+    }
+    void draggingDropped()
+    {
+        QFETCH(int, how);
+        Rig r;
+        r.s.applyEveryMs = 60;
+        r.s.restore();
+        r.s.setFan(0, fixedSt(0.30));
+        r.s.setFan(0, fixedSt(0.93));                            // (waits)
+        if (how == 0) QVERIFY(r.s.applyByName(u"auto"_s, false).ok);
+        if (how == 1) r.s.handedBack(0);
+        if (how == 2) { r.c.forgetFans(); r.s.unrestore(); }
+        if (how == 3) r.c.quit([](const FanController::QuitResult &) {});
+        QTest::qWait(150);
+        QVERIFY2(!r.p.log.contains(u"spd 0 93"_s), qPrintable(r.p.log.join(u", "_s)));
+        QVERIFY(!r.c.target(0));
+    }
+
     // ---------- built-in profiles, applying one ----------
     void builtinQuiet()
     {

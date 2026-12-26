@@ -1,13 +1,13 @@
 #pragma once
 
 #include "DBusUtil.h"
+#include "core/FanState.h"
 #include "core/Settings.h"
 
 #include <QDBusContext>
 #include <QObject>
 
 class FanController;
-class FanState;
 class I18n;
 class FanPlugin;
 class FanService;
@@ -34,7 +34,10 @@ class FansApi : public QObject, protected QDBusContext
     // (API 2) Why it can't write now and what fixes it: code, reason, command, action (docs/DBUS.md)
     Q_PROPERTY(QVariantMap WriteBlocked READ writeBlocked)
     Q_PROPERTY(double Temp READ temp)                        // NBFC's temperature (°C, NaN while it isn't running)
-    // [{ name, temp, auto, critical, current, target (%), rpm (NaN unless the driver's fans match NBFC's) }]
+    // [{ id, name, temp, auto, critical, current, target (%), rpm (NaN unless the driver's fans match NBFC's), follows,
+    //    linked; (API 3) state: what Solwind does with it now (auto | fixed | curve | boost | safety | linked), setting:
+    //    what it runs by (as Global / FanSettings, whichever rules it; {} before Restored), followsTemp: the
+    //    temperature its curve looks at (NaN: none), min: the lowest % the driver gets }]
     Q_PROPERTY(VariantMapList Fans READ fans)
     Q_PROPERTY(QString ConfigId READ configId)               // the config these fans belong to
     Q_PROPERTY(QString FileConfigId READ fileConfigId)       // selected in /etc/nbfc/nbfc.json
@@ -117,8 +120,8 @@ public:
     static QVariantMap stMap(const FanSt &st);
     // A fan setting from a client, checked as strictly as the UI's editor: mode 0..2, fixed 0..1,
     // 2..12 curve points with whole t 30..100 rising by at least 1 °C and whole s 0..100, src cpu|gpu|max, whole hyst
-    // 0..10. Missing fields get the defaults; unknown fields are refused. nullopt + why if it isn't valid.
-    static std::optional<FanSt> stFromClient(const QVariantMap &m, QString *why);
+    // 0..10. Missing fields stay as in `from`; unknown fields are refused. nullopt + why if it isn't valid.
+    static std::optional<FanSt> stFromClient(const QVariantMap &m, QString *why, const FanSt &from = FanState::autoSt());
 
 public slots:
     // `nbfc config -r`: (ok, the known configs it names). Only reads.
@@ -132,6 +135,10 @@ public slots:
 
     Q_SCRIPTABLE void SetFan(int fan, const QVariantMap &st);
     Q_SCRIPTABLE void SetFanById(const QString &id, const QVariantMap &st);   // (API 2) the fan by its Fans "id"
+    // (API 3) Only the fields given change, the others stay as Fans "setting" says. This fan runs by it from now on: with
+    // the Global setting on, that goes off and the other fans keep it as their own
+    Q_SCRIPTABLE void ChangeFan(const QString &id, const QVariantMap &changes);
+    Q_SCRIPTABLE void ChangeAllFans(const QVariantMap &changes);   // (API 3) the Global setting, which goes on
     Q_SCRIPTABLE void SetGlobal(const QVariantMap &st);
     Q_SCRIPTABLE void SetGlobalOn(bool on);
     // By any name it answers to; notify: a terminal / keybind asked (notified if notify.profile). Returns "Applied: …"
@@ -159,6 +166,8 @@ signals:
 
 private:
     bool changeRefused();
+    // A setting asked for by a client, if it can be taken now (else refused, saying why: nullopt)
+    std::optional<FanSt> accepted(const QVariantMap &raw, const FanSt &from = FanState::autoSt());
     void usage(const QString &msg);
     void failed(const QString &msg);
 

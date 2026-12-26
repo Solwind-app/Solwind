@@ -317,6 +317,61 @@ private slots:
         QCOMPARE(d.value(u"safety"_s).toDouble(), 80.0);
         QCOMPARE(d.value(u"configs"_s).toObject().value(u"TestA"_s).toObject().value(u"active"_s).toString(), u"quiet"_s);
     }
+    // What a client needs for a fan card (API 3): Fans says in one place what each fan runs by and does, and ChangeFan /
+    // ChangeAllFans take only what changes
+    void changingOneThing()
+    {
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(prop(u"Restored"_s).toBool(), 8000);
+        auto fan = [&](int i) { return qdbus_cast<VariantMapList>(prop(u"Fans"_s).value<QDBusArgument>()).value(i); };
+        auto setting = [&](int i) { return qdbus_cast<QVariantMap>(fan(i).value(u"setting"_s).value<QDBusArgument>()); };
+        auto points = [&](const QVariantMap &st) { return qdbus_cast<VariantMapList>(st.value(u"curve"_s).value<QDBusArgument>()).size(); };
+        QCOMPARE(fan(0).value(u"state"_s).toString(), u"auto"_s);
+        QCOMPARE(setting(0).value(u"mode"_s).toInt(), 0);
+        QCOMPARE(fan(0).value(u"min"_s).toInt(), 0);               // (NBFC's plugin gives none)
+        QCOMPARE(call(u"ApplyProfile"_s, { u"quiet"_s, false }).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(fan(0).value(u"state"_s).toString(), u"curve"_s);   // (its own setting is still Auto)
+        QCOMPARE(setting(0).value(u"mode"_s).toInt(), 2);
+        QCOMPARE(fan(0).value(u"followsTemp"_s).toDouble(), 50.0);
+        // A slider on fan 1: this fan alone, the other keeps the profile's curve
+        QDBusMessage r = call(u"ChangeFan"_s, { u"#0"_s, QVariantMap{ { u"mode"_s, 1 }, { u"fixed"_s, 0.55 } } });
+        QVERIFY2(r.type() == QDBusMessage::ReplyMessage, qPrintable(r.errorMessage()));
+        QTRY_VERIFY_WITH_TIMEOUT(fanIs(0, false, 55), 6000);
+        QCOMPARE(prop(u"GlobalOn"_s).toBool(), false);
+        QCOMPARE(fan(0).value(u"state"_s).toString(), u"fixed"_s);
+        QCOMPARE(fan(1).value(u"state"_s).toString(), u"curve"_s);
+        QCOMPARE(setting(0).value(u"hyst"_s).toInt(), 4);          // Quiet's: what wasn't given stays
+        QCOMPARE(points(setting(0)), 5);
+        QCOMPARE(call(u"ChangeFan"_s, { u"#0"_s, QVariantMap{ { u"fixed"_s, 0.65 } } }).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY_WITH_TIMEOUT(fanIs(0, false, 65), 6000);
+        QCOMPARE(setting(0).value(u"mode"_s).toInt(), 1);
+        // Every fan at once
+        QCOMPARE(call(u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 1 }, { u"fixed"_s, 0.7 } } }).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY_WITH_TIMEOUT(fanIs(0, false, 70) && fanIs(1, false, 70), 6000);
+        QCOMPARE(prop(u"GlobalOn"_s).toBool(), true);
+        QCOMPARE(call(u"SetBoost"_s, { qlonglong(-1) }).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(fan(1).value(u"state"_s).toString(), u"boost"_s);
+        QCOMPARE(call(u"SetBoost"_s, { qlonglong(0) }).type(), QDBusMessage::ReplyMessage);
+        // Refused as SetFan refuses, and changing nothing
+        const auto refused = [&](const QString &id, const QVariantMap &m, const QString &why) {
+            const QDBusMessage e = call(u"ChangeFan"_s, { id, m });
+            QCOMPARE(e.errorName(), u"solwind.Error.Usage"_s);
+            QCOMPARE(e.errorMessage(), why);
+        };
+        refused(u"#7"_s, { { u"mode"_s, 0 } }, u"no fan #7"_s);
+        refused(u"#0"_s, { { u"fixed"_s, 1.5 } }, u"fixed must be a number from 0 to 1"_s);
+        refused(u"#0"_s, { { u"speed"_s, 40 } }, u"unknown field: speed"_s);
+        refused(u"#0"_s, {}, u"nothing to change was given"_s);
+        QCOMPARE(prop(u"GlobalOn"_s).toBool(), true);
+        w->state(true, true, u"TestA"_s, 50, { { u"CPU Fan"_s }, { u"GPU Fan"_s } });
+        QTRY_VERIFY_WITH_TIMEOUT(prop(u"ReadOnly"_s).toBool(), 6000);
+        QCOMPARE(call(u"ChangeFan"_s, { u"#0"_s, QVariantMap{ { u"mode"_s, 0 } } }).errorName(), u"solwind.Error.Failed"_s);
+        QCOMPARE(call(u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 0 } } }).errorName(), u"solwind.Error.Failed"_s);
+        QTRY_COMPARE(fan(0).value(u"state"_s).toString(), u"auto"_s);   // (Solwind doesn't drive it now)
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+    }
     // What the UI (phase 5) uses besides the terminal's methods: the settings it shows, the status texts, the
     // profile names it can't take
     void clientSurface()

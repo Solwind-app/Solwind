@@ -122,10 +122,8 @@ void FanController::unkeyedFan(int i, qint64 t)
     FanRuntime &r = m_fans[keyOf(i)];
     const bool manual = !f.autoControl && !f.critical;    // (critical: the driver runs it at 100 % by itself)
     const double H = hottest(i);
-    bool noTempLong = false;
     if (!manual || std::isfinite(H)) r.noTempSince.reset();
     else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
-    else noTempLong = t - *r.noTempSince >= noTempMs;
     const quint64 seen = m_plugin.statusSeq();
     if (r.heldFull) {
         if (f.autoControl || (std::isfinite(H) && H < m_safety - safetyHyst)) {
@@ -139,7 +137,7 @@ void FanController::unkeyedFan(int i, qint64 t)
             return;
         }
     }
-    if (manual && ((std::isfinite(H) && H >= m_safety) || noTempLong) && (!r.releasing || seen > r.releasing->seq)) {
+    if (manual && ((std::isfinite(H) && H >= m_safety) || noTempLong(r, t)) && (!r.releasing || seen > r.releasing->seq)) {
         r.heldFull = true;
         sendFull(i);
         return;
@@ -240,6 +238,34 @@ QString FanController::follows(int i) const
     return c ? u"cpu"_s : u"none"_s;
 }
 
+double FanController::followsTemp(int i) const
+{
+    const auto it = m_fans.constFind(keyOf(i));
+    return it == m_fans.cend() || !it->target || it->target->mode != 2 ? NaN : sourceTemp(i, it->target->src);
+}
+
+// (the same order as control(): what it would write on this round)
+FanController::Doing FanController::doing(int i) const
+{
+    const auto it = m_fans.constFind(keyOf(i));
+    if (!active() || it == m_fans.cend()) return active() && boosting() ? Doing::Boost : Doing::Auto;
+    if (!m_idProblem.isEmpty()) return it->heldFull ? Doing::Safety : Doing::Auto;
+    if (boosting()) return Doing::Boost;
+    if (!it->target) return Doing::Auto;
+    if (it->hot || noTempLong(*it, now())) return Doing::Safety;
+    return it->target->mode == 2 ? Doing::Curve : Doing::Fixed;
+}
+
+bool FanController::active() const
+{
+    return m_plugin.running() && !m_plugin.readOnly() && !m_quitting && !m_plugin.holding() && trusted();
+}
+
+bool FanController::noTempLong(const FanRuntime &r, qint64 t)
+{
+    return r.noTempSince && t - *r.noTempSince >= noTempMs;
+}
+
 // ---------- curves ----------
 
 double FanController::curveAt(const FanSt &st, double t)
@@ -321,7 +347,7 @@ void FanController::checkRelease(int i, qint64 t)
 void FanController::control()
 {
     refreshIds();
-    if (!m_plugin.running() || m_plugin.readOnly() || m_quitting || m_plugin.holding() || !trusted()) return;
+    if (!active()) return;
     const qint64 t = now();
     // Ids that can't be used: no speed by setting, but every fan is still watched (unkeyedFan)
     if (!m_idProblem.isEmpty()) {
@@ -376,11 +402,9 @@ void FanController::control()
         // No temperature: a moment is normal (a read in between); for longer a curve can't follow the heat and the
         // safety limit can't act, so the fan runs at full speed (a Fixed fan too: nothing would notice it overheat)
         const double needed = st.mode == 1 ? H : T;
-        bool noTempLong = false;
         if (std::isfinite(needed)) r.noTempSince.reset();
         else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
-        else noTempLong = t - *r.noTempSince >= noTempMs;
-        if (r.hot || noTempLong) { pct = 100; r.level = 100; }
+        if (r.hot || noTempLong(r, t)) { pct = 100; r.level = 100; }
         else if (st.mode == 1) { pct = st.fixed * 100; r.level.reset(); }
         else if (std::isfinite(T)) { pct = curveLevel(i, st, T); r.level = pct; }
         else continue;                                    // (a curve keeps its last level for that moment)

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -35,6 +36,8 @@ FanState::FanState(FanPlugin &plugin, FanController &control, Settings &settings
     : QObject(parent), m_plugin(plugin), m_control(control), m_settings(settings), m_i18n(i18n), m_notifier(notifier),
       m_globalSt(autoSt())
 {
+    m_applyTimer.setSingleShot(true);
+    connect(&m_applyTimer, &QTimer::timeout, this, &FanState::applyWaiting);
 }
 
 // ---------- defaults ----------
@@ -67,6 +70,7 @@ void FanState::restore()
     const auto &fans = m_plugin.fans();
     if (fans.isEmpty()) return;
     if (m_restored && m_fanSt.size() == fans.size()) return;
+    dropWaiting();
     m_restored = true;
     m_applying = true;
     const QString id = m_plugin.configId();
@@ -83,10 +87,47 @@ void FanState::restore()
     const auto g = m_settings.globalOf(id);
     if (g) m_globalSt = full(g->st);                      // (otherwise the previous one stays)
     m_globalOn = g && g->on;
-    if (m_globalOn) m_control.applyTarget(-1, m_globalSt);
-    else for (int i : saved) m_control.applyTarget(i, m_fanSt[i]);
+    if (m_globalOn) applyNow(everyFan);
+    else for (int i : saved) applyNow(i);
     m_applying = false;
     emit changed();
+}
+
+void FanState::unrestore()
+{
+    m_restored = false;
+    dropWaiting();                                        // (it was for the other config's fans)
+}
+
+// ---------- a setting to the fans ----------
+
+// before: what it ran by. Another mode is no drag and never waits; automatic never does either
+void FanState::apply(int which, int before)
+{
+    const int mode = (which == everyFan ? m_globalSt : m_fanSt[which]).mode;
+    m_waiting.remove(which);
+    if (mode != 0 && mode == before && applyEveryMs > 0 && m_applied.contains(which)) { m_waiting.insert(which); return; }
+    m_applied.insert(which);
+    if (!m_applyTimer.isActive()) m_applyTimer.start(applyEveryMs);
+    applyNow(which);
+}
+
+void FanState::applyNow(int which) { m_control.applyTarget(which, which == everyFan ? m_globalSt : m_fanSt[which]); }
+
+void FanState::applyWaiting()
+{
+    m_applied = std::exchange(m_waiting, {});
+    if (m_applied.isEmpty() || m_control.quitting()) return;
+    m_applyTimer.start(applyEveryMs);
+    const QSet<int> due = m_applied;                      // (a copy: applying can end in handedBack, which changes it)
+    for (int which : due) applyNow(which);
+}
+
+void FanState::dropWaiting()
+{
+    m_applyTimer.stop();
+    m_applied.clear();
+    m_waiting.clear();
 }
 
 // ---------- changes ----------
@@ -94,8 +135,9 @@ void FanState::restore()
 void FanState::setFan(int i, const FanSt &st)
 {
     if (i < 0 || i >= m_fanSt.size()) return;             // (clients are checked before; never out of range here)
+    const int before = m_fanSt[i].mode;
     m_fanSt[i] = full(st);
-    if (!m_globalOn) m_control.applyTarget(i, m_fanSt[i]);
+    if (!m_globalOn) apply(i, before);
     m_settings.setFan(m_plugin.configId(), i, m_fanSt[i]);
     manualEdit();
     emit changed();
@@ -103,8 +145,9 @@ void FanState::setFan(int i, const FanSt &st)
 
 void FanState::setGlobal(const FanSt &st)
 {
+    const int before = m_globalSt.mode;
     m_globalSt = full(st);
-    if (m_globalOn) m_control.applyTarget(-1, m_globalSt);
+    if (m_globalOn) apply(everyFan, before);
     m_settings.setGlobal(m_plugin.configId(), m_globalOn, m_globalSt);
     manualEdit();
     emit changed();
@@ -118,6 +161,32 @@ void FanState::setGlobalOn(bool on)
     m_settings.setGlobal(m_plugin.configId(), m_globalOn, m_globalSt);
     manualEdit();
     emit changed();
+}
+
+void FanState::changeFan(int i, const FanSt &st)
+{
+    if (i < 0 || i >= m_fanSt.size()) return;
+    if (!m_globalOn) return setFan(i, st);
+    const bool behind = m_waiting.contains(everyFan);     // (the fans run by an older Global setting than m_globalSt)
+    dropWaiting();
+    const QString id = m_plugin.configId();
+    m_globalOn = false;
+    m_settings.setGlobal(id, m_globalOn, m_globalSt);
+    for (int k = 0; k < m_fanSt.size(); ++k) {
+        m_fanSt[k] = k == i ? full(st) : m_globalSt;
+        m_settings.setFan(id, k, m_fanSt[k]);
+        if (k == i) apply(k, m_globalSt.mode);
+        else if (behind) applyNow(k);
+    }
+    manualEdit();
+    emit changed();
+}
+
+void FanState::changeAll(const FanSt &st)
+{
+    if (m_globalOn) return setGlobal(st);
+    m_globalSt = full(st);
+    setGlobalOn(true);
 }
 
 void FanState::handedBack(int fan)
@@ -134,8 +203,9 @@ void FanState::handedBack(int fan)
 // Global on: the global setting goes to every fan; off: each fan back to its own setting
 void FanState::reapply()
 {
-    if (m_globalOn) m_control.applyTarget(-1, m_globalSt);
-    else for (int i = 0; i < m_fanSt.size(); ++i) m_control.applyTarget(i, m_fanSt[i]);
+    dropWaiting();
+    if (m_globalOn) applyNow(everyFan);
+    else for (int i = 0; i < m_fanSt.size(); ++i) applyNow(i);
 }
 
 void FanState::manualEdit()

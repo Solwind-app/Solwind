@@ -253,6 +253,7 @@ QJsonObject runOne(const QJsonObject &sc)
     fans.gpuTemp = [&] { return gpu; };
     fans.setSafety(std::isfinite(settings.safety()) ? settings.safety() : 90);
     FanState state(plugin, fans, settings, i18n, notifier);
+    state.applyEveryMs = 0;               // (the scenarios' clock is their own; the pace is tst_fanstate's)
 
     QJsonArray events;
     QObject::connect(&fans, &FanController::commandFailed, [&](const QString &m) { events.append(QJsonArray{ u"commandFailed"_s, m }); });

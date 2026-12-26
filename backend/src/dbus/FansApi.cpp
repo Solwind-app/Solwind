@@ -129,6 +129,20 @@ QVariantMap FansApi::writeBlocked() const { return ::writeBlocked(m_fan, m_contr
 bool FansApi::readOnly() const { return m_fan.readOnly(); }
 double FansApi::temp() const { return m_fan.temp(); }
 
+namespace {
+QString word(FanController::Doing d)
+{
+    switch (d) {
+    case FanController::Doing::Fixed: return u"fixed"_s;
+    case FanController::Doing::Curve: return u"curve"_s;
+    case FanController::Doing::Boost: return u"boost"_s;
+    case FanController::Doing::Safety: return u"safety"_s;
+    case FanController::Doing::Auto: break;
+    }
+    return u"auto"_s;
+}
+}
+
 VariantMapList FansApi::fans() const
 {
     VariantMapList out;
@@ -136,10 +150,15 @@ VariantMapList FansApi::fans() const
     const auto *json = qobject_cast<const JsonFan *>(&m_fan);
     for (int i = 0; i < fans.size(); ++i) {
         const FanPlugin::Fan &f = fans[i];
+        const bool linked = json && json->linked(i);
+        const auto doing = m_control.doing(i);
         out.append({ { u"id"_s, m_control.fanId(i) }, { u"name"_s, f.name }, { u"temp"_s, f.temp }, { u"auto"_s, f.autoControl },
                      { u"critical"_s, f.critical }, { u"current"_s, f.current }, { u"target"_s, f.target },
                      { u"rpm"_s, m_sensors.state().rpm(i, int(fans.size())) },
-                     { u"follows"_s, m_control.follows(i) }, { u"linked"_s, json && json->linked(i) } });
+                     { u"follows"_s, m_control.follows(i) }, { u"linked"_s, linked },
+                     { u"state"_s, linked && doing == FanController::Doing::Auto ? u"linked"_s : word(doing) },
+                     { u"setting"_s, m_state.restored() && i < m_state.fanSt().size() ? stMap(m_state.settingOf(i)) : QVariantMap() },
+                     { u"followsTemp"_s, m_control.followsTemp(i) }, { u"min"_s, json ? json->minPercent() : 0 } });
     }
     return out;
 }
@@ -223,10 +242,10 @@ QVariantMap FansApi::sampleMap(qint64 t, double cpu, double gpu, double fan)
 
 // ---------- checking what clients send ----------
 
-std::optional<FanSt> FansApi::stFromClient(const QVariantMap &m, QString *why)
+std::optional<FanSt> FansApi::stFromClient(const QVariantMap &m, QString *why, const FanSt &from)
 {
     auto fail = [&](const QString &w) { if (why) *why = w; return std::nullopt; };
-    FanSt st = FanState::autoSt();
+    FanSt st = from;
     for (auto it = m.begin(); it != m.end(); ++it) {
         const QString &k = it.key();
         const QVariant &v = it.value();
@@ -327,16 +346,24 @@ QString FansApi::BoostStatus() const
     return m_i18n.t(u"Max fan on (%1 min)"_s).arg(qint64(left));
 }
 
+std::optional<FanSt> FansApi::accepted(const QVariantMap &raw, const FanSt &from)
+{
+    if (changeRefused() || writeRefused()) return std::nullopt;
+    QString why;
+    const auto st = stFromClient(raw, &why, from);
+    if (!st) usage(why);
+    else if (speedsRefused(st->mode)) return std::nullopt;
+    else if (!m_state.restored()) failed(m_state.notReadYet());
+    else if (const QString b = m_fan.blockedReason(false); !b.isEmpty()) failed(b);
+    else return st;
+    return std::nullopt;
+}
+
 void FansApi::SetFan(int fan, const QVariantMap &raw)
 {
-    if (changeRefused() || writeRefused()) return;
-    QString why;
-    const auto st = stFromClient(raw, &why);
-    if (!st) return usage(why);
-    if (speedsRefused(st->mode)) return;
-    if (!m_state.restored()) return failed(m_state.notReadYet());
+    const auto st = accepted(raw);
+    if (!st) return;
     if (fan < 0 || fan >= m_state.fanSt().size()) return usage(u"no fan %1"_s.arg(fan));
-    if (const QString b = m_fan.blockedReason(false); !b.isEmpty()) return failed(b);
     m_state.setFan(fan, *st);
 }
 
@@ -350,16 +377,28 @@ void FansApi::SetFanById(const QString &id, const QVariantMap &raw)
     SetFan(fan, raw);
 }
 
+void FansApi::ChangeFan(const QString &id, const QVariantMap &changes)
+{
+    const int fan = m_control.fanIndex(id);
+    const bool known = fan >= 0 && fan < m_state.fanSt().size();
+    const auto st = accepted(changes, known ? m_state.settingOf(fan) : FanState::autoSt());
+    if (!st) return;
+    if (!known) return usage(u"no fan %1"_s.arg(id));
+    if (changes.isEmpty()) return usage(u"nothing to change was given"_s);
+    m_state.changeFan(fan, *st);
+}
+
+void FansApi::ChangeAllFans(const QVariantMap &changes)
+{
+    const auto st = accepted(changes, m_state.globalSt());
+    if (!st) return;
+    if (changes.isEmpty()) return usage(u"nothing to change was given"_s);
+    m_state.changeAll(*st);
+}
+
 void FansApi::SetGlobal(const QVariantMap &raw)
 {
-    if (changeRefused() || writeRefused()) return;
-    QString why;
-    const auto st = stFromClient(raw, &why);
-    if (!st) return usage(why);
-    if (speedsRefused(st->mode)) return;
-    if (!m_state.restored()) return failed(m_state.notReadYet());
-    if (const QString b = m_fan.blockedReason(false); !b.isEmpty()) return failed(b);
-    m_state.setGlobal(*st);
+    if (const auto st = accepted(raw)) m_state.setGlobal(*st);
 }
 
 void FansApi::SetGlobalOn(bool on)
