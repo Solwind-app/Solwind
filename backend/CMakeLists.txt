@@ -153,8 +153,22 @@ target_compile_definitions(solwind_core PUBLIC SOLWIND_VERSION="${SOLWIND_VERSIO
                                                QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
 target_compile_options(solwind_core PUBLIC -Wall -Wextra)
 
-add_executable(solwindd src/main.cpp src/cli/CallClient.cpp)
-target_link_libraries(solwindd PRIVATE solwind_core)
+# solwindd's clients of our own (the QML module, solwind watch): its state followed and its methods called over D-Bus,
+# with the interface descriptions of docs/dbus built in. Qt Core and D-Bus only.
+add_library(solwind_client STATIC src/client/Api.cpp src/client/Api.h src/client/DBusValue.cpp src/client/DBusValue.h
+    src/client/SolwindClient.cpp src/client/SolwindClient.h)
+set_target_properties(solwind_client PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set(SOLWIND_DBUS_XML "${CMAKE_CURRENT_SOURCE_DIR}/../docs/dbus")
+qt_add_resources(solwind_client client_api PREFIX "/solwind/api" BASE "${SOLWIND_DBUS_XML}"
+    FILES "${SOLWIND_DBUS_XML}/solwind.Daemon.xml" "${SOLWIND_DBUS_XML}/solwind.Fans.xml"
+          "${SOLWIND_DBUS_XML}/solwind.Keyboard.xml" "${SOLWIND_DBUS_XML}/solwind.Sensors.xml")
+target_include_directories(solwind_client PUBLIC src)
+target_link_libraries(solwind_client PUBLIC Qt6::Core Qt6::DBus)
+target_compile_definitions(solwind_client PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)
+target_compile_options(solwind_client PUBLIC -Wall -Wextra)
+
+add_executable(solwindd src/main.cpp src/cli/CallClient.cpp src/cli/Watch.cpp)
+target_link_libraries(solwindd PRIVATE solwind_core solwind_client)
 # libsolwind-sdk.so lies next to it (build and install): that folder, and nothing else
 set_target_properties(solwindd PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "\$ORIGIN")
 install(TARGETS solwindd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

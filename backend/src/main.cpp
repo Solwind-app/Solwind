@@ -3,6 +3,7 @@
 // profiles and the plugin's service actions; drives the keyboard light through the keyboard plugins; quitting hands
 // the fans back.
 #include "cli/CallClient.h"
+#include "cli/Watch.h"
 #include "core/Alerts.h"
 #include "core/CoreHost.h"
 #include "core/FanController.h"
@@ -57,6 +58,7 @@ int main(int argc, char **argv)
         if (std::strcmp(argv[1], "--fan") == 0) return CallClient::fan(a);
         return std::strcmp(argv[1], "--call") == 0 ? CallClient::call(a) : CallClient::get(a);
     }
+    if (argc >= 2 && std::strcmp(argv[1], "--watch") == 0) return Watch::run(argc, argv);
     // The systemd unit's ExecStopPost, after solwindd has gone: the fan plugin's hand-back, if one was recorded
     if (argc == 2 && std::strcmp(argv[1], "--hand-back") == 0) {
         QCoreApplication once(argc, argv);
