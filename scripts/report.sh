@@ -68,6 +68,7 @@ else: print(json.dumps(d, ensure_ascii=False))' "$1"
 dtext() { printf '\n--- %s\n' "$1"; shift; dcall "$@" | plain call; }
 dprop() { printf '\n--- %s\n' "$1"; shift; dget "$@" | plain prop; }
 
+(: > "$out") 2>/dev/null || { t "The report couldn't be written: $out" "Rapor yazılamadı: $out" >&2; exit 1; }
 {
 printf 'Solwind diagnostic report, created %s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 
