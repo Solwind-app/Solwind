@@ -14,6 +14,7 @@ nl='
 std=""; case "$prefix" in /usr|/usr/local) std=1 ;; esac
 app=$prefix/share/solwind
 unit=$prefix/lib/systemd/user/solwind.service
+helperplugins=/etc/solwind/plugins
 
 user=""
 if [ "$(id -u)" = 0 ]; then
@@ -170,13 +171,20 @@ installed)
         t "  background service can't be turned on (systemd doesn't look for services under $prefix)." \
           "  arka plan servisi açılamaz (systemd $prefix altında servis aramaz)."
     fi
-    # No plugin comes with Solwind (PLUGIN-PLAN.md); one built for another Solwind isn't loaded
-    if [ -z "$(find "$data/solwind/plugins" -name '*.so' 2>/dev/null | head -n 1)" ]; then
-        t "  No plugin comes with Solwind. For your fans and keyboard light (without sudo): solwind plugins, then solwind plugin install <name>" \
-          "  Solwind eklentisiz gelir. Fanların ve klavye ışığın için (sudo olmadan): solwind plugins, sonra solwind plugin install <ad>"
-    else
+    # No plugin comes with Solwind; a C++ one built for another Solwind isn't loaded. Yours, and the fan helper's (root's)
+    if [ -n "$(find "$data/solwind/plugins" -name '*.so' 2>/dev/null | head -n 1)" ]; then
         t "  Build your plugins again for this Solwind (without sudo): solwind plugin update" \
           "  Eklentilerini bu Solwind için yeniden derle (sudo olmadan): solwind plugin update"
+    elif [ -n "$(find "$data/solwind/plugins" "$helperplugins" -name '*.plugin.json' 2>/dev/null | head -n 1)" ]; then
+        t "  Your plugins go on working (nothing to build). Whether a newer one is out: solwind plugins" \
+          "  Eklentilerin çalışmaya devam eder (derlenecek bir şey yok). Daha yenisi var mı: solwind plugins"
+    else
+        t "  No plugin comes with Solwind. What there is for this laptop, and the command for each: solwind plugins" \
+          "  Solwind eklentisiz gelir. Bu laptop için neler var ve her birinin komutu: solwind plugins"
+        t "  Fan speeds are written by Solwind's fan helper (asks for your password): solwind helper allow, solwind helper install <name>" \
+          "  Fan hızlarını Solwind'in fan yardımcısı yazar (şifreni sorar): solwind helper allow, solwind helper install <ad>"
+        t "  A keyboard light plugin (without sudo): solwind plugin install <name>" \
+          "  Klavye ışığı eklentisi (sudo olmadan): solwind plugin install <ad>"
     fi
     if service_on; then
         t "  Your background service is on; it starts on your next login. To start it now:" \
