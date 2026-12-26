@@ -49,14 +49,14 @@ public:
         QDBusInterface daemon(service, "/solwind", "solwind.Daemon", bus);
         QDBusInterface sensors(service, "/solwind/Sensors", "solwind.Sensors", bus);
         QTextStream out(stdout);
+        // It reads the sensors only while somebody shows them. This ends with our connection, and a solwindd that started
+        // again knows nothing of it: said each time, before anything is read
+        const QDBusMessage w = daemon.call("Watch", "fans");
+        if (w.type() == QDBusMessage::ErrorMessage) out << "Watch: " << w.errorMessage() << "\n";
         // ApiVersion came with API 2: without it, it is API 1 (Solwind 1.0.0)
         const QVariant api = daemon.property("ApiVersion");
         out << "solwindd " << daemon.property("Version").toString() << " (API " << (api.isValid() ? api.toUInt() : 1u)
-            << "), CPU " << sensors.property("Cpu").toDouble() << " °C\n";
-        // It reads the sensors only while somebody shows them. This ends with our connection, and a solwindd that started
-        // again knows nothing of it: said each time
-        const QDBusMessage w = daemon.call("Watch", "fans");
-        if (w.type() == QDBusMessage::ErrorMessage) out << "Watch: " << w.errorMessage() << "\n";
+            << "), CPU " << sensors.property("Cpu").toDouble() << " °C (nan: not read yet)\n";
         out.flush();
         // (a property of a complex type comes through org.freedesktop.DBus.Properties.Get)
         QDBusInterface props(service, "/solwind/Fans", "org.freedesktop.DBus.Properties", bus);
