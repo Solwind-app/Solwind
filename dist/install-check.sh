@@ -181,8 +181,11 @@ installed)
     else
         t "  No plugin comes with Solwind. What there is for this laptop, and the command for each: solwind plugins" \
           "  Solwind eklentisiz gelir. Bu laptop için neler var ve her birinin komutu: solwind plugins"
-        t "  Fan speeds are written by Solwind's fan helper (asks for your password): solwind helper allow, solwind helper install <name>" \
-          "  Fan hızlarını Solwind'in fan yardımcısı yazar (şifreni sorar): solwind helper allow, solwind helper install <ad>"
+        t "  Fan speeds are written by Solwind's fan helper (these ask for your password):" \
+          "  Fan hızlarını Solwind'in fan yardımcısı yazar (bunlar şifreni sorar):"
+        echo "    sudo systemctl enable --now solwind-helper.socket"
+        echo "    solwind helper allow"
+        t "    solwind helper install <name>" "    solwind helper install <ad>"
         t "  A keyboard light plugin (without sudo): solwind plugin install <name>" \
           "  Klavye ışığı eklentisi (sudo olmadan): solwind plugin install <ad>"
     fi
