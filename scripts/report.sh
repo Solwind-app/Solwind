@@ -15,6 +15,8 @@ out=$HOME/solwind-report-$(date +%Y%m%d-%H%M%S).txt
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}/solwind/settings.json
 pdir=${XDG_DATA_HOME:-$HOME/.local/share}/solwind/plugins
 rtdir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+# The fan helper (solwind-helper, root): its plugins and its config
+hetc=/etc/solwind
 
 # Message language, same rules as bin/solwind (SOLWIND_LANG > app setting > system locale)
 lang=${SOLWIND_LANG:-}
@@ -96,12 +98,13 @@ for d in /sys/bus/pci/devices/*; do
 done
 
 section "Plugins"
-# One line a plugin file: whether solwindd loaded it and uses it, and what `solwind plugin` recorded when it
-# installed it (commit, source, SDK); then the files it didn't load, and why
+# One line a plugin file, yours and the fan helper's: whether solwindd loaded it and uses it, and what `solwind plugin`
+# recorded when it installed it (commit, source, SDK; the helper's have no record: the file's sha256, as the catalog
+# has it); then the files it didn't load, and why
 if [ -n "$py" ]; then
     { dget /solwind solwind.Daemon Plugins; echo; dget /solwind solwind.Daemon PluginFailures; echo; } | python3 -I -c '
-import json, os, stat, sys, pwd
-pdir, up = sys.argv[1], sys.argv[2] == "1"
+import hashlib, json, os, stat, sys, pwd
+pdir, up, hdir = sys.argv[1], sys.argv[2] == "1", sys.argv[3]
 def p(x):
     if isinstance(x, dict) and "type" in x and "data" in x: return p(x["data"])
     if isinstance(x, dict): return {k: p(y) for k, y in x.items()}
@@ -114,12 +117,12 @@ except Exception: pass
 byfile = {x.get("file"): x for x in loaded}
 why = {x.get("file"): x.get("why") for x in failed}
 rows, shown = [], set()
-for root, dirs, files in os.walk(pdir):
+for top, root, files in [(t, r, f) for t in (pdir, hdir) for r, _, f in os.walk(t)]:
     for f in sorted(files):
         if not (f.endswith(".so") or f.endswith(".plugin.json") or f.endswith(".disabled")): continue
         path = os.path.join(root, f)
         base = path[:-len(".plugin.json")] if f.endswith(".plugin.json") else path.rsplit(".", 1)[0]
-        rel = os.path.relpath(base, pdir)
+        rel = os.path.relpath(base, top)
         st = os.lstat(path)
         rec = {}
         try: rec = json.load(open(base + ".json"))
@@ -135,16 +138,23 @@ for root, dirs, files in os.walk(pdir):
         if not f.endswith(".disabled") and os.path.exists(base + ".disabled"): state += ", turned off"
         try: owner = "(yours)" if st.st_uid == os.getuid() else pwd.getpwuid(st.st_uid).pw_name
         except KeyError: owner = "uid %d" % st.st_uid
-        rows.append("%s: %s | %s %s | %s %s, sdk %s | mode %o %s" % (rel, state, rec.get("source", "?"),
-                    (rec.get("commit") or "")[:12], "installed", rec.get("installed", "?"), rec.get("sdk", "?"),
-                    stat.S_IMODE(st.st_mode), owner))
+        if top == hdir:
+            try: whence = "sha256 " + hashlib.sha256(open(path, "rb").read()).hexdigest()[:12]
+            except OSError as e: whence = e.strerror
+            rel += " (fan helper)"
+        else:
+            whence = "%s %s | installed %s, sdk %s" % (rec.get("source", "?"), (rec.get("commit") or "")[:12],
+                                                       rec.get("installed", "?"), rec.get("sdk", "?"))
+        rows.append("%s: %s | %s | mode %o %s" % (rel, state, whence, stat.S_IMODE(st.st_mode), owner))
         shown.add(path)
-print("\n".join(rows) if rows else "none in " + pdir)
+print("\n".join(rows) if rows else "none in %s or %s" % (pdir, hdir))
 for x in failed:
     if x.get("file") not in shown: print("NOT loaded: %s: %s" % (x.get("file"), x.get("why")))
-' "$pdir" "${up:-0}"
+' "$pdir" "${up:-0}" "$hetc/plugins"
 else
-    run "$pdir" find "$pdir" \( -name '*.so' -o -name '*.json' -o -name '*.disabled' \) -printf '%P %m %u\n'
+    for d in "$pdir" "$hetc/plugins"; do
+        [ -d "$d" ] && run "$d" find "$d" \( -name '*.so' -o -name '*.json' -o -name '*.disabled' \) -printf '%P %m %u\n'
+    done
 fi
 
 section "Fans"
@@ -166,8 +176,18 @@ for l in sys.stdin:
 fi
 hb=$rtdir/solwind/fan-hand-back
 if [ -f "$hb" ]; then printf '\nHand-back after a crash: %s\n' "$(tr '\n' ' ' < "$hb")"
-else echo; echo 'Hand-back after a crash: none recorded'; fi
-# Every hwmon driver: its temperatures and fan speeds, and who may write its pwm files (a fan plugin's permission)
+else echo; echo 'Hand-back after a crash: none recorded by solwindd (a plugin of the fan helper needs none: the helper does it)'; fi
+# Who may write fan speeds, and which untested plugins may right now (their marks)
+echo; echo "--- fan helper ($hetc)"
+if [ -d "$hetc" ]; then
+    printf 'helper.conf [%s]: %s\n' "$(stat -c '%a %U' "$hetc/helper.conf" 2>&1)" "$(rd "$hetc/helper.conf" | tr -s ' \n' ' ')"
+    printf 'your uid: %s\n' "$(id -u)"
+    for f in /run/solwind/testing/*/*; do [ -e "$f" ] && printf 'being tested: %s, since %s\n' "${f#/run/solwind/testing/}" "$(date -r "$f" '+%Y-%m-%d %H:%M')"; done
+else
+    echo 'not installed'
+fi
+# Every hwmon driver: its temperatures and fan speeds, and the files a fan plugin writes (pwm<N>, fan<N>_target,
+# fan<N>_boost, the points of a curve) with who may write them
 echo; echo '--- hwmon (/sys/class/hwmon)'
 for h in /sys/class/hwmon/hwmon*; do
     [ -r "$h/name" ] || continue
@@ -183,8 +203,15 @@ for h in /sys/class/hwmon/hwmon*; do
             done ;;
     esac
     for f in "$h"/fan*_input; do [ -r "$f" ] && line="$line ${f##*/}=$(rd "$f")"; done
-    for f in "$h"/pwm[0-9] "$h"/pwm[0-9]_enable; do
+    for f in "$h"/pwm[0-9] "$h"/pwm[0-9]_enable "$h"/fan[0-9]_target "$h"/fan[0-9]_boost; do
         [ -e "$f" ] && line="$line ${f##*/}=$(rd "$f")[$(stat -c '%a %U' "$f" 2>/dev/null)]"
+    done
+    for f in "$h"/fan[0-9]_min "$h"/fan[0-9]_max "$h"/fan[0-9]_div; do [ -r "$f" ] && line="$line ${f##*/}=$(rd "$f")"; done
+    for f in "$h"/pwm[0-9]_auto_point1_pwm; do
+        [ -e "$f" ] || continue
+        c=${f%1_pwm}; v=""
+        for k in 1 2 3 4 5 6 7 8 9 10; do [ -e "$c${k}_pwm" ] && v="$v $(rd "$c${k}_temp"):$(rd "$c${k}_pwm")"; done
+        line="$line ${c##*/}N(temp:pwm)=${v# }[$(stat -c '%a %U' "$f" 2>/dev/null)]"
     done
     [ -n "$line" ] && printf '%s (%s):%s\n' "${h##*/}" "$n" "$line"
 done
@@ -242,6 +269,13 @@ if have systemctl; then
         case "$s" in *LoadState=not-found*|"") continue ;; esac
         printf '%s: %s\n' "$u" "$s"
     done
+    # The fan helper is a system service: its state is there for everyone, its log only for who may read the system's
+    for u in solwind-helper.socket solwind-helper.service; do
+        s=$(systemctl show -p LoadState,ActiveState,SubState,Result,NRestarts,ExecMainStatus,ActiveEnterTimestamp,UnitFileState "$u" 2>/dev/null | tr '\n' ' ')
+        case "$s" in *LoadState=not-found*|"") printf '%s: not installed\n' "$u" ;; *) printf '%s: %s\n' "$u" "$s" ;; esac
+    done
+    have journalctl && run "The fan helper's log since this boot (last 40 lines)" \
+        journalctl -b -u solwind-helper.service -n 40 --no-pager -o short-monotonic
     have journalctl && run "solwindd's log since this boot (last 80 lines)" \
         journalctl --user -b -u solwind.service -u solwind-dev.service -u solwind-tray.service -n 80 --no-pager -o short-monotonic
 fi
