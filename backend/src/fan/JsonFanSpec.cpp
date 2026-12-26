@@ -86,6 +86,22 @@ void readMode(Reader &r, const QJsonObject &f, JsonFanSpec &s)
     if (r.ok && s.reset == s.manual) r.fail(u"fan.mode: \"manual\" and \"reset\" must differ"_s);
 }
 
+// The switch of one fan and the speed of another: the first would be left on manual at a speed nobody set
+void checkSwitches(Reader &r, const JsonFanSpec &s)
+{
+    static const QRegularExpression number(u"\\A(?:pwm|fan)([1-9][0-9]?)"_s);
+    const bool perFan = s.modeFile.contains(u"{n}"_s);
+    if (!r.ok || s.zeroIsAutomatic || (!perFan && s.speed != JsonFanSpec::Speed::Curve)) return;
+    for (int i = 0; i < s.fans.size(); ++i) {
+        const QString &file = s.fans[i].pwm;
+        const QString own = u"pwm%1_enable"_s.arg(number.match(file).captured(1));
+        if (s.modeOf(i) == own) continue;
+        r.fail(perFan ? u"fan.fans: \"%1\" is fan %2 of the list, so pwm{n}_enable is pwm%2_enable: list the fans by their numbers, without a gap"_s.arg(file).arg(i + 1)
+                      : u"fan.mode: every curve has a switch of its own: \"%1\" needs %2 (\"file\": \"pwm{n}_enable\")"_s.arg(file, own));
+        return;
+    }
+}
+
 // What only goes with some kinds of speed files. (Each is a way to leave a fan at a speed nobody watches: 0 in pwm<N>
 // is a fan that stands still, and a curve written over would stay the firmware's own)
 void checkSpeedKind(Reader &r, const QJsonObject &f, const JsonFanSpec &s)
@@ -166,6 +182,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         s.fans << one;
     }
     checkSpeedKind(r, f, s);
+    checkSwitches(r, s);
     s.pwmMax = r.integer(f, u"pwmMax"_s, w, 1, 65535, 255);
     s.minPercent = r.integer(f, u"minPercent"_s, w, 0, 100, std::nullopt);
     s.temperature = r.str(f, u"temperature"_s, w, false, u"cpu"_s);

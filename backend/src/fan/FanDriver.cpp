@@ -19,6 +19,7 @@ namespace {
 QString point(const QString &speedFile, int n) { return QString(speedFile).replace(u"{p}"_s, QString::number(n)); }
 // fan<N>_min / fan<N>_max of a fan<N>_target or fan<N>_input
 QString limitFile(const QString &fanFile, const QString &which) { return fanFile.section(u'_', 0, 0) + which; }
+int stepUp(int value, int step) { return (value + step - 1) / step * step; }
 }
 
 FanDriver::FanDriver(JsonFanSpec spec, Paths paths) : m_spec(std::move(spec)), m_paths(std::move(paths))
@@ -117,10 +118,14 @@ std::optional<FanDriver::Range> FanDriver::range(int fan) const
         const QString &f = m_spec.fans[fan].pwm;
         const auto low = sysfs::readInt(m_dir + u'/' + limitFile(f, u"_min"_s)), high = sysfs::readInt(m_dir + u'/' + limitFile(f, u"_max"_s));
         if (!low || !high || *low < 0 || *high < 1 || *low > *high || *high > 65535) return std::nullopt;
-        r = { int(*low), int(*high) };
+        const auto step = sysfs::readInt(m_dir + u'/' + limitFile(f, u"_div"_s));
+        if (step && *step > 1 && *step <= *high) r.step = int(*step);
+        r.low = int(*low);
+        r.high = int(*high) / r.step * r.step;
     }
     r.low = std::max(r.low, int(std::ceil(m_spec.minPercent * r.high / 100.0)));
     if (m_spec.zeroIsAutomatic) r.low = std::max(r.low, 1);
+    r.low = std::min(stepUp(r.low, r.step), r.high);
     return r;
 }
 
@@ -128,7 +133,7 @@ std::optional<int> FanDriver::valueOf(int fan, int percent) const
 {
     const auto r = range(fan);
     if (!r) return std::nullopt;
-    return std::clamp(int(std::lround(std::clamp(percent, 0, 100) * r->high / 100.0)), r->low, r->high);
+    return std::clamp(stepUp(int(std::lround(std::clamp(percent, 0, 100) * r->high / 100.0)), r->step), r->low, r->high);
 }
 
 int FanDriver::lowestPercent(int fan) const
@@ -208,12 +213,15 @@ bool FanDriver::release(const QList<int> &fans, QList<Mode> &mode, QString *erro
 
 // A curve written over: the factory one is read back (reset), given to the firmware (manual), and left to it (reset).
 // Not reset alone: on a laptop without a thermal policy asus-wmi's "automatic" writes nothing to the firmware (v7.2,
-// fan_curve_enable_store: fan_curve_write returns for a curve that isn't enabled), and the last curve would stay
+// fan_curve_enable_store: fan_curve_write returns for a curve that isn't enabled), and the last curve would stay. So
+// when one of the three fails, "automatic" is written all the same, and still not taken for done
 bool FanDriver::putAutomatic(const QString &modeFile, QString *error) const
 {
-    if (m_spec.reset && put(modeFile, *m_spec.reset, error) && put(modeFile, m_spec.manual, error) && put(modeFile, *m_spec.reset, error))
-        return true;
-    return put(modeFile, m_spec.autoValue, error);
+    if (!m_spec.reset) return put(modeFile, m_spec.autoValue, error);
+    if (put(modeFile, *m_spec.reset, error) && put(modeFile, m_spec.manual, error) && put(modeFile, *m_spec.reset, error)) return true;
+    QString ignored;
+    put(modeFile, m_spec.autoValue, &ignored);
+    return false;
 }
 
 bool FanDriver::drive(const QList<int> &fans, const QList<int> &run, QList<Mode> &mode, QString *error) const
@@ -262,28 +270,31 @@ QStringList FanDriver::handBack() const
     return failed;
 }
 
-QStringList FanDriver::handBackLeftManual() const
+FanDriver::LeftManual FanDriver::handBackLeftManual() const
 {
-    QStringList done;
-    if (!sameDriver()) return done;
+    LeftManual out;
+    if (!sameDriver()) return out;
     for (const QString &f : modeFiles()) {
         const auto v = sysfs::readInt(m_dir + u'/' + f);
         // (a mode of neither kind isn't Solwind's: another program's, or the driver's full speed)
         const bool other = v && !m_spec.zeroIsAutomatic && m_spec.speed != Speed::Curve && *v != m_spec.manual;
-        QString e;
-        if (!provesAutomatic(v) && !other && putAutomatic(f, &e)) done << f;
+        if (provesAutomatic(v) || other) continue;
+        QString why;
+        if (putAutomatic(f, &why)) out.done << f;
+        else out.failed << f + u": "_s + why;
     }
-    return done;
+    return out;
 }
 
 QStringList FanDriver::handBackCommand() const
 {
     if (m_dir.isEmpty()) return {};
     // (the values are whole numbers 0-9 checked when the file was read; the files are plain names in the folder)
-    QString one = u"echo %1 > \"$f\""_s.arg(m_spec.autoValue);
-    if (m_spec.reset)                                     // (putAutomatic(), step by step)
-        one = u"{ echo %1 > \"$f\" && echo %2 > \"$f\" && echo %1 > \"$f\"; } || "_s.arg(*m_spec.reset).arg(m_spec.manual) + one;
-    QStringList out{ u"sh"_s, u"-c"_s, u"for f; do %1; done"_s.arg(one), u"sh"_s };
+    const QString one = !m_spec.reset ? u"echo %1 > \"$f\" || r=1"_s.arg(m_spec.autoValue)
+        // (putAutomatic(), step by step)
+        : u"{ echo %1 > \"$f\" && echo %2 > \"$f\" && echo %1 > \"$f\"; } || { echo %3 > \"$f\"; r=1; }"_s
+              .arg(*m_spec.reset).arg(m_spec.manual).arg(m_spec.autoValue);
+    QStringList out{ u"sh"_s, u"-c"_s, u"r=0; for f; do %1; done; exit $r"_s.arg(one), u"sh"_s };
     for (const QString &f : modeFiles()) out << m_dir + u'/' + f;
     return out;
 }

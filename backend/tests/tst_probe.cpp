@@ -220,6 +220,7 @@ private slots:
         QStringList notes;
         const auto ds = plugindraft::fans(paths, &notes);
         QCOMPARE(ds.size(), 3);
+        QCOMPARE(notes, QStringList{ u"hwmon3 (asus): has pwm1_enable, which switches the fans, but no file that takes a speed"_s });
         const auto one = [&](int i) { return fanOf(ds[i].json); };
         const auto fan = [&](int i, int k) { return one(i).value(u"fans"_s).toArray().at(k).toObject(); };
         for (const auto &d : ds) {
@@ -240,6 +241,26 @@ private slots:
         QCOMPARE(fan(2, 0), (QJsonObject{ { u"name"_s, u"Processor Fan"_s }, { u"pwm"_s, u"fan1_boost"_s }, { u"rpm"_s, u"fan1_input"_s } }));
         QCOMPARE(one(2).value(u"minPercent"_s).toInt(), 0);        // (never slower than the firmware alone)
         QVERIFY2(ds[2].verify.join(u"\n"_s).contains(u"custom"_s), qPrintable(ds[2].verify.join(u"\n"_s)));
+    }
+    // Curves whose fans have a gap (pwm{n}_enable couldn't name their switches), and a mode file nobody can read (Dell)
+    void saidPlainly()
+    {
+        world();
+        put(hw(4) + u"/name"_s, "asus_custom_fan_curve");
+        put(hw(4) + u"/pwm2_enable"_s, "2");
+        put(hw(4) + u"/pwm2_auto_point1_pwm"_s, "20");
+        QStringList notes;
+        QVERIFY(plugindraft::fans(paths, &notes).isEmpty());
+        QCOMPARE(notes, QStringList{ u"hwmon4 (asus_custom_fan_curve): pwm2 is left out (the fans must be pwm1, pwm2, ... without a gap)"_s });
+        world();
+        put(hw(4) + u"/name"_s, "dell_smm");
+        put(hw(4) + u"/pwm1"_s, "128");
+        put(hw(4) + u"/pwm1_enable"_s, "2");
+        QVERIFY(QFile::setPermissions(hw(4) + u"/pwm1_enable"_s, QFile::WriteOwner));
+        const auto ds = plugindraft::fans(paths, &notes);
+        QCOMPARE(ds.size(), 1);
+        const QString v = ds[0].verify.join(u"\n"_s);
+        QVERIFY2(v.contains(u"\"auto\": the driver doesn't say which mode it is on"_s) && !v.contains(u"-1"_s), qPrintable(v));
     }
     // The same files from a driver whose rules aren't known: no draft that guesses them, and said
     void unknownDriver()

@@ -98,7 +98,7 @@ Victus / Omen fans:
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only where `/sys/class/dmi/id/<field>` is one of the values; every field listed must match |
 | `fan.hwmon.name` | required | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
 | `fan.hwmon.files` | | more files the driver must have |
-| `fan.mode.file` | this or `zeroIsAutomatic` | the manual/automatic switch: `pwm1_enable` (one file for every fan) or `pwm{n}_enable` (one per fan, `{n}` = 1, 2, ...) |
+| `fan.mode.file` | this or `zeroIsAutomatic` | the manual/automatic switch: `pwm1_enable` (one file for every fan) or `pwm{n}_enable` (one per fan: `{n}` is 1 for the first fan of the list, 2 for the second, so their speed files must be numbered the same) |
 | `fan.mode.manual`, `fan.mode.auto` | with `mode` | its values (0–9) |
 | `fan.mode.reset` | with a curve | the value that brings the firmware's own curve back and is automatic too (ASUS: 3) |
 | `fan.zeroIsAutomatic` | instead of `mode` | `true`: there is no switch, 0 in the speed file is automatic. Only with `fan<N>_target` and `fan<N>_boost` |
@@ -121,7 +121,7 @@ The name of the speed file says which one it is; all fans of a plugin use the sa
 | `pwm` | 60 % is written as | Back to automatic | Kernel driver |
 |---|---|---|---|
 | `pwm<N>` | `manual` to the mode file, then 60 % of `pwmMax` | `auto` to the mode file | most: hp-wmi, acer-wmi, thinkpad_acpi, cros_ec, dell_smm |
-| `fan<N>_target` | 60 % of the driver's `fan<N>_max`, in RPM, never below its `fan<N>_min` | 0 (`zeroIsAutomatic`), or a mode file | lenovo-wmi-other |
+| `fan<N>_target` | 60 % of the driver's `fan<N>_max`, in RPM, never below its `fan<N>_min`, rounded up to a multiple of its `fan<N>_div` | 0 (`zeroIsAutomatic`), or a mode file | lenovo-wmi-other |
 | `fan<N>_boost` | 60 % of `pwmMax`, *added* to the speed the firmware chose: `minPercent` 0 is as slow as automatic, never slower | 0 (`zeroIsAutomatic`) | alienware-wmi |
 | `pwm<N>_auto_point{p}_pwm` | 60 % of `pwmMax` to every point of the firmware's curve (`{p}` = 1, 2, ...; the temperatures stay), then `manual` | `reset`, `manual`, `reset`: the factory curve is read, applied, and left to the firmware | asus-wmi |
 

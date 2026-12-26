@@ -191,7 +191,9 @@ void JsonFan::start()
     m_writable = sysfs::allWritable(m_drv.dir(), m_drv.writeFiles());
     // Left by a solwindd that died without its hand-back: nothing watches these fans now. (Only by a plugin that may
     // write at all: an untested one only reads, and the manual mode may be another program's.)
-    if (m_spec.mayWrite(m_host.paths()) && m_writable && !m_nbfc) m_drv.handBackLeftManual();
+    if (m_spec.mayWrite(m_host.paths()) && m_writable && !m_nbfc)
+        for (const QString &f : m_drv.handBackLeftManual().failed)
+            std::fprintf(stderr, "solwindd: handing back a fan left on manual failed: %s\n", qPrintable(f));
     m_timer.start();
     poll();
 }
@@ -233,11 +235,17 @@ void JsonFan::poll()
 
     // The firmware took fans back by itself (only if the file says it does that on purpose): left to it. Only from a
     // mode file read well that says "auto": a failed read or another mode (full speed) isn't taken for it.
-    // Not right after a speed: the fan helper may hold it for up to a second, and a curve reads "auto" while it is written.
+    // Not right after a speed: the fan helper may hold it for up to a second, and a curve reads "auto" while it is
+    // written. What was asked is taken to hold until the next read then: shown as automatic, the control would write the
+    // speed again, and a firmware that did take the fans would never be noticed.
     QList<int> takenBack;
     const bool settled = !m_speedAt || now() - *m_speedAt >= 2000;
-    if (m_spec.firmwareTakesOver && modesRead && settled)
-        for (int i = 0; i < m_pct.size(); ++i) if (m_pct[i] >= 0 && m_mode[i] == Mode::Automatic) takenBack << i;
+    if (m_spec.firmwareTakesOver && modesRead)
+        for (int i = 0; i < m_pct.size(); ++i) {
+            if (m_pct[i] < 0 || m_mode[i] != Mode::Automatic) continue;
+            if (settled) takenBack << i;
+            else m_mode[i] = Mode::Untold;
+        }
     for (int i : takenBack) m_pct[i] = -1;
 
     const QList<int> run = m_drv.runsAt(m_pct);

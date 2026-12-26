@@ -431,6 +431,7 @@ QJsonObject HelperServer::set(Client *c, const QJsonObject &req, bool toAuto)
     if (!pv.isDouble() || p != std::floor(p) || p < 0 || p > 100) return fail(u"bad-request"_s, u"percent must be 0-100"_s);
     if (l.hot && p < 100) return fail(u"hot"_s, u"at the temperature limit only 100 % is written"_s);
     if (spec.conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return fail(u"nbfc-runs"_s, u"the NBFC service runs"_s);
+    l.drv->relocate();                                    // (an RPM target's range is read from the driver's folder)
     const auto value = l.drv->valueOf(fan, int(p));
     if (!value) return fail(u"write-failed"_s, u"the driver doesn't say which speeds this fan takes"_s);
     const int pwm = *value;
@@ -520,8 +521,11 @@ QStringList HelperServer::handBackLeftManual()
         if (!spec) { if (code != u"not-found"_s) log(u"%1: %2"_s.arg(id, error)); continue; }
         // (a plugin that may not write never took the fans: a manual mode is another program's)
         if (!spec->mayWrite(m_opt.paths)) continue;
-        const FanDriver d(*spec, m_opt.paths);
-        for (const QString &m : d.handBackLeftManual()) done << d.dir() + u'/' + m;
+        auto d = std::make_unique<FanDriver>(*spec, m_opt.paths);
+        const FanDriver::LeftManual left = d->handBackLeftManual();
+        for (const QString &m : left.done) done << d->dir() + u'/' + m;
+        for (const QString &f : left.failed) log(u"handing back failed, tried again every second: %1/%2"_s.arg(d->dir(), f));
+        if (!left.failed.isEmpty()) m_handBacks.push_back(std::move(d));
     }
     for (const QString &f : done) log(u"left on manual, back to automatic: "_s + f);
     return done;

@@ -590,6 +590,19 @@ private slots:
         QCOMPARE(file(u"pwm1_enable"_s), 1);
     }
 
+    // A hand-back at start that fails is tried again every second: nothing else would
+    void handBackAtStartFails()
+    {
+        world();
+        const QString mode = hw + u"/pwm1_enable"_s;
+        QVERIFY(QFile::remove(mode) && QDir().mkpath(mode));     // (opening it for writing fails)
+        QVERIFY(h->handBackLeftManual().isEmpty());
+        advance(2000);
+        QVERIFY(QDir().rmdir(mode));
+        put(mode, "1");
+        advance(1100);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
     // A driver whose mode file can only be written (dell_smm: the BIOS has no command that tells it): a helper that died
     // may have left it on manual, and nothing says so. Automatic is written then; never for a plugin that may not write
     void handBackOfAWriteOnlyMode()
@@ -649,10 +662,17 @@ private slots:
         QCOMPARE(file(u"fan1_target"_s), 5200);
         advance(15000);                                         // no ping: handed back
         QCOMPARE(file(u"fan1_target"_s), 0);
-        // the driver doesn't tell its top speed: refused, nothing is written
+        // the driver loaded again as another hwmon<n>: its speeds are read there, from the first command on
         temp(50);
         auto c2 = holder();
         QVERIFY(c2);
+        QVERIFY(QDir().rename(hw, root() + u"/sys/class/hwmon/hwmon7"_s));
+        hw = root() + u"/sys/class/hwmon/hwmon7"_s;
+        put(hw + u"/fan1_max"_s, "4000");
+        QCOMPARE(code(setFan(*c2, 0, 50, u"fan1_target"_s)), u"ok"_s);
+        QCOMPARE(file(u"fan1_target"_s), 2000);
+        QCOMPARE(code(c2->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } })), u"ok"_s);
+        // the driver doesn't tell its top speed: refused, nothing is written
         put(hw + u"/fan1_max"_s, "x");
         QCOMPARE(code(setFan(*c2, 0, 60, u"fan1_target"_s)), u"write-failed"_s);
         QCOMPARE(file(u"fan1_target"_s), 0);

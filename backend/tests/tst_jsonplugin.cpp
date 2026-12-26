@@ -325,7 +325,7 @@ private slots:
         QCOMPARE(file(u"pwm1_enable"_s), 2);
         json->readNow();
         QVERIFY(!json->linked(0) && !json->linked(1));             // (nobody has a speed)
-        QCOMPARE(p->handBackCommand(), (QStringList{ u"sh"_s, u"-c"_s, u"for f; do echo 2 > \"$f\"; done"_s, u"sh"_s,
+        QCOMPARE(p->handBackCommand(), (QStringList{ u"sh"_s, u"-c"_s, u"r=0; for f; do echo 2 > \"$f\" || r=1; done; exit $r"_s, u"sh"_s,
                                                      hw + u"/pwm1_enable"_s }));
     }
     void refusesNextToNbfc()
@@ -756,6 +756,45 @@ private slots:
                                          u"pwm2_enable"_s, u"pwm2_enable"_s, u"pwm2_enable"_s }));
         QCOMPARE(file(u"pwm2_enable"_s), 3);
     }
+    // The hand-back command says when it didn't work (solwindd --hand-back tries again then), whichever fan it was, and
+    // a curve whose factory points couldn't be applied isn't back: "automatic" alone may leave the last one running
+    void handBackCommandSaysFailure()
+    {
+        lenovo();
+        load(rpmFan, u"Test/rpm"_s);
+        percent(1, 60);
+        QStringList cmd = p->handBackCommand();
+        QVERIFY(QFile::remove(hw + u"/fan1_target"_s) && QDir().mkpath(hw + u"/fan1_target"_s));
+        QVERIFY(QProcess::execute(cmd.first(), cmd.mid(1)) != 0);
+        QCOMPARE(file(u"fan2_target"_s), 0);
+        asus();
+        load(curveFan, u"Test/curve"_s);
+        cmd = p->handBackCommand();
+        // (a driver that refuses the switch to manual: an echo that fails for 1)
+        cmd[2].prepend(u"echo() { [ \"$1\" != 1 ] && printf '%s\\n' \"$1\"; }; "_s);
+        QVERIFY(QProcess::execute(cmd.first(), cmd.mid(1)) != 0);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(file(u"pwm2_enable"_s), 2);
+    }
+    // A driver that keeps only multiples of fan<N>_div (Lenovo: 100, rounded down): written rounded up, so the fan never
+    // runs slower than asked, than the plugin's limit, or on automatic
+    void rpmSteps()
+    {
+        lenovo();
+        put(hw + u"/fan1_div"_s, "100");
+        put(hw + u"/fan1_min"_s, "1550");
+        put(hw + u"/fan1_max"_s, "5250");
+        load(rpmFan, u"Test/rpm"_s);
+        percent(0, 60);                                            // 3150
+        QCOMPARE(file(u"fan1_target"_s), 3200);
+        percent(0, 0);
+        QCOMPARE(file(u"fan1_target"_s), 1600);
+        percent(0, 100);
+        QCOMPARE(file(u"fan1_target"_s), 5200);
+        put(hw + u"/fan1_min"_s, "0");
+        percent(0, 0);
+        QCOMPARE(file(u"fan1_target"_s), 100);                     // (1 would be kept as 0: automatic)
+    }
     // A point that can't be written: the curve before may still run, so the fan goes back
     void curveHalfWritten()
     {
@@ -810,6 +849,7 @@ private slots:
         t += 1500;
         jf->readNow();
         QCOMPARE(back.count(), 0);
+        QVERIFY(!p->fans()[0].autoControl);                        // (or the control would write it again, and nobody hear of it)
         t += 1500;
         jf->readNow();
         QCOMPARE(back.count(), 1);
@@ -837,6 +877,12 @@ private slots:
         QCOMPARE(refused(with(perFan, "\"auto\": 2", "\"auto\": 2, \"reset\": 3"), u"Test/perfan"_s),
                  u"fan.mode: \"reset\" only goes with pwm<N>_auto_point{p}_pwm"_s);
         QCOMPARE(refused(with(curveFan, "\"reset\": 3", "\"reset\": 1"), curve), u"fan.mode: \"manual\" and \"reset\" must differ"_s);
+        // The switch of one fan with the speed of another: the first would stay on manual, and nobody drive it
+        const QString order = u"fan.fans: \"%1\" is fan %2 of the list, so pwm{n}_enable is pwm%2_enable: list the fans by their numbers, without a gap"_s;
+        QCOMPARE(refused(with(perFan, "\"pwm\": \"pwm2\"", "\"pwm\": \"pwm3\""), u"Test/perfan"_s), order.arg(u"pwm3"_s).arg(2));
+        QCOMPARE(refused(with(curveFan, R"({ "name": "CPU Fan", "pwm": "pwm1_auto_point{p}_pwm" }, )", ""), curve), order.arg(u"pwm2_auto_point{p}_pwm"_s).arg(1));
+        QCOMPARE(refused(with(curveFan, "\"pwm{n}_enable\"", "\"pwm1_enable\""), curve),
+                 u"fan.mode: every curve has a switch of its own: \"pwm2_auto_point{p}_pwm\" needs pwm2_enable (\"file\": \"pwm{n}_enable\")"_s);
         QCOMPARE(refused(with(curveFan, "\"pwm1_auto_point{p}_pwm\"", "\"pwm1_auto_point1_pwm\""), curve),
                  u"fan.fans: \"pwm1_auto_point1_pwm\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s);
     }

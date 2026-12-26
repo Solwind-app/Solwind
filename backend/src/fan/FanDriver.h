@@ -54,20 +54,24 @@ public:
     QStringList speedFiles(int fan) const; // one, or every point of its curve
     QStringList writeFiles() const;        // the mode files and every speed file
     // The values a fan's speed file takes from Solwind: for 0 % (the plugin's and the driver's lower limit; never one
-    // that means automatic) and for 100 %. nullopt: the driver doesn't say (fan<N>_min, fan<N>_max)
-    struct Range { int low, high; };
+    // that means automatic) and for 100 %, in steps: an RPM target the driver keeps only multiples of (fan<N>_div) is
+    // rounded up here, or it would be rounded down there. nullopt: the driver doesn't say (fan<N>_min, fan<N>_max)
+    struct Range { int low, high, step = 1; };
     std::optional<Range> range(int fan) const;
     std::optional<int> valueOf(int fan, int percent) const;
     int lowestPercent(int fan) const;      // what a lower percentage runs at
     // Writes the speeds (per fan, -1: automatic). mode: as last known, per fan, updated with what was written.
     // writable / nbfc: as last seen. On a failed write *error is the system's message.
     Problem apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error);
-    // Every fan that isn't automatic goes there. What failed, "<file>: <the system's message>"; empty: all are
+    // Every fan that isn't automatic goes there. What failed, "<file>: <the system's message>"; empty: all are.
+    // (The message can be empty: a curve's factory points didn't come back, but every write that was left worked)
     QStringList handBack() const;
     // Every mode file on manual, or that doesn't prove it isn't, goes to automatic (a hand-back for fans nothing
-    // watches: after a crash "not known" must not be taken for "automatic"); the files written
-    QStringList handBackLeftManual() const;
-    // The command that does the same without this process (no shell expansion of anything from the file)
+    // watches: after a crash "not known" must not be taken for "automatic")
+    struct LeftManual { QStringList done, failed; };       // the files; "<file>: <the system's message>"
+    LeftManual handBackLeftManual() const;
+    // The command that does it without this process, exit code 1 if a fan didn't go back (no shell expansion of anything
+    // from the file)
     QStringList handBackCommand() const;
 
 private:

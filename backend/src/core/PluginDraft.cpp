@@ -7,6 +7,7 @@
 #include "plugins/Sysfs.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -124,13 +125,17 @@ std::optional<Way> pwmWay(const QString &dir, const QString &where, QStringList 
     for (int i = 0; i < (shared ? 1 : fans); ++i)
         modes << int(sysfs::readInt(dir + u"/pwm%1_enable"_s.arg(i + 1)).value_or(-1));
     int autoValue = 2;
+    const QString first = dir + u"/pwm1_enable"_s;
+    const bool untold = !(QFile::permissions(first) & (QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther));
     const bool sameAuto = std::all_of(modes.begin(), modes.end(), [&](int m) { return m >= 2 && m <= 9 && m == modes.first(); });
     if (sameAuto) {
         autoValue = modes.first();
         w.verify << t(u"\"auto\": %1 is what the mode file says now; that is taken for the firmware's automatic mode. If something had set it (another fan program), it may not be: check the driver's documentation"_s).arg(autoValue);
+    } else if (untold) {
+        w.verify << t(u"\"auto\": the driver doesn't say which mode it is on (its mode file can only be written): 2 is written, the kernel's first automatic value. Check the driver's documentation"_s);
     } else {
         QStringList now;
-        for (int m : modes) now << QString::number(m);
+        for (int m : modes) now << (m < 0 ? u"?"_s : QString::number(m));
         w.verify << t(u"\"auto\": the mode file says %1 now, not one automatic mode: 2 is written (the kernel's first automatic value). Check the driver's documentation, or read it with nothing else driving the fans"_s).arg(now.join(u", "_s));
     }
     w.automatic = u"\"mode\": { \"file\": "_s + q(modeFile) + u", \"manual\": 1, \"auto\": "_s + QString::number(autoValue) + u" }"_s;
@@ -141,11 +146,14 @@ std::optional<Way> pwmWay(const QString &dir, const QString &where, QStringList 
 }
 
 // asus-wmi's asus_custom_fan_curve (drivers/platform/x86/asus-wmi.c, v7.2)
-std::optional<Way> asusCurve(const QString &dir, const Tr &t)
+std::optional<Way> asusCurve(const QString &dir, const QString &where, QStringList *notes, const Tr &t)
 {
     Way w;
-    // (a per-fan mode file is pwm{n}_enable of fan n: 1, 2, ... without a gap)
-    for (int n : numbers(dir, u"pwm%1_auto_point1_pwm"_s)) if (n == w.fans.size() + 1 && exists(dir, u"pwm%1_enable"_s.arg(n))) w.fans << n;
+    // (a per-fan mode file is pwm{n}_enable of fan n)
+    for (int n : numbers(dir, u"pwm%1_auto_point1_pwm"_s)) {
+        if (n == w.fans.size() + 1 && exists(dir, u"pwm%1_enable"_s.arg(n))) w.fans << n;
+        else notes->append(t(u"%1: pwm%2 is left out (the fans must be pwm1, pwm2, ... without a gap)"_s).arg(where).arg(n));
+    }
     if (w.fans.isEmpty()) return std::nullopt;
     w.names = { u"CPU Fan"_s, u"GPU Fan"_s, u"Mid Fan"_s };
     w.speedFile = u"pwm%1_auto_point{p}_pwm"_s;
@@ -199,14 +207,21 @@ std::optional<Way> wayOf(const QString &dir, const QString &name, const QString 
     }
     static const QRegularExpression pwm(u"\\Apwm[1-9][0-9]?\\z"_s);
     if (!files.filter(pwm).isEmpty()) return pwmWay(dir, where, notes, t);
+    static const QRegularExpression notSwitch(u"(?<!_enable)\\z"_s);
+    if (files.filter(notSwitch).isEmpty()) {
+        notes->append(t(u"%1: has %2, which switches the fans, but no file that takes a speed"_s).arg(where, files.join(u", "_s)));
+        return std::nullopt;
+    }
     std::optional<Way> w;
-    if (name == u"asus_custom_fan_curve"_s) w = asusCurve(dir, t);
+    const qsizetype noted = notes->size();
+    if (name == u"asus_custom_fan_curve"_s) w = asusCurve(dir, where, notes, t);
     else if (name == u"lenovo_wmi_other"_s) w = lenovoTarget(dir, t);
     else if (name == u"alienware_wmi"_s) w = alienwareBoost(dir, t);
     if (w) {
         w->verify << t(u"This way of setting fans was written from the kernel's sources and hasn't been tried on a real laptop: stay with it, and watch the temperature and the RPM"_s);
         return w;
     }
+    if (notes->size() > noted) return std::nullopt;       // (said why already)
     notes->append(t(u"%1: has %2, but how this driver takes a speed isn't known here: no draft. If its documentation says it, the plugin can be written by hand (docs/PLUGINS.md)"_s)
                       .arg(where, (files.size() > 4 ? files.mid(0, 4) << u"..."_s : files).join(u", "_s)));
     return std::nullopt;
