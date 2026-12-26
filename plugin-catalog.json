@@ -1,73 +1,167 @@
 {
-    "version": 1,
-    "repository": "https://github.com/Solwind-app/Solwind-plugins.git",
-    "plugins": [
-        {
-            "id": "NBFC/nbfc",
-            "kind": "fan",
-            "description": "Fans through NBFC-Linux (nbfc set); its service and laptop configs",
-            "tested": "HP Victus 16-r0xxx; Acer Aspire E5-573G (its E5-575G config)",
-            "commit": "e6f828c07f31399592cd07e14749fe2ba0ed05aa",
-            "fits": { "programs": ["nbfc"] }
-        },
-        {
-            "id": "HP/hp-wmi-fan",
-            "kind": "fan",
-            "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, without NBFC (the C++ one reads only since the fan helper: solwind helper install HP/hp-wmi-fan writes)",
-            "tested": "HP Victus 16-r0xxx (8BBD, driver patched for the board)",
-            "commit": "cbb9db209877deaa807bdf784c4798634b75a958",
-            "fits": { "paths": ["/sys/devices/platform/hp-wmi/hwmon"], "vendors": ["HP"] }
-        },
-        {
-            "id": "MSI/msi-fan",
-            "kind": "fan",
-            "description": "MSI fans: speeds through msi-wmi-platform's fan curves where the kernel has them, else readings and max fan through msi-ec",
-            "commit": "cbb9db209877deaa807bdf784c4798634b75a958",
-            "fits": { "vendors": ["Micro-Star"] }
-        },
-        {
-            "id": "MSI/msi-ec-keyboard",
-            "kind": "keyboard",
-            "description": "MSI single-color keyboard light (msiacpi::kbd_backlight of the msi-ec module), brightness only",
-            "commit": "7378dbcd372b207d19afbf965af0fc9d9e5dfc15",
-            "fits": { "leds": [{ "name": "msiacpi::kbd_backlight" }] }
-        },
-        {
-            "id": "OpenRGB/openrgb",
-            "kind": "keyboard",
-            "description": "RGB keyboards the kernel doesn't expose (MSI's SteelSeries keyboards and others), through OpenRGB",
-            "commit": "d43fca552d8223af816bb2cd354553334f189284",
-            "fits": { "programs": ["openrgb"] }
-        },
-        {
-            "id": "HP/hp-wmi-keyboard",
-            "kind": "keyboard",
-            "description": "HP single-zone RGB keyboard light (hp::kbd_backlight of the hp-wmi-fan-and-backlight-control module), with effects",
-            "tested": "HP Victus 16-r0xxx",
-            "commit": "8615713a0bb762d3045b06768661e9e14a467560",
-            "fits": { "leds": [{ "name": "*::kbd_backlight", "driver": "hp-wmi" }] }
-        },
-        {
-            "id": "HP/hp-wmi-keyboard-json",
-            "kind": "keyboard",
-            "description": "HP/hp-wmi-keyboard as a JSON plugin: the same light and effects, nothing to build. Install one of the two (with both, the C++ one takes the light)",
-            "tested": "HP Victus 16-r0xxx",
-            "commit": "3639b5e9fcec66fcd959ef6cb80dc10caad1f3fe",
-            "fits": { "leds": [{ "name": "*::kbd_backlight", "driver": "hp-wmi" }] }
-        },
-        {
-            "id": "HP/hp-wmi-keyboard-zones",
-            "kind": "keyboard",
-            "description": "HP four-zone RGB keyboard light (one LED per zone, the same color on all)",
-            "commit": "8615713a0bb762d3045b06768661e9e14a467560",
-            "fits": { "leds": [{ "name": "*::kbd_zoned_backlight-*", "driver": "hp-wmi" }, { "name": "*::kbd_backlight_zone*", "driver": "hp-wmi" }] }
-        },
-        {
-            "id": "HP/hp-wmi-rgb-zones",
-            "kind": "keyboard",
-            "description": "HP four-zone keyboard color through rgb_zones (older copies of that module), color only",
-            "commit": "8615713a0bb762d3045b06768661e9e14a467560",
-            "fits": { "paths": ["/sys/devices/platform/hp-wmi/rgb_zones"] }
-        }
-    ]
+  "version": 1,
+  "serial": 1798319749,
+  "date": "2026-12-26",
+  "repository": "https://github.com/Solwind-app/Solwind-plugins.git",
+  "plugins": [
+    {
+      "id": "ASUS/asus-fan-curve",
+      "kind": "fan",
+      "description": "ASUS fans through the kernel's custom fan curves: every point of the curve at the same speed. Never tried on a real laptop: minPercent stays 100 until someone finds the lowest speed the fans run at",
+      "fits": {
+        "hwmon": [
+          "asus_custom_fan_curve"
+        ]
+      },
+      "sha256": "95e0c51040c80b835d34508e03cb72879f228d56a22d62537832147acbfd9d49",
+      "commit": "a376822453953e238b4ab2317fa0b4c3892528a0"
+    },
+    {
+      "id": "Alienware/alienware-fan-boost",
+      "kind": "fan",
+      "description": "Alienware / Dell G fans through the kernel's alienware-wmi driver: a boost added to the firmware's own speed. Never tried on a real laptop",
+      "fits": {
+        "hwmon": [
+          "alienware_wmi"
+        ]
+      },
+      "sha256": "dc33f2641405450585361b7bf36f7c5ddc45bd3275f7bc68c4a07aa39f0525f1",
+      "commit": "a376822453953e238b4ab2317fa0b4c3892528a0"
+    },
+    {
+      "id": "HP/hp-wmi-fan",
+      "kind": "fan",
+      "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, without NBFC",
+      "fits": {
+        "paths": [
+          "/sys/devices/platform/hp-wmi/hwmon"
+        ],
+        "vendors": [
+          "HP"
+        ]
+      },
+      "tested": "HP Victus 16-r0xxx (8BBD, driver patched for the board)",
+      "sha256": "a71b6da3c956ec89316b14799ba78fea87be067ba69e517c55946c5c7f79ce21",
+      "commit": "a376822453953e238b4ab2317fa0b4c3892528a0"
+    },
+    {
+      "id": "HP/hp-wmi-keyboard",
+      "kind": "keyboard",
+      "description": "HP single-zone RGB keyboard light (hp::kbd_backlight of the hp-wmi-fan-and-backlight-control module), with effects",
+      "fits": {
+        "leds": [
+          {
+            "name": "*::kbd_backlight",
+            "driver": "hp-wmi"
+          }
+        ]
+      },
+      "tested": "HP Victus 16-r0xxx",
+      "commit": "8b6a2eacc6294b4a7ad669769eae9d28d99a9a30"
+    },
+    {
+      "id": "HP/hp-wmi-keyboard-json",
+      "kind": "keyboard",
+      "description": "HP/hp-wmi-keyboard as a JSON plugin: the same light and effects, nothing to build. Install one of the two (with both, the C++ one takes the light)",
+      "fits": {
+        "leds": [
+          {
+            "name": "*::kbd_backlight",
+            "driver": "hp-wmi"
+          }
+        ]
+      },
+      "tested": "HP Victus 16-r0xxx",
+      "sha256": "c383ef50cfac925a0f22f70dd87c53b2ff7da51bef62fd10ac1cb6684482bd44",
+      "commit": "8b6a2eacc6294b4a7ad669769eae9d28d99a9a30"
+    },
+    {
+      "id": "HP/hp-wmi-keyboard-zones",
+      "kind": "keyboard",
+      "description": "HP four-zone RGB keyboard light (one LED per zone, the same color on all)",
+      "fits": {
+        "leds": [
+          {
+            "name": "*::kbd_zoned_backlight-*",
+            "driver": "hp-wmi"
+          },
+          {
+            "name": "*::kbd_backlight_zone*",
+            "driver": "hp-wmi"
+          }
+        ]
+      },
+      "commit": "8b6a2eacc6294b4a7ad669769eae9d28d99a9a30"
+    },
+    {
+      "id": "HP/hp-wmi-rgb-zones",
+      "kind": "keyboard",
+      "description": "HP four-zone keyboard color through rgb_zones (older copies of that module), color only",
+      "fits": {
+        "paths": [
+          "/sys/devices/platform/hp-wmi/rgb_zones"
+        ]
+      },
+      "commit": "8b6a2eacc6294b4a7ad669769eae9d28d99a9a30"
+    },
+    {
+      "id": "Lenovo/lenovo-wmi-fan",
+      "kind": "fan",
+      "description": "Lenovo Legion fans through the kernel's lenovo-wmi-other driver: a target in RPM. Never tried on a real laptop",
+      "fits": {
+        "hwmon": [
+          "lenovo_wmi_other"
+        ]
+      },
+      "sha256": "d3629827de1f08c1d1d6876c02386beb21ae6690e5fec57f0f3fb78c20c821b6",
+      "commit": "a376822453953e238b4ab2317fa0b4c3892528a0"
+    },
+    {
+      "id": "MSI/msi-ec-keyboard",
+      "kind": "keyboard",
+      "description": "MSI single-color keyboard light (msiacpi::kbd_backlight of the msi-ec module), brightness only",
+      "fits": {
+        "leds": [
+          {
+            "name": "msiacpi::kbd_backlight"
+          }
+        ]
+      },
+      "commit": "3639b5e9fcec66fcd959ef6cb80dc10caad1f3fe"
+    },
+    {
+      "id": "MSI/msi-fan",
+      "kind": "fan",
+      "description": "MSI fans: speeds through msi-wmi-platform's fan curves where the kernel has them, else readings and max fan through msi-ec",
+      "fits": {
+        "vendors": [
+          "Micro-Star"
+        ]
+      },
+      "commit": "4f5aa8f380132731f0f8336c6cb7b9c780c802fc"
+    },
+    {
+      "id": "NBFC/nbfc",
+      "kind": "fan",
+      "description": "Fans through NBFC-Linux (nbfc set); its service and laptop configs",
+      "fits": {
+        "programs": [
+          "nbfc"
+        ]
+      },
+      "tested": "HP Victus 16-r0xxx; Acer Aspire E5-573G (its E5-575G config)",
+      "commit": "4f5aa8f380132731f0f8336c6cb7b9c780c802fc"
+    },
+    {
+      "id": "OpenRGB/openrgb",
+      "kind": "keyboard",
+      "description": "RGB keyboards the kernel doesn't expose (MSI's SteelSeries keyboards and others), through OpenRGB",
+      "fits": {
+        "programs": [
+          "openrgb"
+        ]
+      },
+      "commit": "d43fca552d8223af816bb2cd354553334f189284"
+    }
+  ]
 }
