@@ -134,6 +134,7 @@ struct HelperServer::Lease {
     std::unique_ptr<FanDriver> drv;
     QList<int> pct;                // per fan, what is written: -1 automatic (100 at the hard limit)
     QList<int> asked;              // per fan, what the client asked (written again once the hard limit lets go)
+    bool handBack = false;         // an earlier lease's hand-back of these fans hasn't taken yet (tried each second)
     bool restore = false;          // the limit let go and the speeds asked aren't written yet (tried each second)
     QList<int> written;            // the pwm value written last per fan (-1: none)
     QString lastError;             // the last write's failure ("" = it worked)
@@ -387,8 +388,10 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     l->pct = QList<int>(n, -1);
     l->asked = QList<int>(n, -1);
     l->written = QList<int>(n, -1);
-    // (a hand-back of these fans still being tried would undo the new lease's speeds: the new lease hands back now)
-    std::erase_if(m_handBacks, [&](const std::unique_ptr<FanDriver> &b) { return b->dir() == drv->dir(); });
+    // A hand-back of these fans still being tried: once more now, and if it fails again it goes on under this lease (tick).
+    // Not beside it: it would undo the lease's speeds. Not dropped: a client whose fans are on Auto writes nothing
+    retryHandBacks();
+    l->handBack = std::erase_if(m_handBacks, [&](const std::unique_ptr<FanDriver> &b) { return b->dir() == drv->dir(); }) > 0;
     l->drv = std::move(drv);
     l->lastPing = now();
     m_lease = std::move(l);
@@ -467,6 +470,7 @@ QString HelperServer::apply()
     const QList<int> run = d.runsAt(l.pct);
     for (int i = 0; i < run.size(); ++i) l.written[i] = error.isEmpty() && run[i] >= 0 ? d.valueOf(i, run[i]).value_or(-1) : -1;
     if (!error.isEmpty()) log(u"writing %1 failed: %2"_s.arg(l.plugin, error));
+    else l.handBack = false;                              // (every fan is where this lease wants it, the automatic ones too)
     l.lastError = error;
     return error;
 }
@@ -604,6 +608,10 @@ void HelperServer::tick()
         if (!sessionOpen(m_lease->client->uid)) { endLease(u"its user logged out"_s); return; }
         hotRule();
         if (!m_lease) return;
+        if (m_lease->handBack && handBackAll(*m_lease->drv)) {
+            log(u"the fans of %1 are back to automatic now"_s.arg(m_lease->plugin));
+            m_lease->handBack = false;
+        }
     }
     if (m_lease->dirty && at - m_lease->lastApply >= helper::applyEveryMs) apply();
 }

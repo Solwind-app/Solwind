@@ -756,6 +756,32 @@ private slots:
         advance(1100);                                          // (a retry left running would put it on auto now)
         QCOMPARE(file(u"pwm1_enable"_s), 1);
     }
+    // The hand-back still fails when the next lease comes: it goes on under that lease, until it took or the lease wrote
+    // a speed of its own (a client whose fans are on Auto writes nothing)
+    void handBackRetriedUnderANewLease()
+    {
+        for (const bool speed : { false, true }) {
+            world();
+            auto c = holder();
+            QVERIFY(c);
+            QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+            const QString mode = hw + u"/pwm1_enable"_s;
+            QFile::setPermissions(mode, QFile::ReadOwner);
+            QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+            QCOMPARE(code(claimBy(*c)), u"ok"_s);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner);
+            if (speed) QCOMPARE(code(setFan(*c, 0, 70)), u"ok"_s);
+            advance(1100);
+            QVERIFY(h->hasLease());
+            QCOMPARE(file(u"pwm1_enable"_s), speed ? 1 : 2);
+            if (speed) continue;
+            // (over: the lease's speeds are its own again)
+            QCOMPARE(code(setFan(*c, 0, 70)), u"ok"_s);
+            advance(3000);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+        }
+    }
     // At the hard limit a 100 % that fails is written again each second
     void hotWriteRetried()
     {
