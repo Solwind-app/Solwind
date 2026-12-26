@@ -27,13 +27,17 @@ struct Reader {
     void take()
     {
         p.waitForReadyRead(20);
-        while (p.canReadLine()) lines << QJsonDocument::fromJson(p.readLine()).object();
+        while (p.canReadLine()) {
+            lines << QJsonDocument::fromJson(p.readLine()).object();
+            if (!lines.last().contains(u"connected"_s)) continue;
+            for (auto it = lines.last().constBegin(); it != lines.last().constEnd(); ++it) merged.insert(it.key(), it.value());
+        }
     }
+    QJsonObject merged;           // the state: every line's objects over the earlier ones
     QJsonObject state()
     {
         take();
-        for (auto it = lines.crbegin(); it != lines.crend(); ++it) if (it->contains(u"connected"_s)) return *it;
-        return {};
+        return merged;
     }
     QJsonObject answer(const QJsonValue &id)
     {
@@ -187,6 +191,8 @@ private slots:
         Reader r;
         r.start(w->english());
         QTRY_VERIFY(!r.state().isEmpty());
+        QCOMPARE(r.lines.size(), 1);
+        QCOMPARE(r.state().keys(), (QStringList{ u"connected"_s, u"daemon"_s, u"fans"_s, u"keyboard"_s, u"sensors"_s }));
         QCOMPARE(r.state().value(u"connected"_s), QJsonValue(false));
         QCOMPARE(r.state().value(u"fans"_s)[u"WriteBlocked"_s][u"code"_s].toString(), u"not-running"_s);
         QCOMPARE(r.state().value(u"fans"_s)[u"Fans"_s].toArray().size(), 0);
@@ -212,6 +218,7 @@ private slots:
             before = o.value(u"fans"_s)[u"Fans"_s][0][u"setting"_s][u"mode"_s].toInt() == 1;
         }
         QVERIFY(before);
+        QVERIFY(!r.lines.first().contains(u"keyboard"_s));           // (a line has what changed)
         QTRY_COMPARE_WITH_TIMEOUT(w->read(w->hw + u"/pwm1"_s), QByteArray("255"), 8000);
         // Refused, and lines that are no call
         r.say("{\"call\": \"fans.ChangeFan\", \"args\": [\"#9\", {\"mode\": 0}], \"id\": 8}");

@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <fcntl.h>
 #include <unistd.h>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -28,10 +29,9 @@ public:
         m_gather.setSingleShot(true);
         m_gather.setInterval(gatherMs);
         connect(&m_gather, &QTimer::timeout, this, &Watcher::writeState);
-        const auto changed = [this] { if (m_client.link() != SolwindClient::Link::Looking && !m_gather.isActive()) m_gather.start(); };
-        connect(&m_client, &SolwindClient::linkChanged, this, changed);
-        connect(&m_client, &SolwindClient::changed, this, [this, changed](const QString &o) { if (m_names.contains(o)) changed(); });
-        if (m_names.contains(u"history"_s)) connect(&m_client, &SolwindClient::historyChanged, this, changed);
+        connect(&m_client, &SolwindClient::linkChanged, this, [this] { for (const QString &n : m_names) changed(n); });
+        connect(&m_client, &SolwindClient::changed, this, &Watcher::changed);
+        connect(&m_client, &SolwindClient::historyChanged, this, [this] { changed(u"history"_s); });
         connect(&m_in, &QSocketNotifier::activated, this, &Watcher::read);
         // (the reading end closed: an error condition, also while there is nothing to write)
         connect(&m_out, &QSocketNotifier::activated, this, [] { QCoreApplication::exit(0); });
@@ -46,11 +46,18 @@ private:
         if (std::fwrite(b.constData(), 1, size_t(b.size()), stdout) != size_t(b.size()) || std::fflush(stdout) != 0)
             QCoreApplication::exit(0);
     }
+    void changed(const QString &name)
+    {
+        if (!m_names.contains(name)) return;
+        m_changed.insert(name);
+        // (nothing before it is known whether solwindd runs: the first line would say it doesn't)
+        if (m_client.link() != SolwindClient::Link::Looking && !m_gather.isActive()) m_gather.start();
+    }
     void writeState()
     {
         m_gather.stop();
         QJsonObject o{ { u"connected"_s, m_client.connected() } };
-        for (const QString &n : m_names)
+        for (const QString &n : std::exchange(m_changed, {}))
             o.insert(n, n == u"history"_s ? QJsonValue(QJsonArray::fromVariantList(m_client.history()))
                                           : QJsonValue(QJsonObject::fromVariantMap(m_client.state(n))));
         write(o);
@@ -92,6 +99,7 @@ private:
     }
 
     const QStringList m_names;
+    QSet<QString> m_changed;                              // since the last line
     SolwindClient m_client;
     QTimer m_gather;
     QSocketNotifier m_in, m_out;
