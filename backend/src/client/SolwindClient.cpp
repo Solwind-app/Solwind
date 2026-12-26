@@ -29,6 +29,18 @@ QString SolwindClient::notRunningText()
                                                     : u"Solwind isn't running (to start it: solwind start)"_s;
 }
 
+namespace {
+QString oldText()
+{
+    return QLocale().language() == QLocale::Turkish ? u"Solwind güncellendi ama eskisi hâlâ çalışıyor (yenisi için: solwind restart)"_s
+                                                    : u"Solwind was updated, but the old one still runs (to start the new one: solwind restart)"_s;
+}
+QVariantMap blocked(const QString &code, const QString &reason, const QString &command)
+{
+    return { { u"code"_s, code }, { u"reason"_s, reason }, { u"command"_s, command }, { u"action"_s, QString() } };
+}
+} // namespace
+
 SolwindClient::SolwindClient(QObject *parent)
     : QObject(parent), m_bus(QDBusConnection::sessionBus()),
       m_watcher(solwindapi::service, m_bus, QDBusServiceWatcher::WatchForRegistration | QDBusServiceWatcher::WatchForUnregistration)
@@ -65,8 +77,8 @@ void SolwindClient::setEmpty()
     for (const auto &o : solwindapi::objects()) {
         QVariantMap e = o.empty();
         if (e.contains(u"WriteBlocked"_s))
-            e.insert(u"WriteBlocked"_s, QVariantMap{ { u"code"_s, u"not-running"_s }, { u"reason"_s, notRunningText() },
-                                                     { u"command"_s, u"solwind start"_s }, { u"action"_s, QString() } });
+            e.insert(u"WriteBlocked"_s, blocked(u"not-running"_s, notRunningText(), u"solwind start"_s));
+        if (e.contains(u"BoostBlocked"_s)) e.insert(u"BoostBlocked"_s, notRunningText());
         m_state.insert(o.name, e);
     }
 }
@@ -88,7 +100,11 @@ void SolwindClient::readAll()
                 m_retry.start();
                 return;
             }
-            take(o, a.values.value(0).toMap());
+            QVariantMap v = a.values.value(0).toMap();
+            // (a solwindd from before an update, still running, doesn't say this for every object)
+            if (m_state.value(o.name).contains(u"WriteBlocked"_s) && !v.contains(u"WriteBlocked"_s))
+                v.insert(u"WriteBlocked"_s, blocked(u"old-solwindd"_s, oldText(), u"solwind restart"_s));
+            take(o, v);
             if (--*left > 0) return;
             for (const QString &t : std::as_const(m_topics)) send(u"daemon"_s, u"Watch"_s, { t });
             loadHistory();

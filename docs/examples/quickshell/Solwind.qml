@@ -49,7 +49,7 @@ Singleton {
                                                                                                         : "Connecting to Solwind..."
         const blocked = { code: code || "starting", reason: reason, command: "", action: "" }
         return { connected: false, daemon: {}, sensors: { Readings: [] }, history: [],
-                 fans: { Fans: [], Profiles: [], ActiveProfile: "", WriteBlocked: blocked }, keyboard: { WriteBlocked: blocked } }
+                 fans: { Fans: [], Profiles: [], ActiveProfile: "", WriteBlocked: blocked, BoostBlocked: reason }, keyboard: { WriteBlocked: blocked } }
     }
     function answer(a) {
         const w = waiting[a.answer]

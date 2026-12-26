@@ -49,6 +49,42 @@ struct Reader {
 };
 } // namespace
 
+// solwindd 1.1.0 as a client sees it: an object that hasn't the properties added since
+class OldObject : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "solwind.Keyboard")
+    Q_PROPERTY(bool Available READ yes)
+public:
+    bool yes() const { return true; }
+};
+class OldFans : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "solwind.Fans")
+    Q_PROPERTY(bool Running READ yes)
+public:
+    bool yes() const { return true; }
+public slots:
+    QVariantList History() const { return {}; }
+};
+class OldDaemon : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "solwind.Daemon")
+    Q_PROPERTY(int ApiVersion READ two)
+public:
+    int two() const { return 2; }
+};
+class OldSensors : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "solwind.Sensors")
+    Q_PROPERTY(bool HasGpu READ no)
+public:
+    bool no() const { return false; }
+};
+
 class TstClient : public QObject
 {
     Q_OBJECT
@@ -185,6 +221,34 @@ private slots:
         w->quit(*p);
     }
 
+    // Solwind was updated and the old solwindd still runs: what it doesn't say yet isn't "not running"
+    void olderSolwindd()
+    {
+        QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"old"_s);
+        OldDaemon d;
+        OldFans f;
+        OldSensors s;
+        OldObject k;
+        QVERIFY(bus.registerObject(u"/solwind"_s, &d, QDBusConnection::ExportAllProperties));
+        QVERIFY(bus.registerObject(u"/solwind/Fans"_s, &f, QDBusConnection::ExportAllProperties | QDBusConnection::ExportAllSlots));
+        QVERIFY(bus.registerObject(u"/solwind/Sensors"_s, &s, QDBusConnection::ExportAllProperties));
+        QVERIFY(bus.registerObject(u"/solwind/Keyboard"_s, &k, QDBusConnection::ExportAllProperties));
+        QVERIFY(bus.registerService(solwindapi::service));
+        SolwindClient c;
+        c.start();
+        QTRY_VERIFY(c.connected());
+        QCOMPARE(c.state(u"daemon"_s).value(u"ApiVersion"_s).toInt(), 2);
+        QCOMPARE(c.state(u"keyboard"_s).value(u"Available"_s).toBool(), true);
+        const QVariantMap b = c.state(u"keyboard"_s).value(u"WriteBlocked"_s).toMap();
+        QCOMPARE(b.value(u"code"_s).toString(), u"old-solwindd"_s);
+        QCOMPARE(b.value(u"command"_s).toString(), u"solwind restart"_s);
+        QVERIFY(!b.value(u"reason"_s).toString().isEmpty());
+        QVERIFY(bus.unregisterService(solwindapi::service));
+        QTRY_VERIFY(!c.connected());
+        QCOMPARE(c.state(u"keyboard"_s).value(u"WriteBlocked"_s).toMap().value(u"code"_s).toString(), u"not-running"_s);
+        QDBusConnection::disconnectFromBus(u"old"_s);
+    }
+
     // ---------- solwindd --watch: the same for programs without D-Bus, JSON lines both ways ----------
     void watchLines()
     {
@@ -196,6 +260,7 @@ private slots:
         QCOMPARE(r.state().value(u"connected"_s), QJsonValue(false));
         QCOMPARE(r.state().value(u"fans"_s)[u"WriteBlocked"_s][u"code"_s].toString(), u"not-running"_s);
         QCOMPARE(r.state().value(u"fans"_s)[u"Fans"_s].toArray().size(), 0);
+        QVERIFY(!r.state().value(u"fans"_s)[u"BoostBlocked"_s].toString().isEmpty());
         QVERIFY(r.state().value(u"fans"_s)[u"Temp"_s].isNull());      // (JSON has no NaN)
         r.say("{\"call\": \"fans.SetBoost\", \"args\": [5], \"id\": \"early\"}");
         QTRY_VERIFY(!r.answer(u"early"_s).isEmpty());
