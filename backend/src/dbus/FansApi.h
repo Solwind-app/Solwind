@@ -34,7 +34,7 @@ class FansApi : public QObject, protected QDBusContext
     // (API 2) Why it can't write now and what fixes it: code, reason, command, action (docs/DBUS.md)
     Q_PROPERTY(QVariantMap WriteBlocked READ writeBlocked)
     Q_PROPERTY(double Temp READ temp)                        // NBFC's temperature (°C, NaN while it isn't running)
-    // [{ id, name, temp, auto, critical, current, target (%), rpm (NaN unless the driver's fans match NBFC's), follows,
+    // [{ id, name, temp, auto, critical, current, target (%), rpm (NaN: none known), follows,
     //    linked; (API 3) state: what Solwind does with it now (auto | fixed | curve | boost | safety | linked), setting:
     //    what it runs by (as Global / FanSettings, whichever rules it; {} before Restored), followsTemp: the
     //    temperature its curve looks at (NaN: none), min: the lowest % the driver gets }]

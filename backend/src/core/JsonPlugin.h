@@ -107,6 +107,9 @@ public:
     // speed (Fans.Fans "linked"; as of the last read)
     bool linked(int fan) const { return m_linked.value(fan, false); }
     int minPercent(int fan) const { return m_lowest.value(fan); }   // no lower speed is written (Fans.Fans "min")
+    // Where the fan's RPM is: the driver's hwmon name and its fan<N>_input there ("": the plugin names none)
+    QString hwmonName() const { return m_spec.hwmonName; }
+    QString rpmFile(int fan) const { return m_spec.fans.value(fan).rpm; }
 
     QString id() const override { return m_id; }
     Trust trust() const override;

@@ -88,9 +88,15 @@ void SensorParser::parse(const QString &txt, qint64 nowMs)
     double cpuUsage = NaN, nvUsage = NaN;
     QString fanDrv;
     QList<double> fanRpm;                          // a JS array with holes: unset entries are NaN
+    for (DriverFans &d : fanDrivers) d.rpm.clear();
     for (const QString &line : txt.split(u'\n')) {
         const QStringList p = line.split(u'|');
         if (p[0] == u"fan"_s && p.size() == 4) {
+            if (const double v = js::parseInt(p[3]); std::isfinite(v)) {
+                DriverFans &d = fanDrivers[p[1]];
+                if (const QString file = u"fan%1_input"_s.arg(p[2]); !d.rpm.contains(file)) d.rpm.insert(file, v);
+                d.works = d.works || v > 0;
+            }
             if (fanDrv.isEmpty()) fanDrv = p[1];   // the first fan driver (hp, thinkpad, dell_smm, ...)
             if (p[1] == fanDrv) {
                 const double idx = js::parseInt(p[2]) - 1;
@@ -174,6 +180,7 @@ void SensorParser::deactivate()
     for (Reading &r : readings) { r.value = NaN; r.usage = NaN; }
     lastCpuTotal = lastCpuIdle = 0;                // the next round has nothing to compare with
     rpms.clear();
+    for (DriverFans &d : fanDrivers) d.rpm.clear();
 }
 
 bool SensorParser::nextRoundReadsGpu(bool fast, qint64 nowMs)
@@ -202,6 +209,11 @@ bool SensorParser::hasGpu() const
 double SensorParser::rpm(int i, int nbfcFans) const
 {
     return rpmWorks && rpms.size() == nbfcFans && i >= 0 && i < rpms.size() ? rpms[i] : NaN;
+}
+double SensorParser::rpm(const QString &driver, const QString &file) const
+{
+    const auto it = fanDrivers.constFind(driver);
+    return it != fanDrivers.cend() && it->works ? it->rpm.value(file, NaN) : NaN;
 }
 
 // ---------- the service ----------
@@ -238,7 +250,8 @@ Sensors::Sensors(const Paths &paths, QObject *parent) : QObject(parent)
         if (generation != m_generation) { poll(); return; }
         const SensorParser before = m_p;
         m_p.parse(txt, now());
-        if (!(m_p.readings == before.readings) || m_p.rpms.size() != before.rpms.size() || m_p.rpmWorks != before.rpmWorks
+        if (!(m_p.readings == before.readings) || m_p.fanDrivers != before.fanDrivers
+            || m_p.rpms.size() != before.rpms.size() || m_p.rpmWorks != before.rpmWorks
             || !std::equal(m_p.rpms.begin(), m_p.rpms.end(), before.rpms.begin(), same))
             emit changed();
     });

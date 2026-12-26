@@ -104,6 +104,26 @@ private slots:
         QVERIFY(!w->nameOwned());
     }
 
+    // A fan's rpm is the one its plugin names, also when another driver with as many fans is read before it
+    void rpmOfThePluginsOwnFiles()
+    {
+        w->hwmon(2, "acpi_fan", {}, { { 1, "1111\n" }, { 2, "1112\n" } });
+        w->writeAt(w->hw + u"/fan1_input"_s, "3000\n");
+        w->writeAt(w->hw + u"/fan2_input"_s, "3100\n");
+        const QString file = w->pluginPath + u"/Test/jfan.plugin.json"_s;
+        QByteArray json = w->read(file);
+        json.replace("\"pwm\": \"pwm1\"}", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"}").replace("\"pwm\": \"pwm2\"}", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\"}");
+        w->writeAt(file, json);
+        SolwindClient c;
+        c.start();
+        auto p = w->solwindd();
+        QTRY_VERIFY_WITH_TIMEOUT(c.connected(), 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(std::isfinite(fan(c, 0).value(u"rpm"_s).toDouble()), 8000);
+        QCOMPARE(fan(c, 0).value(u"rpm"_s).toDouble(), 3000.0);
+        QCOMPARE(fan(c, 1).value(u"rpm"_s).toDouble(), 3100.0);
+        w->quit(*p);
+    }
+
     // Before solwindd: every property is there and empty, and the reason nothing can be changed is that it doesn't run
     void withoutSolwindd()
     {

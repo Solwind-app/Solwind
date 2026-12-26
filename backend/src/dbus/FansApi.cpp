@@ -156,10 +156,14 @@ VariantMapList FansApi::fans() const
     for (int i = 0; i < fans.size(); ++i) {
         const FanPlugin::Fan &f = fans[i];
         const bool linked = json && json->linked(i);
+        // The file the plugin names; one that names none: the first fan driver's, if it has as many fans
+        const QString rpmFile = json ? json->rpmFile(i) : QString();
+        const double rpm = rpmFile.isEmpty() ? m_sensors.state().rpm(i, int(fans.size()))
+                                             : m_sensors.state().rpm(json->hwmonName(), rpmFile);
         const auto doing = m_control.doing(i);
         out.append({ { u"id"_s, m_control.fanId(i) }, { u"name"_s, f.name }, { u"temp"_s, f.temp }, { u"auto"_s, f.autoControl },
                      { u"critical"_s, f.critical }, { u"current"_s, f.current }, { u"target"_s, f.target },
-                     { u"rpm"_s, m_sensors.state().rpm(i, int(fans.size())) },
+                     { u"rpm"_s, rpm },
                      { u"follows"_s, m_control.follows(i) }, { u"linked"_s, linked },
                      { u"state"_s, linked && doing == FanController::Doing::Auto ? u"linked"_s : word(doing) },
                      { u"setting"_s, m_state.restored() && i < m_state.fanSt().size() ? stMap(m_state.settingOf(i)) : QVariantMap() },

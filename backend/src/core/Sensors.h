@@ -3,6 +3,7 @@
 #include "Paths.h"
 #include "SensorReader.h"
 
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -47,9 +48,19 @@ public:
     bool hasGpu() const;
     // NBFC's fan i next to the first fan driver's fan i; only when the counts match
     double rpm(int i, int nbfcFans) const;
+    // The fan speed in this driver's file (fan<N>_input), for a fan plugin that names both. NaN: not read, or the driver
+    // never reported one above 0 (some always say 0)
+    double rpm(const QString &driver, const QString &file) const;
 
     HwNames hw;
     QList<Reading> readings;
+    // Every driver's fan speeds of the last round, by hwmon name and file (of two drivers with one name: the first's)
+    struct DriverFans {
+        QHash<QString, double> rpm;
+        bool works = false;                           // it has reported one above 0
+        bool operator==(const DriverFans &) const = default;
+    };
+    QHash<QString, DriverFans> fanDrivers;
     QList<double> rpms;
     bool rpmWorks = false;
     // nvidia-smi back-off

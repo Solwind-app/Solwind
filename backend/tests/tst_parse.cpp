@@ -151,6 +151,11 @@ private slots:
         QVERIFY(p.rpmWorks);
         QCOMPARE(p.rpm(1, 2), 3400.0);
         QVERIFY(std::isnan(p.rpm(1, 3)));                     // NBFC has another number of fans
+        // A plugin that names its driver and file gets that driver's, whichever is first
+        QCOMPARE(p.rpm(u"other"_s, u"fan1_input"_s), 999.0);
+        QCOMPARE(p.rpm(u"hp"_s, u"fan2_input"_s), 3400.0);
+        QVERIFY(std::isnan(p.rpm(u"other"_s, u"fan2_input"_s)));
+        QVERIFY(std::isnan(p.rpm(u"none"_s, u"fan1_input"_s)));
         // Usage: the CPU's from what /proc/stat's counters did since the round before, the GPU's as nvidia-smi says
         QVERIFY(std::isnan(p.readings[0].usage));
         p.parse(u"usage|cpu|1000|800\nnvidia||50000\nusage|gpu|13\n"_s, 1500);
@@ -249,6 +254,11 @@ private slots:
         QVERIFY(std::isnan(p.cpu()));
         QVERIFY(p.rpms.isEmpty());
         QVERIFY(p.rpmWorks);                                  // stays known
+        QVERIFY(std::isnan(p.rpm(u"hp"_s, u"fan1_input"_s)));
+        // A driver that has only ever said 0 isn't believed; one that has turned is, also at 0
+        p.parse(u"fan|hp|1|0\nfan|still|1|0\n"_s, 0);
+        QCOMPARE(p.rpm(u"hp"_s, u"fan1_input"_s), 0.0);
+        QVERIFY(std::isnan(p.rpm(u"still"_s, u"fan1_input"_s)));
     }
 };
 
