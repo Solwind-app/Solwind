@@ -783,6 +783,35 @@ private slots:
             QCOMPARE(file(u"pwm1_enable"_s), 1);
         }
     }
+    // A curve plugin whose fans have a mode file each: a hand-back that got only as far as "automatic" (the factory curve
+    // didn't come back) isn't taken for done because the next lease writes another fan's speed
+    void handBackOfACurveUnderANewLease()
+    {
+        world();
+        for (int n = 1; n <= 2; ++n) {
+            put(hw + u"/pwm%1_enable"_s.arg(n), "2");
+            for (int k = 1; k <= 2; ++k) put(hw + u"/pwm%1_auto_point%2_pwm"_s.arg(n).arg(k), "20");
+        }
+        plugin(R"({ "solwind": 1, "id": "HP/hp-wmi-fan", "kind": "fan", "version": "1", "fan": { "trust": "writeTested",
+            "testedBoards": ["8BBD"], "hwmon": { "name": "hp" }, "mode": { "file": "pwm{n}_enable", "manual": 1, "auto": 2, "reset": 3 },
+            "fans": [ { "name": "CPU Fan", "pwm": "pwm1_auto_point{p}_pwm" }, { "name": "GPU Fan", "pwm": "pwm2_auto_point{p}_pwm" } ],
+            "minPercent": 42 } })");
+        const auto speed = [](Client &c, int fan, int pct) { return setFan(c, fan, pct, u"pwm%1_auto_point{p}_pwm"_s.arg(fan + 1)); };
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(speed(*c, 1, 60)), u"ok"_s);
+        const QString mode = hw + u"/pwm2_enable"_s;
+        QFile::setPermissions(mode, QFile::ReadOwner);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner);
+        put(mode, "2");                                        // (the last write of the three took: "automatic")
+        QFile::setPermissions(mode, QFile::ReadOwner);
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner);
+        QCOMPARE(code(speed(*c, 0, 70)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(file(u"pwm2_enable"_s), 3);                   // (the whole way back: reset is what it ends with)
+    }
     // It sleeps until something is due, and forever while nobody is connected and nothing is left to hand back
     void sleepsUntilSomethingIsDue()
     {
@@ -837,6 +866,38 @@ private slots:
         QCOMPARE(file(u"pwm1"_s), 153);
         QTRY_COMPARE_WITH_TIMEOUT(file(u"pwm1"_s), 179, 1500);
         QVERIFY(h->hasLease());
+    }
+    // Requests of anyone (hello and status need no permission) don't put the lease's own work off: the waiting speed, the
+    // temperature limit and the end of the lease come at their time while another connection never stops asking
+    void requestsDontPutTheTimerOff()
+    {
+        world();
+        QElapsedTimer real;
+        real.start();
+        int speedup = 1;
+        h->now = [&] { return real.elapsed() * speedup; };
+        auto c = holder();
+        QVERIFY(c);
+        Client other;
+        QVERIFY(other.open(sock));
+        QVERIFY(other.hello().value(u"ok"_s).toBool());
+        const auto asking = [&](int ms, const std::function<bool()> &until) {
+            for (QElapsedTimer e; !until();) {
+                if (!e.isValid()) e.start();
+                if (e.elapsed() > ms) return false;
+                other.call({ { u"op"_s, u"status"_s } });
+            }
+            return true;
+        };
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        QCOMPARE(code(setFan(*c, 0, 70)), u"ok"_s);
+        QVERIFY(asking(1500, [&] { return file(u"pwm1"_s) == 179; }));
+        temp(96);
+        QVERIFY(asking(1500, [&] { return file(u"pwm1"_s) == 255; }));
+        temp(50);
+        speedup = 20;                                           // (15 s without a ping, in a second or so)
+        QVERIFY(asking(3000, [&] { return !h->hasLease(); }));
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
     }
     // At the hard limit a 100 % that fails is written again each second
     void hotWriteRetried()

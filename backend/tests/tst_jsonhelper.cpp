@@ -222,6 +222,29 @@ private slots:
             QCOMPARE(file(u"pwm1_enable"_s), 2);
         }
     }
+    // The lease ended (not allowed any more) and the helper's hand-back fails: quitting says that a fan is still on manual
+    void quitWhileTheHelpersHandBackFails()
+    {
+        world();
+        load();
+        QVERIFY(settle([&] { return !p->readOnly(); }));
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->setPercent(0, 60, dn); }), QString());
+        const QString mode = hw + u"/pwm1_enable"_s;
+        QFile::setPermissions(mode, QFile::ReadOwner);
+        put(root() + u"/etc/helper.conf"_s, "{\"allow\": []}");
+        t += 1000;
+        h->tick();
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        p->setFast(true);
+        QVERIFY(settle([&] { return p->readOnly(); }) || (QTest::qWait(3500), p->readOnly()));
+        QVERIFY(!wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }).isEmpty());
+        QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner);
+        t += 1000;
+        h->tick();
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }), QString());
+    }
     // WriteBlocked through the fan helper: the code and the command a client offers
     void writeBlockedThroughTheHelper()
     {

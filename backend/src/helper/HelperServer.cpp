@@ -382,9 +382,14 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     l->asked = QList<int>(n, -1);
     l->written = QList<int>(n, -1);
     // A hand-back of these fans still being tried: once more now, and if it fails again it goes on under this lease (tick).
-    // Not beside it: it would undo the lease's speeds. Not dropped: a client whose fans are on Auto writes nothing
-    retryHandBacks();
-    l->handBack = std::erase_if(m_handBacks, [&](const std::unique_ptr<FanDriver> &b) { return b->dir() == drv->dir(); }) > 0;
+    // Not beside it: it would undo the lease's speeds. Not dropped: a client whose fans are on Auto writes nothing. (One
+    // of another plugin with mode files this one doesn't have stays: the client writes its speeds again after it)
+    const QStringList files = drv->modeFiles();
+    const auto ours = [&](const std::unique_ptr<FanDriver> &b) {
+        const QStringList theirs = b->modeFiles();
+        return b->dir() == drv->dir() && std::all_of(theirs.begin(), theirs.end(), [&](const QString &f) { return files.contains(f); });
+    };
+    if (std::erase_if(m_handBacks, ours) > 0) l->handBack = !handBackAll(*drv);
     l->drv = std::move(drv);
     l->lastPing = now();
     m_lease = std::move(l);
@@ -591,10 +596,13 @@ std::optional<qint64> HelperServer::dueIn() const
 
 void HelperServer::schedule()
 {
-    const auto in = dueIn();
+    const auto due = dueIn();
+    if (!due) { m_timer.stop(); return; }
     // (a timer can end a moment before its time by now(): then again shortly, never in a busy loop)
-    if (in) m_timer.start(int(std::clamp<qint64>(*in, 20, helper::idleMs)));
-    else m_timer.stop();
+    const int in = int(std::clamp<qint64>(*due, 20, helper::idleMs));
+    // Only ever brought forward: started again at each request, one that never stops asking (anyone may) would keep
+    // putting off the end of the lease and the temperature limit. Too early, tick() finds nothing and it starts again
+    if (!m_timer.isActive() || in < m_timer.remainingTime()) m_timer.start(in);
 }
 
 void HelperServer::tick()

@@ -260,13 +260,14 @@ bool FanDriver::provesAutomatic(std::optional<qint64> value) const
     return value == m_spec.autoValue && m_spec.speed != Speed::Curve;
 }
 
-QStringList FanDriver::handBack() const
+QStringList FanDriver::handBack()
 {
     QStringList failed;
     for (const QString &f : modeFiles()) {
         QString why;
         if (!provesAutomatic(sysfs::readInt(m_dir + u'/' + f)) && !putAutomatic(f, &why)) failed << f + u": "_s + why;
     }
+    m_failed = !failed.isEmpty();
     return failed;
 }
 

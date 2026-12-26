@@ -407,14 +407,19 @@ void JsonFan::setAuto(int fan, Done done)
 void JsonFan::releaseAll(Done done)
 {
     if (!m_helperSha.isEmpty()) {
-        // Without the lease there is nothing to give back: the helper did it when the lease ended, or there never was one
-        if (!m_helper || !m_helper->held()) { finish(done, QString()); return; }
+        // Without the lease there is nothing to give back: the helper did it when the lease ended, or there never was one.
+        // Only a fan found on manual after a speed of ours is said ("busy": it is another client's by now)
+        if (!m_helper || !m_helper->held()) {
+            const bool left = m_speedAt && m_helperCode != u"busy"_s && m_drv.sameDriver() && m_drv.modes().contains(Mode::Manual);
+            finish(done, left ? blockedReason() : QString());
+            return;
+        }
         // (quitting: the lease ends after it, which hands everything back too)
         helperChange(-1, -1, done);
         return;
     }
     // Files that can't be written are no failure while no fan has a speed: Solwind never wrote one
-    bool held = false;
+    bool held = m_drv.unsure();
     for (int i = 0; i < m_pct.size(); ++i) held = held || m_pct[i] >= 0 || manual(i);
     change([&] { m_pct.fill(-1); }, held ? done : [done](bool, const QString &) { if (done) done(true, QString()); });
 }

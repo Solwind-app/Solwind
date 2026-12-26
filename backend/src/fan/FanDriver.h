@@ -64,7 +64,9 @@ public:
     Problem apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error);
     // Every fan that isn't automatic goes there. What failed, "<file>: <the system's message>"; empty: all are.
     // (The message can be empty: a curve's factory points didn't come back, but every write that was left worked)
-    QStringList handBack() const;
+    QStringList handBack();
+    // The last apply() or handBack() didn't go through: a fan may still run at a speed, whatever its mode file says
+    bool unsure() const { return m_failed; }
     // Every mode file on manual, or that doesn't prove it isn't, goes to automatic (a hand-back for fans nothing
     // watches: after a crash "not known" must not be taken for "automatic")
     struct LeftManual { QStringList done, failed; };       // the files; "<file>: <the system's message>"
@@ -88,5 +90,5 @@ private:
     JsonFanSpec m_spec;
     Paths m_paths;
     QString m_dir;
-    bool m_failed = false;                 // the last apply() didn't go through: a fan may not be where its file says
+    bool m_failed = false;                 // (unsure())
 };

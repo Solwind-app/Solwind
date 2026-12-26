@@ -405,6 +405,23 @@ private slots:
         QVERIFY(!wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }).isEmpty());
         QCOMPARE(file(u"pwm1_enable"_s), 1);
     }
+    // A driver that never tells its mode (the file can only be written): a switch to manual whose speed failed, and whose
+    // way back failed too, is a fan Solwind may have left on manual, also when no speed is kept for it
+    void releaseAfterAFailedWriteOfAnUntoldMode()
+    {
+        world();
+        const QString mode = hw + u"/pwm1_enable"_s;
+        load(sharedFan, u"Test/shared"_s);
+        // (the write opens it, so "manual" gets through; then neither the speed nor the way back does)
+        QVERIFY(QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner | QFile::WriteOwner));
+        QVERIFY(QFile::setPermissions(mode, QFile::WriteOwner));
+        static_cast<JsonFan *>(p.get())->readNow();
+        QFile::remove(hw + u"/pwm2"_s);
+        QVERIFY(QDir().mkpath(hw + u"/pwm2"_s));                  // (there, and "writable", but no write works)
+        QVERIFY(!wait([&](FanPlugin::Done dn) { p->setPercent(0, 60, dn); }).isEmpty());
+        QVERIFY(QFile::setPermissions(mode, QFile::Permissions()));
+        QVERIFY(!wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }).isEmpty());
+    }
     void leftoverManualGoesBack()
     {
         world();
