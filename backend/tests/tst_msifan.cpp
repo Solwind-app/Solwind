@@ -292,6 +292,31 @@ private slots:
         plugin();
         QVERIFY(p->readOnly());
         QVERIFY(p->blockedReason().contains(u"fan helper"_s));
+        // Nothing was written: quitting has nothing to give back, so nothing to warn about
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }), QString());
+        QCOMPARE(read(ec + u"/cooler_boost"_s), QByteArray("off"));
+        // Not "stop NBFC first": it couldn't write then either
+        put(d->path() + u"/run/nbfc_service.pid"_s, QByteArray::number(QCoreApplication::applicationPid()));
+        plugin();
+        QVERIFY(p->blockedReason().contains(u"fan helper"_s));
+    }
+    // The permission went while a speed of ours is there: that is said
+    void aReleaseThatCantWriteFails()
+    {
+        if (geteuid() == 0) QSKIP("root can write anyway");
+        for (const bool curves : { true, false }) {
+            world(curves, !curves);
+            plugin();
+            QCOMPARE(percent(0, 100), QString());
+            for (const QString &f : curves ? QStringList{ hw + u"/pwm1_enable"_s, hw + u"/pwm2_enable"_s } : QStringList{ ec + u"/cooler_boost"_s })
+                QVERIFY(QFile::setPermissions(f, QFile::ReadOwner));
+            p->setFast(true);
+            QSignalSpy spy(p.get(), &FanPlugin::statusRead);
+            QVERIFY(spy.wait(4000));
+            QVERIFY(p->readOnly());
+            for (int twice = 0; twice < 2; ++twice)
+                QVERIFY(!wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }).isEmpty());
+        }
     }
     void handBack()
     {
