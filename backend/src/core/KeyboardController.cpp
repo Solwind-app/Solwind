@@ -35,7 +35,6 @@ KeyboardController::KeyboardController(const Paths &paths, Settings &settings, c
         if (auto f = m_reads.take(tag)) f(c, ok);
     });
     m_externalRetry.setSingleShot(true);
-    m_externalRetry.setInterval(3000);
     connect(&m_externalRetry, &QTimer::timeout, this, [this] { if (!m_quitting) refresh(); });
     m_ioThread.setObjectName(u"keyboard"_s);
     m_ioThread.start();
@@ -151,7 +150,9 @@ void KeyboardController::parse(const QString &text)
     m_ready = true;
     updateTimers();
     if (!m_plugin && std::any_of(m_plugins.cbegin(), m_plugins.cend(), [](const KeyboardPlugin *p) { return p->externalPending(); }))
-        m_externalRetry.start();
+        // (often in the first minute: at login a server can come after solwindd)
+        m_externalRetry.start(m_externalTries++ < 20 ? 3000 : 30000);
+    if (m_plugin) m_externalTries = 0;
 }
 
 void KeyboardController::loadSaved()

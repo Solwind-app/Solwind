@@ -19,7 +19,7 @@ struct KbdFound {
     int brightness = 0;
     KbdFormat format;
     std::optional<QColor> shownColor;         // what the light shows, if it can be read back
-    QStringList notes;                        // legion-usb | rog-usb | hp-none | no-plugin
+    QStringList notes;                        // legion-usb | rog-usb | openrgb-down | hp-none | no-plugin
     // A keyboard light that no loaded plugin takes (the note no-plugin): its name and driver
     QString unsupportedName, unsupportedDriver;
     QString ruleAt;                           // "etc" | "lib" | ""

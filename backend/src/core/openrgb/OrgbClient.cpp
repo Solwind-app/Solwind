@@ -3,9 +3,11 @@
 
 #include <QtEndian>
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
+#include <iterator>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
@@ -59,16 +61,23 @@ void put32(QByteArray &to, quint32 v)
 
 bool Controller::isKeyboard() const
 {
-    if (name.contains(u"keyboard"_s, Qt::CaseInsensitive)) return true;
+    if (type == 5 || name.contains(u"keyboard"_s, Qt::CaseInsensitive)) return true;
     for (const QString &z : zones) if (z.contains(u"keyboard"_s, Qt::CaseInsensitive)) return true;
     return false;
+}
+
+bool Controller::isLaptop() const
+{
+    // (RGBController_*.cpp of release 1.1: "MSI Laptop Keyboard", "CLEVO Keyboard", "Dell G Series LED Controller", "Lenovo ...")
+    static const char16_t *const names[] = { u"laptop", u"msi", u"clevo", u"dell g series", u"lenovo" };
+    return type == 19 || std::any_of(std::begin(names), std::end(names), [this](const char16_t *n) { return name.contains(QStringView(n), Qt::CaseInsensitive); });
 }
 
 std::optional<Controller> parseController(const QByteArray &data, quint32 protocol)
 {
     Reader r(data);
     Controller c;
-    r.skip(4);                            // type
+    c.type = r.get<quint32>();
     c.name = r.string();
     for (int i = 0; i < 5; ++i) r.string();   // vendor, description, version, serial, location
     const quint16 modes = r.get<quint16>();

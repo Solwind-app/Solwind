@@ -17,10 +17,14 @@ constexpr quint16 defaultPort = 6742;
 constexpr quint32 ourProtocol = 4;
 
 struct Controller {
+    quint32 type = 0;
     QString name;
     QStringList zones;
     int leds = 0;
-    bool isKeyboard() const;              // by its name or a zone's: device type numbers differ between OpenRGB versions
+    // OpenRGB's device type "keyboard" (5 in every version), or its name or a zone's says so (laptops have a type of their own)
+    bool isKeyboard() const;
+    // Built into a laptop: type 19 since OpenRGB 1.0 (before that: "unknown"), or one of the laptop makers' names
+    bool isLaptop() const;
 };
 
 // One REQUEST_CONTROLLER_DATA answer, without its leading data_size; nullopt if it isn't what the protocol says

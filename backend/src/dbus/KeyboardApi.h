@@ -27,7 +27,7 @@ class KeyboardApi : public QObject, protected QDBusContext
     Q_PROPERTY(int Zones READ zones)
     Q_PROPERTY(QVariantMap Dmi READ dmi)                     // vendor, product, family, board
     Q_PROPERTY(QString Kernel READ kernel)
-    Q_PROPERTY(QStringList Notes READ notes)                 // legion-usb | rog-usb | hp-none | no-plugin
+    Q_PROPERTY(QStringList Notes READ notes)                 // legion-usb | rog-usb | openrgb-down | hp-none | no-plugin
     Q_PROPERTY(bool Rgb READ rgb)
     Q_PROPERTY(bool HasBrightness READ hasBrightness)
     Q_PROPERTY(bool EffectsAllowed READ effectsAllowed)      // software effects (only where tested)

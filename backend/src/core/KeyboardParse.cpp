@@ -122,6 +122,8 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
     if (vendor.contains(u"asus"_s)
         && std::any_of(usb.begin(), usb.end(), [](const Usb &u) { return u.vid == u"0b05"_s && nkey.match(u.name).hasMatch(); }))
         r.notes << u"rog-usb"_s;
+    if (id.isEmpty())
+        for (const KeyboardPlugin *pl : plugins) if (const QString n = pl->externalNote(); !n.isEmpty()) r.notes << n;
     // A light is there, but no installed plugin takes it (since 1.0: plugins are installed one by one). Otherwise, on an
     // HP without any light: the extra module is missing.
     const std::optional<KbdLight> found = c.single ? c.single

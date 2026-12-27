@@ -671,14 +671,14 @@ private slots:
         startAndWait(p);
         QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
         QCOMPARE(kblocked().value(u"code"_s).toString(), u"no-light"_s);
-        QCOMPARE(kblocked().value(u"reason"_s).toString(), u"No keyboard light found"_s);
+        QVERIFY(kblocked().value(u"reason"_s).toString().startsWith(u"OpenRGB's server doesn't answer"_s));   // (its plugin is loaded too)
         for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{ { u"SetColorF"_s, { 0.0, 1.0, 0.0 } },
                  { u"SetBrightnessRaw"_s, { 50.0 } } })
             QCOMPARE(kcall(method, args).errorMessage(), u"No keyboard light found"_s);
         for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{ { u"SetSpeedF"_s, { 0.5 } },
                  { u"SetRangeF"_s, { 0.1, 0.9 } }, { u"SetColors"_s, { QStringList{ u"#112233"_s } } } })
             QCOMPARE(kcall(method, args).errorMessage(), u"Effects are not available for this keyboard"_s);
-        QCOMPARE(kcall(u"GrantPermission"_s).errorMessage(), u"No keyboard light found"_s);   // (no password asked for nothing)
+        QVERIFY(kcall(u"GrantPermission"_s).errorMessage().startsWith(u"OpenRGB's server doesn't answer"_s));   // (no password asked for nothing)
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
     }

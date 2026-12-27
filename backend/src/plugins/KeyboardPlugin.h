@@ -64,8 +64,10 @@ public:
     // Asked at every detection that found no light in /sys; each comes to match() in KbdCandidates::leds, with a path
     // that is no file
     virtual QList<KbdLight> externalLights() const { return {}; }
-    // (any thread) No light yet, but one may come soon (its server is starting): the core looks again in a few seconds
+    // (any thread) No light yet, but one may come: the core looks again now and then
     virtual bool externalPending() const { return false; }
+    // (any thread) Why there is no light, as one of KbdFound::notes; "" if there is nothing to say
+    virtual QString externalNote() const { return {}; }
     virtual bool ownsPath(const QString &path) const { Q_UNUSED(path) return false; }
     // What the core would write to a file of such a light (<light's path>/brightness, colorPath()); "" or what went wrong
     virtual QString writeExternal(const QString &path, const QString &value) const

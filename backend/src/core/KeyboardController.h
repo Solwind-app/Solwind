@@ -190,7 +190,7 @@ private:
     bool m_wakeVerified = true;
     // recovery
     bool m_lostEffect = false, m_lightMissing = false;
-    int m_recoverTries = 0;
+    int m_recoverTries = 0, m_externalTries = 0;
     // effects
     double m_t0 = 0;                                      // (a double: setSpeed keeps the phase)
     QString m_lastFrame;

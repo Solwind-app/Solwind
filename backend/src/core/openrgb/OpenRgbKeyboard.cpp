@@ -1,9 +1,6 @@
 // SAFETY: one color to OpenRGB's server on 127.0.0.1; OpenRGB does the USB side. Nothing in /sys.
 #include "OpenRgbKeyboard.h"
 
-#include <QProcess>
-#include <QStandardPaths>
-
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
@@ -20,20 +17,11 @@ QString OpenRgbKeyboard::colorValue(const QColor &c, double level, const KbdForm
     return x.name().mid(1);
 }
 
-void OpenRgbKeyboard::waitFor(int ms) const
-{
-    if (!m_clock.isValid()) m_clock.start();
-    m_retryUntil = qMax(m_retryUntil, m_clock.elapsed() + ms);
-}
-
 bool OpenRgbKeyboard::reach() const
 {
-    if (m_client.stillOpen() || m_client.open()) return true;
-    // (not in a fake world: the tests never start a real one)
-    if (m_started || qEnvironmentVariableIsSet("SOLWIND_SYS") || QStandardPaths::findExecutable(u"openrgb"_s).isEmpty()) return false;
-    m_started = true;
-    if (QProcess::startDetached(u"openrgb"_s, { u"--server"_s, u"--server-host"_s, u"127.0.0.1"_s, u"--noautoconnect"_s })) waitFor(30000);
-    return false;
+    const bool there = m_client.stillOpen() || m_client.open();
+    m_down = !there;
+    return there;
 }
 
 // Laptops first: an RGB keyboard on USB can be plugged in too
@@ -44,8 +32,7 @@ bool OpenRgbKeyboard::select() const
     int best = -1;
     for (int i = 0; i < list.size(); ++i) {
         if (!list[i].isKeyboard() || list[i].leds == 0) continue;
-        const bool laptop = list[i].name.contains(u"laptop"_s, Qt::CaseInsensitive) || list[i].name.contains(u"msi"_s, Qt::CaseInsensitive);
-        if (laptop) { best = i; break; }
+        if (list[i].isLaptop()) { best = i; break; }
         if (best < 0) best = i;
     }
     m_client.takeListChanged();
@@ -58,7 +45,6 @@ bool OpenRgbKeyboard::select() const
 
 QList<KbdLight> OpenRgbKeyboard::externalLights() const
 {
-    const bool had = m_index >= 0;
     QList<KbdLight> out;
     if (reach() && select()) {
         KbdLight l;
@@ -70,9 +56,8 @@ QList<KbdLight> OpenRgbKeyboard::externalLights() const
         out << l;
     } else {
         m_index = -1;
-        if (had) waitFor(15000);          // it was there: a moment's trouble, or OpenRGB restarting
     }
-    m_pending = out.isEmpty() && m_clock.isValid() && m_clock.elapsed() < m_retryUntil;
+    m_pending = out.isEmpty();             // (its server may start later, or still be reading its devices)
     return out;
 }
 

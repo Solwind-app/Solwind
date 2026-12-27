@@ -31,7 +31,7 @@ void text(QByteArray &d, const QByteArray &s) { u16(d, quint16(s.size() + 1)); d
 QByteArray device(const QByteArray &name, const QByteArray &zone, int leds, quint32 protocol)
 {
     QByteArray d;
-    u32(d, 5);                            // type
+    u32(d, zone.contains("Keyboard") ? 5 : 6);   // type: keyboard, mouse
     text(d, name);
     for (const char *s : { "MSI", "desc", "1.0", "serial", "location" }) text(d, s);
     u16(d, 1);                            // one mode
@@ -164,7 +164,6 @@ class TstOpenRgb : public QObject
     }
 
 private slots:
-    void initTestCase() { qputenv("SOLWIND_SYS", "/nonexistent"); }   // (never a real OpenRGB server, if one is installed)
     void parsesEveryProtocol_data()
     {
         QTest::addColumn<quint32>("protocol");
@@ -189,9 +188,14 @@ private slots:
     }
     void keyboardByNameOrZone()
     {
-        QVERIFY((Orgb::Controller{ u"MSI 3-Zone Keyboard"_s, {}, 3 }).isKeyboard());
-        QVERIFY((Orgb::Controller{ u"Laptop"_s, { u"Keyboard"_s }, 3 }).isKeyboard());
-        QVERIFY(!(Orgb::Controller{ u"Mouse"_s, { u"Scroll Wheel"_s }, 3 }).isKeyboard());
+        QVERIFY((Orgb::Controller{ 0, u"MSI 3-Zone Keyboard"_s, {}, 3 }).isKeyboard());
+        QVERIFY((Orgb::Controller{ 0, u"Laptop"_s, { u"Keyboard"_s }, 3 }).isKeyboard());
+        QVERIFY(!(Orgb::Controller{ 6, u"Mouse"_s, { u"Scroll Wheel"_s }, 3 }).isKeyboard());
+        // Dell's G series: a keyboard by its type only (AlienwareController of OpenRGB 1.1)
+        const Orgb::Controller dell{ 5, u"Dell G Series LED Controller"_s, { u"Left"_s, u"Middle"_s, u"Right"_s, u"Numpad"_s }, 4 };
+        QVERIFY(dell.isKeyboard() && dell.isLaptop());
+        QVERIFY((Orgb::Controller{ 19, u"Razer Blade 15"_s, { u"Keyboard"_s }, 90 }).isLaptop());
+        QVERIFY(!(Orgb::Controller{ 5, u"Corsair K70"_s, { u"Keyboard"_s }, 104 }).isLaptop());
     }
     void colorPacket()
     {
@@ -214,7 +218,12 @@ private slots:
         { FakeServer s; unused = s.port; }
         OpenRgbKeyboard k(u"openrgb"_s, unused);
         QCOMPARE(k.externalLights().size(), 0);
-        QVERIFY(!k.externalPending());
+        QVERIFY(k.externalPending());                         // looked for again: the server may come later
+        QCOMPARE(k.externalNote(), u"openrgb-down"_s);
+        QTemporaryDir root;
+        Paths p;
+        p.sysRoot = root.path();
+        QVERIFY(detect(p, k).notes.contains(u"openrgb-down"_s));   // (said to the user: Solwind doesn't start it)
     }
     void noKeyboardNoLight()
     {
@@ -222,6 +231,7 @@ private slots:
         s.devices = { { "Mouse", "Scroll Wheel" } };
         OpenRgbKeyboard k(u"openrgb"_s, s.port);
         QCOMPARE(k.externalLights().size(), 0);
+        QCOMPARE(k.externalNote(), QString());                // (it answers: it has no keyboard)
         QVERIFY(k.writeExternal(u"openrgb:0/color"_s, u"ff0000"_s).contains(u"no keyboard"_s));
     }
     void throughDetectionAndWrites()

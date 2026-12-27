@@ -52,6 +52,8 @@ QString note(const KeyboardController &k, const QString &n, const I18n &i18n)
         return i18n.t(u"This Lenovo has a USB RGB keyboard controller (ITE). Its colors are not exposed by the kernel; tools like L5P-Keyboard-RGB or OpenRGB control it."_s);
     if (n == u"rog-usb"_s)
         return i18n.t(u"This ASUS has an Aura (N-KEY) USB keyboard. Its colors are controlled by asusctl, not through the kernel light."_s);
+    if (n == u"openrgb-down"_s)
+        return i18n.t(u"OpenRGB's server doesn't answer. Start it yourself (openrgb --server, or OpenRGB's own autostart with its SDK server on); Solwind finds it within half a minute."_s);
     if (n == u"no-plugin"_s)
         return i18n.t(u"Found the keyboard light %1 (driver %2), but no installed plugin supports it."_s)
             .arg(k.unsupportedName(), k.unsupportedDriver().isEmpty() ? u"?"_s : k.unsupportedDriver());
