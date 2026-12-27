@@ -21,8 +21,6 @@ struct WriteBlock {
     QVariantMap map() const;
 };
 
-// pluginId: "" when no fan plugin is installed
+// pluginId: "" when no fan plugin works (NoFanPlugin)
 WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, const I18n &i18n, const QString &pluginId);
 WriteBlock writeBlocked(const KeyboardController &keyboard, const I18n &i18n);
-// The refusal text for an untested plugin, with the right way to test it (the fan helper's or a user folder's)
-QString untestedReason(const FanPlugin &plugin, const I18n &i18n, const QString &pluginId);

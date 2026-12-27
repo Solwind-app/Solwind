@@ -5,12 +5,15 @@
 
 #include <limits>
 
-// The fan side while no fan plugin is installed: no fans, nothing written, every change refused with that reason.
+// The fan side while no fan plugin works: no fans, nothing written, every change refused with that reason. None is
+// installed, or the installed ones found no driver of theirs when solwindd started (the only time they are asked).
 // The core (FanController, FanState, Alerts, FansApi) runs on it unchanged.
 class NoFanPlugin : public FanPlugin
 {
 public:
-    explicit NoFanPlugin(const PluginHost &host, QObject *parent = nullptr) : FanPlugin(parent), m_host(host) {}
+    explicit NoFanPlugin(const PluginHost &host, const QStringList &installed = {}, QObject *parent = nullptr)
+        : FanPlugin(parent), m_host(host), m_installed(installed) {}
+    bool someInstalled() const { return !m_installed.isEmpty(); }
 
     QString id() const override { return QString(); }
     Trust trust() const override { return Trust::ReadOnly; }
@@ -26,7 +29,12 @@ public:
     const QList<Fan> &fans() const override { return m_fans; }
     quint64 pollSeq() const override { return 0; }
     quint64 statusSeq() const override { return 0; }
-    QString blockedReason(bool) const override { return m_host.t(QStringLiteral("No fan plugin is installed")); }
+    QString blockedReason(bool) const override
+    {
+        if (!someInstalled()) return m_host.t(QStringLiteral("No fan plugin is installed"));
+        return m_host.t(QStringLiteral("The installed fan plugin found no driver it knows here (%1). If the driver was loaded after Solwind started: solwind restart"))
+            .arg(m_installed.join(QStringLiteral(", ")));
+    }
     void setPercent(int, int, Done done) override { if (done) done(false, blockedReason(true)); }
     void setAuto(int, Done done) override { if (done) done(false, blockedReason(true)); }
     // (nothing was ever driven: nothing to hand back, and quitting must not report a failure)
@@ -35,5 +43,6 @@ public:
 
 private:
     const PluginHost &m_host;
+    const QStringList m_installed;         // ids
     QList<Fan> m_fans;
 };

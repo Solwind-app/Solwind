@@ -1,6 +1,5 @@
 #include "FansApi.h"
 
-#include "core/WriteBlocked.h"
 
 #include "core/FanController.h"
 #include "core/FanState.h"
@@ -102,13 +101,7 @@ QString FansApi::trust() const
 bool FansApi::writeRefused()
 {
     if (m_pluginId.isEmpty() || m_control.canWrite()) return false;
-    if (m_control.trusted()) {
-        failed(m_i18n.t(u"The fan plugin %1 gives its fans ids Solwind can't use (%2), so it only reads the fans"_s).arg(m_pluginId, m_control.idProblem()));
-        return true;
-    }
-    failed(m_fan.trust() == FanPlugin::Trust::Untested ? untestedReason(m_fan, m_i18n, m_pluginId)
-                                                       : m_i18n.t(u"The fan plugin %1 only reads the fans"_s).arg(m_pluginId));
-    return true;
+    return refusedNow();
 }
 
 bool FansApi::speedsRefused(int mode)
@@ -125,11 +118,20 @@ bool FansApi::noService()
 }
 
 bool FansApi::running() const { return m_fan.running(); }
-QVariantMap FansApi::writeBlocked() const
+WriteBlock FansApi::blocked() const
 {
-    WriteBlock b = ::writeBlocked(m_fan, m_control, m_i18n, m_pluginId);
-    if (b.code.isEmpty() && !m_state.restored()) b = { u"starting"_s, m_state.notReadYet(), {}, {} };   // (as accepted())
-    return b.map();
+    const WriteBlock b = ::writeBlocked(m_fan, m_control, m_i18n, m_pluginId);
+    if (b.code.isEmpty() && !m_state.restored()) return { u"starting"_s, m_state.notReadYet(), {}, {} };
+    return b;
+}
+QVariantMap FansApi::writeBlocked() const { return blocked().map(); }
+// What WriteBlocked says is what a change gets
+bool FansApi::refusedNow()
+{
+    const WriteBlock b = blocked();
+    if (b.code.isEmpty()) return false;
+    failed(b.reason);
+    return true;
 }
 bool FansApi::readOnly() const { return m_fan.readOnly(); }
 double FansApi::temp() const { return m_fan.temp(); }
@@ -361,10 +363,7 @@ std::optional<FanSt> FansApi::accepted(const QVariantMap &raw, const FanSt &from
     QString why;
     const auto st = stFromClient(raw, &why, from);
     if (!st) usage(why);
-    else if (speedsRefused(st->mode)) return std::nullopt;
-    else if (!m_state.restored()) failed(m_state.notReadYet());
-    else if (const QString b = m_fan.blockedReason(false); !b.isEmpty()) failed(b);
-    else return st;
+    else if (!speedsRefused(st->mode) && !refusedNow()) return st;
     return std::nullopt;
 }
 
@@ -412,9 +411,7 @@ void FansApi::SetGlobal(const QVariantMap &raw)
 
 void FansApi::SetGlobalOn(bool on)
 {
-    if (changeRefused() || writeRefused()) return;
-    if (!m_state.restored()) return failed(m_state.notReadYet());
-    if (const QString b = m_fan.blockedReason(false); !b.isEmpty()) return failed(b);
+    if (changeRefused() || refusedNow()) return;
     m_state.setGlobalOn(on);
 }
 
@@ -424,7 +421,10 @@ QString FansApi::ApplyProfile(const QString &name, bool notify)
     if (!m_state.isAutoProfile(name) && speedsRefused(1)) return QString();
     const FanState::Result r = m_state.applyByName(name, notify);
     if (r.usage) { usage(r.text); return QString(); }
-    if (!r.ok) { failed(r.text); return QString(); }
+    if (!r.ok) {
+        if (!refusedNow()) failed(r.text);
+        return QString();
+    }
     return r.text;
 }
 

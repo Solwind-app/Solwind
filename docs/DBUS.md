@@ -47,7 +47,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 
 ## `/solwind/Fans` — `solwind.Fans`
 
-The fans of the fan plugin solwindd loaded (one at a time; with none, there are no fans and every change is refused with `No fan plugin is installed`). NBFC's service and configs (the properties and methods marked *service*) are there only when `HasService` is true; without it those methods are refused and those properties stay empty.
+The fans of the fan plugin solwindd loaded (one at a time; with none, there are no fans and every change is refused with `WriteBlocked`'s reason). NBFC's service and configs (the properties and methods marked *service*) are there only when `HasService` is true; without it those methods are refused and those properties stay empty.
 
 | Property | Type | |
 |---|---|---|
@@ -106,9 +106,9 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 
 | code | | `command` / `action` |
 |---|---|---|
-| `no-plugin` | no fan plugin installed | `solwind plugin probe` |
+| `no-plugin` | no fan plugin installed, or the installed ones found no driver of theirs when solwindd started | `solwind plugin probe`; `solwind restart` (one is installed: its driver may have been loaded later) |
 | `quitting` | Solwind is quitting | |
-| `untested` | the plugin isn't tested on hardware | `solwind helper test <id>` (a fan helper's plugin) or `solwind plugin test <id>` |
+| `untested` | the plugin isn't tested on hardware | `solwind helper test <id>` (a fan helper's plugin); in the user's plugin folder `solwind helper install <id>` (JSON), or `solwind plugin test <id>` if it can write the driver's files; none if a test wouldn't let it write |
 | `read-only-plugin` | the plugin only reads | |
 | `fan-ids` | the plugin's fan ids can't be used | |
 | `service-stopped` | NBFC's service isn't running | action `StartService` |

@@ -227,6 +227,13 @@ QList<const KeyboardPlugin *> PluginLoader::keyboardPlugins()
     return out;
 }
 
+QStringList PluginLoader::fanPluginIds() const
+{
+    QStringList out;
+    for (const Plugin &p : m_plugins) if (p.kind == u"fan"_s) out << p.id;
+    return out;
+}
+
 // The fan helper's plugins are asked first, whatever their priority: the administrator installed one for this laptop,
 // and it is the one that can write. A fan plugin in the user's folder with a lower number (NBFC's 50 under the HP
 // plugin's 60) turned on again must not take the fans from it. Only when none of the helper's finds its hardware are

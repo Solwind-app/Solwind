@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DBusUtil.h"
+#include "core/WriteBlocked.h"
 #include "core/FanState.h"
 #include "core/Settings.h"
 
@@ -86,7 +87,9 @@ public:
     bool writeRefused();                  // the plugin doesn't write at all (untested, read only): said, true
     bool running() const;
     bool readOnly() const;
+    WriteBlock blocked() const;
     QVariantMap writeBlocked() const;
+    bool refusedNow();                    // it can't write now: said (WriteBlocked's reason), true
     double temp() const;
     VariantMapList fans() const;
     QString configId() const;

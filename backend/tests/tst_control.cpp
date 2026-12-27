@@ -607,6 +607,11 @@ private slots:
         r.p.trustLevel = FanPlugin::Trust::Untested;
         QCOMPARE(code().code, u"untested"_s);
         QCOMPARE(code().command, u"solwind plugin test fake"_s);
+        r.p.isReadOnly = true;                                                  // (a test wouldn't make it write)
+        QCOMPARE(code().code, u"untested"_s);
+        QCOMPARE(code().command, QString());
+        QVERIFY2(code().reason.contains(r.p.blockedReason(false)), qPrintable(code().reason));
+        r.p.isReadOnly = false;
         r.p.trustLevel = FanPlugin::Trust::ReadOnly;
         QCOMPARE(code().code, u"read-only-plugin"_s);
         r.p.trustLevel = FanPlugin::Trust::WriteTested;

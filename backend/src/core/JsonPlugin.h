@@ -103,6 +103,7 @@ public:
     bool viaHelper() const { return !m_helperSha.isEmpty(); }
     QString helperCode() const { return m_helperCode; }
     bool nbfcBlocks() const { return m_nbfc; }
+    bool filesWritable() const { return m_writable; }     // (through the fan helper: it holds the fans)
     // A fan asked to be automatic that runs at another fan's speed: one mode file for all fans, and another one has a
     // speed (Fans.Fans "linked"; as of the last read)
     bool linked(int fan) const { return m_linked.value(fan, false); }

@@ -4,6 +4,7 @@
 #include "I18n.h"
 #include "JsonPlugin.h"
 #include "KeyboardController.h"
+#include "NoFanPlugin.h"
 #include "plugins/FanPlugin.h"
 
 using namespace Qt::StringLiterals;
@@ -13,24 +14,34 @@ QVariantMap WriteBlock::map() const
     return { { u"code"_s, code }, { u"reason"_s, reason }, { u"command"_s, command }, { u"action"_s, action } };
 }
 
-QString untestedReason(const FanPlugin &plugin, const I18n &i18n, const QString &pluginId)
+namespace {
+// An untested plugin, with what lets the user try it. The fan helper's: its test mark. One in the user's folder writes the
+// driver's files itself, and those are root's unless the user opened them: then a test alone changes nothing
+WriteBlock untested(const FanPlugin &plugin, const JsonFan *json, const I18n &i18n, const QString &id)
 {
-    const auto *json = qobject_cast<const JsonFan *>(&plugin);
-    return json && json->viaHelper()
-        ? i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind helper test %1"_s).arg(pluginId)
-        : i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind plugin test %1"_s).arg(pluginId);
+    if (json && json->viaHelper())
+        return { u"untested"_s, i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind helper test %1"_s).arg(id),
+                 u"solwind helper test "_s + id, {} };
+    if (json && !json->filesWritable())
+        return { u"untested"_s, i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, and from your plugin folder it can't write the fans. Solwind's fan helper can: solwind helper install %1, then solwind helper test %1"_s).arg(id),
+                 u"solwind helper install "_s + id, {} };
+    if (!json && plugin.running() && plugin.readOnly())
+        return { u"untested"_s, i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. A test wouldn't change that now: %2"_s).arg(id, plugin.blockedReason(false)), {}, {} };
+    return { u"untested"_s, i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind plugin test %1"_s).arg(id),
+             u"solwind plugin test "_s + id, {} };
+}
 }
 
 WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, const I18n &i18n, const QString &pluginId)
 {
-    if (pluginId.isEmpty()) return { u"no-plugin"_s, plugin.blockedReason(), u"solwind plugin probe"_s, {} };
+    if (pluginId.isEmpty()) {
+        const auto *none = dynamic_cast<const NoFanPlugin *>(&plugin);
+        return { u"no-plugin"_s, plugin.blockedReason(), none && none->someInstalled() ? u"solwind restart"_s : u"solwind plugin probe"_s, {} };
+    }
     if (control.quitting()) return { u"quitting"_s, i18n.t(u"Solwind is quitting"_s), {}, {} };
     const auto *json = qobject_cast<const JsonFan *>(&plugin);
     if (!control.trusted()) {
-        if (plugin.trust() == FanPlugin::Trust::Untested) {
-            const QString how = json && json->viaHelper() ? u"solwind helper test "_s : u"solwind plugin test "_s;
-            return { u"untested"_s, untestedReason(plugin, i18n, pluginId), how + pluginId, {} };
-        }
+        if (plugin.trust() == FanPlugin::Trust::Untested) return untested(plugin, json, i18n, pluginId);
         return { u"read-only-plugin"_s, i18n.t(u"The fan plugin %1 only reads the fans"_s).arg(pluginId), {}, {} };
     }
     if (!control.idProblem().isEmpty())
@@ -39,8 +50,9 @@ WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, c
     if (!plugin.running())
         return service ? WriteBlock{ u"service-stopped"_s, plugin.blockedReason(false), {}, u"StartService"_s }
                        : WriteBlock{ u"driver-missing"_s, plugin.blockedReason(false), {}, {} };
-    if (!plugin.readOnly()) return {};
     const QString why = plugin.blockedReason(false);
+    // (one that could write its files, but doesn't: MSI's without the factory's curves)
+    if (!plugin.readOnly()) return why.isEmpty() ? WriteBlock{} : WriteBlock{ u"read-only"_s, why, {}, {} };
     if (json) {
         if (json->nbfcBlocks()) return { u"nbfc-runs"_s, why, u"sudo nbfc stop"_s, {} };
         if (!json->viaHelper()) return { u"no-permission"_s, why, u"solwind helper install "_s + pluginId, {} };

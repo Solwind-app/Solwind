@@ -61,6 +61,7 @@ public:
     // none. `id` gets its plugin id.
     // Owned by the caller (parent, or none).
     FanPlugin *createFan(const PluginHost &host, QObject *parent, QString *id);
+    QStringList fanPluginIds() const;      // of the loaded ones, whether they found their driver or not
 
 private:
     void loadJson(const QString &file, const QString &id, QStringList &seen, bool testing, bool viaHelper);

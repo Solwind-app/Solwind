@@ -520,6 +520,9 @@ private slots:
         QDBusMessage r = fans.call(u"SetBoost"_s, qlonglong(5));
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
         QCOMPARE(r.errorMessage(), u"No fan plugin is installed"_s);
+        for (const QDBusMessage &m : { fans.call(u"SetFan"_s, 0, QVariantMap{ { u"mode"_s, 0 } }), fans.call(u"SetGlobalOn"_s, true),
+                                       fans.call(u"ApplyProfile"_s, u"quiet"_s, false) })
+            QCOMPARE(m.errorMessage(), u"No fan plugin is installed"_s);
         r = fans.call(u"StartService"_s);
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
         QCOMPARE(r.errorMessage(), u"This fan plugin has no service to control"_s);
@@ -678,7 +681,6 @@ private slots:
     {
         QTemporaryDir d, cfg;
         const QString hw = m_world.sysRoot() + u"/sys/class/hwmon/hwmon7"_s;
-        FakeWorld::writeAt(hw + u"/name"_s, "jfan\n");
         FakeWorld::writeAt(hw + u"/pwm1_enable"_s, "2\n");
         FakeWorld::writeAt(hw + u"/pwm1"_s, "0\n");
         FakeWorld::writeAt(d.path() + u"/Test/jfan.plugin.json"_s, R"({"solwind": 1, "id": "Test/jfan", "kind": "fan", "version": "1",
@@ -690,6 +692,32 @@ private slots:
         auto read = [](const QString &f) { QFile x(f); return x.open(QIODevice::ReadOnly) ? x.readAll().trimmed() : QByteArray(); };
         QDBusInterface fans(service, u"/solwind/Fans"_s, u"solwind.Fans"_s);
         QVariantMap st{ { u"mode"_s, 1 }, { u"fixed"_s, 0.6 } };
+        const auto blocked = [&] { return qdbus_cast<QVariantMap>(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"WriteBlocked"_s)); };
+        {
+            // Its driver isn't there (yet): not "no fan plugin is installed", and a restart is what a late driver needs
+            auto p = start(env);
+            QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+            QCOMPARE(blocked().value(u"code"_s).toString(), u"no-plugin"_s);
+            QCOMPARE(blocked().value(u"command"_s).toString(), u"solwind restart"_s);
+            const QDBusMessage r = fans.call(u"SetFan"_s, 0, st);
+            QVERIFY2(r.errorMessage().contains(u"Test/jfan"_s) && r.errorMessage().contains(u"solwind restart"_s), qPrintable(r.errorMessage()));
+            QVERIFY(signalProcess(*p, SIGTERM));
+            expectCleanExit(*p);
+        }
+        FakeWorld::writeAt(hw + u"/name"_s, "jfan\n");
+        if (geteuid() != 0) {
+            // The driver's files are root's, as on a real laptop: a test wouldn't make it write, the fan helper would
+            QVERIFY(QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner));
+            auto p = start(env);
+            QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+            QTRY_VERIFY_WITH_TIMEOUT(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Restored"_s).toBool(), 8000);
+            QCOMPARE(blocked().value(u"code"_s).toString(), u"untested"_s);
+            QCOMPARE(blocked().value(u"command"_s).toString(), u"solwind helper install Test/jfan"_s);
+            QCOMPARE(fans.call(u"SetFan"_s, 0, st).errorMessage(), blocked().value(u"reason"_s).toString());
+            QVERIFY(signalProcess(*p, SIGTERM));
+            expectCleanExit(*p);
+            QVERIFY(QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner | QFile::WriteOwner));
+        }
         {
             auto p = start(env);
             QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);

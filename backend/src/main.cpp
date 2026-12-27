@@ -96,7 +96,7 @@ int main(int argc, char **argv)
     notifier.enabled = [&] { return settings.notifyOn(u"enabled"_s); };
     ClientHints hints(bus);
     Sensors sensors(paths);
-    // The plugins: none is built in. Without a fan plugin the fan side runs on NoFanPlugin (no fans,
+    // The plugins: none is built in. Without a fan plugin that works the fan side runs on NoFanPlugin (no fans,
     // every change refused with that reason); without a keyboard plugin no light is driven.
     CoreHost host(i18n, paths);
     PluginLoader plugins;
@@ -112,7 +112,7 @@ int main(int argc, char **argv)
     QStringList recordedHandBack;                 // (before the fan plugin: it outlives every signal of it)
     std::unique_ptr<FanPlugin> fanPlugin(plugins.createFan(host, nullptr, &fanPluginId));
     std::optional<NoFanPlugin> noFan;
-    FanPlugin &fan = fanPlugin ? *fanPlugin : noFan.emplace(host);
+    FanPlugin &fan = fanPlugin ? *fanPlugin : noFan.emplace(host, plugins.fanPluginIds());
     FanController fans(fan, i18n);
     fans.gpuTemp = [&] { return sensors.state().gpu(); };
     fans.cpuTemp = [&] { return sensors.state().cpu(); };
