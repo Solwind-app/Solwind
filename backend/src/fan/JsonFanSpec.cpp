@@ -83,6 +83,39 @@ std::optional<JsonFanSpec::Speed> speedOf(const QString &file)
     return std::nullopt;
 }
 
+// "fans": the speed files and what they are (one kind for all of them)
+void readFans(Reader &r, const QJsonObject &f, JsonFanSpec &s)
+{
+    const QJsonValue fans = f.value(u"fans"_s);
+    if (r.ok && (!fans.isArray() || fans.toArray().isEmpty() || fans.toArray().size() > 8))
+        r.fail(u"fan: \"fans\" must be a list of 1 to 8 fans"_s);
+    for (const QJsonValue &x : fans.toArray()) {
+        if (!r.ok) break;
+        const QJsonObject fo = x.toObject();
+        if (!x.isObject()) { r.fail(u"fan.fans: every fan is an object"_s); break; }
+        r.only(fo, { u"name"_s, u"pwm"_s, u"rpm"_s, u"optional"_s }, u"fan.fans"_s);
+        JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.str(fo, u"pwm"_s, u"fan.fans"_s, true),
+                              r.str(fo, u"rpm"_s, u"fan.fans"_s, false), r.boolean(fo, u"optional"_s, u"fan.fans"_s, false) };
+        if (r.ok && one.optional ? s.fans.isEmpty() : !s.fans.isEmpty() && s.fans.last().optional)
+            r.fail(u"fan.fans: the \"optional\" fans come last, after at least one that is always there"_s);
+        if (r.ok) r.file(QString(one.pwm).replace(u"{p}"_s, u"1"_s), u"fan.fans.pwm"_s);
+        static const QRegularExpression rpmRe(u"^fan[1-9][0-9]?_input$"_s);
+        if (r.ok && !one.rpm.isEmpty() && !rpmRe.match(one.rpm).hasMatch())
+            r.fail(u"fan.fans: \"%1\" is not a fan speed file (fan<N>_input)"_s.arg(one.rpm));
+        const auto speed = speedOf(one.pwm);
+        if (r.ok && !speed)
+            r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost, pwm<N>_auto_point{p}_pwm or cooler_boost)"_s.arg(one.pwm));
+        if (r.ok && !s.fans.isEmpty() && *speed != s.speed)
+            r.fail(u"fan.fans: \"%1\" is another kind of speed file than \"%2\""_s.arg(one.pwm, s.fans.first().pwm));
+        if (r.ok) s.speed = *speed;
+        if (r.ok && (one.name.isEmpty() || one.name.size() > 32)) r.fail(u"fan.fans: a fan's \"name\" has 1 to 32 characters"_s);
+        // (one speed file is one fan: two fans on it would also share one id)
+        if (r.ok && std::any_of(s.fans.cbegin(), s.fans.cend(), [&](const JsonFanSpec::Fan &o) { return o.pwm == one.pwm; }))
+            r.fail(u"fan.fans: \"%1\" is given to two fans"_s.arg(one.pwm));
+        s.fans << one;
+    }
+}
+
 // How the fans go back to automatic: "mode" or "zeroIsAutomatic"
 void readMode(Reader &r, const QJsonObject &f, JsonFanSpec &s)
 {
@@ -194,34 +227,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         r.fail(u"fan: \"rpmHwmon\" must be a hwmon driver name (letters, digits, _ and -)"_s);
     for (const QString &x : r.strings(hw, u"files"_s, u"fan.hwmon"_s)) s.hwmonFiles << r.file(x, u"fan.hwmon.files"_s);
     readMode(r, f, s);
-    const QJsonValue fans = f.value(u"fans"_s);
-    if (r.ok && (!fans.isArray() || fans.toArray().isEmpty() || fans.toArray().size() > 8))
-        r.fail(u"fan: \"fans\" must be a list of 1 to 8 fans"_s);
-    for (const QJsonValue &x : fans.toArray()) {
-        if (!r.ok) break;
-        const QJsonObject fo = x.toObject();
-        if (!x.isObject()) { r.fail(u"fan.fans: every fan is an object"_s); break; }
-        r.only(fo, { u"name"_s, u"pwm"_s, u"rpm"_s, u"optional"_s }, u"fan.fans"_s);
-        JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.str(fo, u"pwm"_s, u"fan.fans"_s, true),
-                              r.str(fo, u"rpm"_s, u"fan.fans"_s, false), r.boolean(fo, u"optional"_s, u"fan.fans"_s, false) };
-        if (r.ok && one.optional ? s.fans.isEmpty() : !s.fans.isEmpty() && s.fans.last().optional)
-            r.fail(u"fan.fans: the \"optional\" fans come last, after at least one that is always there"_s);
-        if (r.ok) r.file(QString(one.pwm).replace(u"{p}"_s, u"1"_s), u"fan.fans.pwm"_s);
-        static const QRegularExpression rpmRe(u"^fan[1-9][0-9]?_input$"_s);
-        if (r.ok && !one.rpm.isEmpty() && !rpmRe.match(one.rpm).hasMatch())
-            r.fail(u"fan.fans: \"%1\" is not a fan speed file (fan<N>_input)"_s.arg(one.rpm));
-        const auto speed = speedOf(one.pwm);
-        if (r.ok && !speed)
-            r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost, pwm<N>_auto_point{p}_pwm or cooler_boost)"_s.arg(one.pwm));
-        if (r.ok && !s.fans.isEmpty() && *speed != s.speed)
-            r.fail(u"fan.fans: \"%1\" is another kind of speed file than \"%2\""_s.arg(one.pwm, s.fans.first().pwm));
-        if (r.ok) s.speed = *speed;
-        if (r.ok && (one.name.isEmpty() || one.name.size() > 32)) r.fail(u"fan.fans: a fan's \"name\" has 1 to 32 characters"_s);
-        // (one speed file is one fan: two fans on it would also share one id)
-        if (r.ok && std::any_of(s.fans.cbegin(), s.fans.cend(), [&](const JsonFanSpec::Fan &o) { return o.pwm == one.pwm; }))
-            r.fail(u"fan.fans: \"%1\" is given to two fans"_s.arg(one.pwm));
-        s.fans << one;
-    }
+    readFans(r, f, s);
     if (r.ok && s.driverKnowsBoards && !s.rpmHwmon.isEmpty())
         r.fail(u"fan: \"driverKnowsBoards\" needs the RPM in the driver's own folder, not in \"rpmHwmon\""_s);
     if (r.ok && s.driverKnowsBoards && std::any_of(s.fans.cbegin(), s.fans.cend(), [](const JsonFanSpec::Fan &o) { return o.rpm.isEmpty(); }))
