@@ -158,6 +158,8 @@ bool parseCatalog(const QByteArray &json, Catalog *out, QString *why)
             c.skipped << u"%1: kind %2"_s.arg(en.id, en.kind);
             continue;
         }
+        // (a JSON plugin has its checksum, and one without, a fan service's, says it needs 1.3.0)
+        if (en.sha256.isEmpty() && en.needs.isEmpty()) { c.built << en.id; continue; }
         c.plugins << en;
     }
     *out = c;

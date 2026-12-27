@@ -27,8 +27,10 @@ QByteArray catalogWith(const QByteArray &plugins, const QByteArray &repo = "http
 {
     return "{\"version\": 1, \"repository\": \"" + repo + "\", \"plugins\": [" + plugins + "]}";
 }
-QByteArray entry(const QByteArray &extra = {}, const QByteArray &id = "HP/x")
+QByteArray entry(QByteArray extra = {}, const QByteArray &id = "HP/x")
 {
+    // (every plugin of a list since 1.3.0 has one of the two: builtPlugins)
+    if (!extra.contains("\"needs\"") && !extra.contains("\"sha256\"")) extra += ", \"needs\": \"1.0.0\"";
     return "{\"id\": \"" + id + "\", \"kind\": \"keyboard\", \"description\": \"d\", \"commit\": \"" + commit.toLatin1() + "\"" + extra + "}";
 }
 } // namespace
@@ -129,6 +131,38 @@ private slots:
         for (const char *needs : { "\"\"", "\"new\"", "2", "\"1.2.0; x\"" })
             QVERIFY2(!parseCatalog(catalogWith(entry(", \"needs\": " + QByteArray(needs))), &c, &why), needs);
     }
+    // A list from before Solwind 1.3.0 still has C++ plugins (no checksum, no "needs"): nothing this Solwind could install, so
+    // they aren't offered, and it says so instead of downloading one and failing
+    void builtPlugins()
+    {
+        QTemporaryDir d;
+        const QByteArray cpp = entry({}, "NBFC/nbfc").replace(", \"needs\": \"1.0.0\"", "");
+        FakeWorld::writeAt(d.path() + u"/catalog.json"_s, catalogWith(entry() + ", " + cpp));
+        Options o;
+        o.catalog = d.path() + u"/catalog.json"_s;
+        o.pluginDir = d.path() + u"/plugins"_s;
+        o.cacheDir = d.path() + u"/cache"_s;
+        o.lang = u"en"_s;
+        I18n i18n;
+        auto tool = [&](const QStringList &args, int code) {
+            QString text;
+            QTextStream out(&text);
+            const int rc = run(args, o, i18n, out, out);
+            out.flush();
+            return rc == code ? text : u"<%1> "_s.arg(rc) + text;
+        };
+        qputenv("SOLWIND_HELPER_PLUGINS", QFile::encodeName(d.path() + u"/helper"_s));
+        const auto unset = qScopeGuard([] { qunsetenv("SOLWIND_HELPER_PLUGINS"); });
+        const QString why = u"NBFC/nbfc: the plugin list here still has the C++ plugin of an older Solwind, which this one doesn't use. A newer list has it as a JSON file"_s;
+        QCOMPARE(tool({ u"install"_s, u"NBFC/nbfc"_s }, 1).trimmed(), why);
+        QString list = tool({ u"list"_s }, 0);
+        QVERIFY2(!list.contains(u"NBFC"_s) && list.contains(u"1 more in the list are C++ plugins of an older Solwind"_s), qPrintable(list));
+        FakeWorld::writeAt(o.pluginDir + u"/NBFC/nbfc.so"_s, "x");
+        QCOMPARE(tool({ u"update"_s }, 1).trimmed(), why);
+        QVERIFY(QFile::exists(o.pluginDir + u"/NBFC/nbfc.so"_s));
+        list = tool({ u"list"_s }, 0);
+        QVERIFY2(list.contains(why) && !list.contains(u"solwind plugin remove"_s), qPrintable(list));
+    }
     // A way to fit that only a later Solwind knows: the plugin stays in the list, nobody says whether it fits
     void fitsOfANewerSolwind()
     {
@@ -204,6 +238,7 @@ private slots:
         QVERIFY(c.repository.startsWith(u"https://github.com/Solwind-app/"_s));
         QVERIFY(!c.plugins.isEmpty());
         for (const Entry &e : c.plugins) QVERIFY2(!e.fits.empty(), qPrintable(e.id));
+        if (!c.built.isEmpty()) QSKIP("plugin-catalog.json is from before 1.3.0: a release takes the published catalog of Solwind-plugins");
     }
     void fitsThisMachine()
     {
@@ -471,9 +506,9 @@ private slots:
         QByteArray entries;
         for (const char *id : { "HP/x-fan", "HP/cpp", "HP/bad", "HP/linked" })
             entries += "{\"id\": \"" + QByteArray(id) + "\", \"kind\": \"fan\", \"description\": \"x\", \"commit\": \"" + commit.toLatin1()
-                       + "\", \"fits\": {\"vendors\": [\"HP\"]}},";
+                       + "\", \"needs\": \"1.0.0\", \"fits\": {\"vendors\": [\"HP\"]}},";
         entries += "{\"id\": \"HP/kbd\", \"kind\": \"keyboard\", \"description\": \"x\", \"commit\": \"" + commit.toLatin1()
-                   + "\", \"fits\": {\"vendors\": [\"HP\"]}}";
+                   + "\", \"needs\": \"1.0.0\", \"fits\": {\"vendors\": [\"HP\"]}}";
         const QString catalog = d.path() + u"/catalog.json"_s;
         FakeWorld::writeAt(catalog, catalogWith(entries, "file://" + QFile::encodeName(bare)));
         Options o;

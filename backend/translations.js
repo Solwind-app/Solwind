@@ -31,6 +31,8 @@ var dict = {
         "%1 isn't installed": "%1 kurulu değil",
         "%1: installed by hand, replaced by the catalog's": "%1: elle kurulmuş, katalogdakiyle değiştirildi",
         "%1 isn't in the catalog (solwind plugins lists them)": "%1 katalogda yok (solwind plugins listeler)",
+        "%1: the plugin list here still has the C++ plugin of an older Solwind, which this one doesn't use. A newer list has it as a JSON file": "%1: buradaki eklenti listesinde hâlâ eski bir Solwind'in C++ eklentisi var, bu Solwind onu kullanmaz. Yeni listede JSON dosyası olarak var",
+        "%1 more in the list are C++ plugins of an older Solwind, not used any more: a newer list has them as JSON files": "Listedeki %1 eklenti daha eski bir Solwind'in C++ eklentisi, artık kullanılmıyor: yeni listede JSON dosyası olarak var",
         "%1: not in the catalog, left as it is": "%1: katalogda yok, olduğu gibi bırakıldı",
         "Another solwind plugin command is running": "Başka bir solwind plugin komutu çalışıyor",
         "Can't make %1": "%1 oluşturulamadı",

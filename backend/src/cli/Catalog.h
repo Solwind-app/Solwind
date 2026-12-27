@@ -34,7 +34,7 @@ struct Entry {
     QString id, kind, description, tested, commit;
     QString needs;                        // the oldest Solwind it works with ("" = any)
     QString older;                        // the commit that came with this Solwind, if the newest one needs a newer one
-    QString sha256;                       // a JSON plugin: of its file (a plugin that is built has none)
+    QString sha256;                       // of its file ("": a fan service's, which the fan helper doesn't run)
     Fits fits;
     // Root's fan helper runs the JSON fan plugins (solwind helper install); the others go into your home folder
     bool forHelper() const { return kind == QStringLiteral("fan") && !sha256.isEmpty(); }
@@ -48,6 +48,7 @@ struct Catalog {
     qint64 serial = 0;                    // counts up with every published one (0: never published)
     QString date;                         // when it was published, yyyy-MM-dd ("" if not said)
     QList<Entry> plugins;
+    QStringList built;                    // ids it has only as C++ plugins of Solwind 1.2 or older: nothing for this one
     QStringList skipped;                  // entries for a newer Solwind (a kind this one doesn't know): "<id>: <why>"
     const Entry *find(const QString &id) const;
 };

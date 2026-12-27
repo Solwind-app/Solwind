@@ -58,7 +58,7 @@ class TstCatalogStore : public QObject
     {
         return "{\"version\": 1, \"serial\": " + QByteArray::number(serial) + ", \"date\": \"2026-12-26\", \"repository\": \"file://"
              + QFile::encodeName(root(u"repo.git"_s)) + "\", \"plugins\": [{\"id\": \"T/" + name
-             + "\", \"kind\": \"fan\", \"description\": \"d\", \"commit\": \"" + QByteArray(40, 'a') + "\"}]}";
+             + "\", \"kind\": \"fan\", \"description\": \"d\", \"commit\": \"" + QByteArray(40, 'a') + "\", \"sha256\": \"" + QByteArray(64, '0') + "\"}]}";
     }
     QByteArray sign(const QByteArray &t, const QString &key = u"ours"_s, const QString &purpose = u"plugin-catalog@solwind"_s) const
     {

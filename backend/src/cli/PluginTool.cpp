@@ -110,6 +110,10 @@ private:
     void listText(const QList<Row> &rows, const QStringList &others, const QList<HelperPlugin> &helper);
     QString stateText(const Row &r) const;
     QString tailOfLog() const;
+    QString stillBuilt(const QString &id) const           // (Catalog::built)
+    {
+        return t(u"%1: the plugin list here still has the C++ plugin of an older Solwind, which this one doesn't use. A newer list has it as a JSON file"_s).arg(id);
+    }
     // Checks <srcDir>/<name>.plugin.json as solwindd will and puts it into the plugin folder; false: said why
     bool installFrom(const QString &srcDir, const QString &id, const QString &kind, QJsonObject record);
     // The installed plugin file of id (<id>.so or <id>.plugin.json), "" if neither is there
@@ -150,7 +154,9 @@ const Entry *Runner::entry(const QString &id, int *code)
     if (!catalog && !loadCatalog(kAskAgainS)) return nullptr;
     if (!catalog->find(id) && !loadCatalog(0)) return nullptr;     // (it may have been published a moment ago)
     const Entry *e = catalog->find(id);
-    if (!e) {
+    if (!e && catalog->built.contains(id)) {
+        fail(stillBuilt(id));
+    } else if (!e) {
         *code = 2;
         err << t(u"%1 isn't in the catalog (solwind plugins lists them)"_s).arg(id) << Qt::endl;
     } else if (e->commitHere().isEmpty()) {
@@ -389,8 +395,10 @@ void Runner::listText(const QList<Row> &rows, const QStringList &others, const Q
         if (r.behindHelper)
             out << u"    "_s << t(u"Not used for the fans while the fan helper's %1 finds its fans (it comes first)"_s).arg(helper.first().id) << Qt::endl;
     }
-    for (const QString &id : others)
-        out << id << u"\n    "_s << t(u"installed, not in the catalog (solwind plugin remove %1)"_s).arg(id) << Qt::endl;
+    for (const QString &id : others) {
+        if (catalog->built.contains(id)) out << stillBuilt(id) << Qt::endl;
+        else out << id << u"\n    "_s << t(u"installed, not in the catalog (solwind plugin remove %1)"_s).arg(id) << Qt::endl;
+    }
     if (!helper.isEmpty()) {
         out << Qt::endl << t(u"The fan helper's plugins (%1), asked first for the fans:"_s).arg(PluginLoader::helperFolder()) << Qt::endl;
         for (const HelperPlugin &h : helper)
@@ -398,6 +406,8 @@ void Runner::listText(const QList<Row> &rows, const QStringList &others, const Q
                 << t(u"Installed for the fan helper; solwind helper remove %1 takes it out"_s).arg(h.id) << Qt::endl;
     }
     out << Qt::endl;
+    if (!catalog->built.isEmpty())
+        out << t(u"%1 more in the list are C++ plugins of an older Solwind, not used any more: a newer list has them as JSON files"_s).arg(catalog->built.size()) << Qt::endl;
     if (!catalog->skipped.isEmpty())
         out << t(u"%1 more in the list are for a newer Solwind"_s).arg(catalog->skipped.size()) << Qt::endl;
     if (!catalog->date.isEmpty()) out << t(u"The plugin list is of %1"_s).arg(catalog->date) << Qt::endl;
@@ -510,6 +520,7 @@ int Runner::update(const QStringList &ids)
     for (const Installed &i : installed(o.pluginDir)) {
         if (!ids.isEmpty() && !ids.contains(i.id)) continue;
         const Entry *e = catalog->find(i.id);
+        if (!e && i.old && catalog->built.contains(i.id)) { fail(stillBuilt(i.id)); ++failed; continue; }
         if (!e) { out << t(u"%1: not in the catalog, left as it is"_s).arg(i.id) << Qt::endl; continue; }
         if (i.source == u"local"_s && !ids.contains(i.id)) {
             out << t(!i.old
