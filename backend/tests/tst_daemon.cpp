@@ -489,7 +489,7 @@ private slots:
         // (by priority: HP's zone plugins are asked before the single light, as the old built-in order)
         QCOMPARE(ids, (QStringList{ u"HP/hp-wmi-keyboard-zones"_s, u"HP/hp-wmi-rgb-zones"_s, u"HP/hp-wmi-keyboard"_s, u"MSI/msi-ec-keyboard"_s,
                                     u"NBFC/nbfc"_s, u"HP/hp-wmi-fan"_s, u"MSI/msi-fan"_s, u"OpenRGB/openrgb"_s, u"ASUS/asus-fan-curve"_s,
-                                    u"Alienware/alienware-fan-boost"_s, u"Lenovo/lenovo-wmi-fan"_s }));
+                                    u"Acer/acer-wmi-fan"_s, u"Alienware/alienware-fan-boost"_s, u"Lenovo/lenovo-wmi-fan"_s }));
         QCOMPARE(list[4].value(u"kind"_s).toString(), u"fan"_s);
         QCOMPARE(list[4].value(u"brand"_s).toString(), u"NBFC"_s);
         QCOMPARE(list[4].value(u"file"_s).toString(), QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.plugin.json"_s);
