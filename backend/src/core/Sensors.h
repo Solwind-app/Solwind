@@ -46,7 +46,7 @@ public:
     double gpu() const;
     double cpu() const;
     bool hasGpu() const;
-    // NBFC's fan i next to the first fan driver's fan i; only when the counts match
+    // the fan plugin's fan i next to the first fan driver's fan i; only when the counts match
     double rpm(int i, int nbfcFans) const;
     // The fan speed in this driver's file (fan<N>_input), for a fan plugin that names both. NaN: not read, or the driver
     // never reported one above 0 (some always say 0)

@@ -10,12 +10,12 @@ struct Paths {
     QString nbfcRoot;      // "" = the real NBFC files; SOLWIND_NBFC_ROOT=<folder> = a fake tree for tests (only read)
     QString udevRoot;      // "" = the real /etc/udev and /usr/lib/udev; SOLWIND_UDEV_ROOT=<folder> in tests (only read)
     // The app's own files the keyboard permission uses (dist/90-solwind.rules, scripts/kbd-rule-check.sh):
-    // SOLWIND_APP_DIR, else the source tree solwindd was built from (until phase 6 installs it next to them)
+    // SOLWIND_APP_DIR, else the folder they were installed to or built from
     QString appDir;
     QString home;          // $HOME: Caelestia's colour scheme is ~/.local/state/caelestia/scheme.json
 
     static Paths fromEnvironment();
-    // sys("/class/leds") -> /sys/class/leds, or <root>/sys/class/leds (as scripts/kbdinfo.sh does)
+    // sys("/class/leds") -> /sys/class/leds, or <root>/sys/class/leds
     QString sys(const QString &path) const { return sysRoot + QStringLiteral("/sys") + path; }
     // nbfc("/etc/nbfc/nbfc.json"): an NBFC file, under nbfcRoot in tests
     QString nbfc(const QString &path) const { return nbfcRoot + path; }

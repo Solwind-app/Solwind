@@ -7,7 +7,7 @@
 
 #include <optional>
 
-// Detection's answer (scripts/kbdinfo.sh / KeyboardScan lines) read into its parts
+// Detection's answer (KeyboardScan's lines) read into its parts
 // that depend on nothing else: the plugin and its lights, the light's values, the notes,
 // the permission rule. Which colour counts as chosen is the controller's, it needs the settings.
 struct KbdFound {

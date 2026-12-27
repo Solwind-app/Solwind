@@ -4,13 +4,13 @@
 
 #include <limits>
 
-// The graph's data: the last 10 minutes, one sample per successful NBFC status read. Not saved.
+// The graph's data: the last 10 minutes, one sample per successful read of the fan driver. Not saved.
 class SampleHistory
 {
 public:
     struct Sample {
         qint64 t = 0;                                        // ms since the epoch
-        double cpu = std::numeric_limits<double>::quiet_NaN();   // NBFC's temperature
+        double cpu = std::numeric_limits<double>::quiet_NaN();   // the fan driver's temperature
         double gpu = std::numeric_limits<double>::quiet_NaN();
         double fan = std::numeric_limits<double>::quiet_NaN();   // average current speed of the fans, %
     };
