@@ -23,7 +23,8 @@ please tell me if one is wrong.
 ## Caelestia
 
 [Solwind-quickshell](https://github.com/Solwind-app/Solwind-quickshell), Solwind's window, does it by itself: turn on
-**Caelestia** on its Keyboard page. Without the window, use Caelestia's own hook in `~/.config/caelestia/cli.json` (needs
+**Caelestia** on its Keyboard page. It needs its tray icon for that, or an effect that uses the theme: with neither, the
+app isn't running, and gives the colors when you open it. Without the window, use Caelestia's own hook in `~/.config/caelestia/cli.json` (needs
 `jq`):
 
 ```json
@@ -68,7 +69,7 @@ module, give them when solwindd is there and whenever they change:
 
 ```qml
 readonly property var theme: Solwind.connected ? [MyTheme.primary, MyTheme.secondary, MyTheme.tertiary].map(c => c.toString()) : []
-onThemeChanged: if (theme.length > 0) Solwind.send("keyboard.SetThemeColors", [theme])
+onThemeChanged: if (theme.length > 0) Solwind.send("keyboard", "SetThemeColors", [theme])
 ```
 
 `ThemeColors` is what an effect shows of them (empty: nobody gave any yet), `ThemeCount` how many it takes.
