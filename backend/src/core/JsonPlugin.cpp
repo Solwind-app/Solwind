@@ -144,6 +144,7 @@ JsonFan::JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *
     m_stillSince = QList<std::optional<qint64>>(m_spec.fans.size());
     m_stillReads = QList<int>(m_spec.fans.size(), 0);
     m_lowest = QList<int>(m_spec.fans.size(), m_spec.minPercent);
+    m_linked = QList<bool>(m_spec.fans.size(), false);
     now = [] { return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); };
     m_mode = QList<FanDriver::Mode>(m_spec.fans.size(), FanDriver::Mode::Automatic);
     m_timer.setInterval(5000);
@@ -209,15 +210,7 @@ void JsonFan::poll()
     // looked up again whenever the folder isn't this driver's any more
     const bool moved = m_drv.relocate();
     const QString &dir = m_drv.dir();
-    // The fans' stable ids: the plugin, the device the driver belongs to, the speed file (a driver without a device
-    // link: its hwmon name). Made from the first folder found and kept for as long as solwindd runs, also when the
-    // driver comes back as another hwmon<n> or another device: the core keeps a driven fan's state under its id, and a
-    // new id would leave that state without a fan (the fans would go back to automatic and the setting be lost)
-    if (!dir.isEmpty() && m_fans.value(0).id.isEmpty()) {
-        QString device = hwmonDevice(dir);
-        if (device.isEmpty()) device = u"name/"_s + m_spec.hwmonName;
-        for (int i = 0; i < m_fans.size(); ++i) m_fans[i].id = FanId::json(m_id, FanId::escaped(device), m_spec.fans[i].pwm);
-    }
+    nameFans();
     if (m_spec.temperature == u"cpu"_s) {
         if (m_tempFile.isEmpty() || !QFileInfo::exists(m_tempFile)) m_tempFile = sysfs::cpuTempFile(paths);
     } else {
@@ -230,72 +223,14 @@ void JsonFan::poll()
     const bool modesRead = up && m_up && !m_mode.contains(Mode::Unknown);   // (just back: nothing is judged yet)
     m_temp = sysfs::readMilliCelsius(m_tempFile);
 
-    // The firmware took fans back by itself (only if the file says it does that on purpose): left to it. Only from a
-    // mode file read well that says "auto": a failed read or another mode (full speed) isn't taken for it.
-    // Not right after a speed: the fan helper may hold it for up to a second, and a curve reads "auto" while it is
-    // written. What was asked is taken to hold until the next read then: shown as automatic, the control would write the
-    // speed again, and a firmware that did take the fans would never be noticed.
-    QList<int> takenBack;
-    const bool settled = !m_speedAt || now() - *m_speedAt >= 2000;
-    if (m_spec.firmwareTakesOver && modesRead)
-        for (int i = 0; i < m_pct.size(); ++i) {
-            if (m_pct[i] < 0 || m_mode[i] != Mode::Automatic) continue;
-            if (settled) takenBack << i;
-            else m_mode[i] = Mode::Untold;
-        }
+    const QList<int> takenBack = modesRead ? takenByFirmware() : QList<int>();
     for (int i : takenBack) m_pct[i] = -1;
-
-    const QList<int> run = m_drv.runsAt(m_pct);
-    QList<Fan> fans = m_fans;
-    for (int i = 0; i < fans.size(); ++i) {
-        Fan &f = fans[i];
-        f.temp = m_temp;
-        // What the driver really does; with one mode file, a fan asked to be automatic next to one with a speed runs
-        // with that one (it counts as handed back)
-        const bool linked = manual(i) && m_pct[i] < 0 && run[i] >= 0;
-        f.autoControl = !manual(i) || linked;
-        // (a driver that doesn't tell how fast it runs: what was asked, 0 on automatic)
-        f.current = up ? m_drv.speed(i).value_or(manual(i) ? std::max(run[i], 0) : 0) : 0;
-        m_lowest[i] = m_drv.lowestPercent(i);
-        if (m_linked.size() != fans.size()) m_linked = QList<bool>(fans.size(), false);
-        m_linked[i] = linked;
-        f.target = f.autoControl ? f.current : m_pct[i];
-    }
+    readFans(up);
     const bool changedNow = moved || nbfc != m_nbfc || writable != m_writable || up != m_up;
     m_nbfc = nbfc;
     m_writable = writable;
     m_up = up;
-    m_fans = fans;
-    // A fan that doesn't turn although it is asked to (the driver may not take speeds on this laptop: a board where the
-    // command does nothing; or the fan is stuck): back to automatic, and said
-    QList<int> still = up && modesRead && m_writable ? notTurning() : QList<int>();
-    if (!still.isEmpty()) {
-        QStringList named;
-        for (int i : still) named << m_spec.fans[i].name;
-        const QString why = m_host.t(u"%1 didn't turn for 15 s although Solwind asked for half its speed or more: back on automatic. The driver may not take speeds on this laptop, or the fan is stuck."_s)
-                                .arg(named.join(u", "_s));
-        std::fprintf(stderr, "solwindd: %s\n", qPrintable(why));
-        // (one mode file: none can be handed back alone.) Said only once it took: a hand-back that failed is tried
-        // again by the same rule, without a new notice each time
-        const bool all = m_spec.sharedMode() || still.size() == m_pct.size();
-        auto gone = [this, why](int fan) {
-            return [this, fan, why](bool ok, const QString &error) {
-                if (ok) emit handedBack(fan, why);
-                else std::fprintf(stderr, "solwindd: handing it back failed: %s\n", qPrintable(error));
-            };
-        };
-        if (m_helperSha.isEmpty()) {
-            if (all) m_pct.fill(-1);
-            else for (int i : still) m_pct[i] = -1;
-            const QString e = apply();
-            const QList<int> which = all ? QList<int>{ -1 } : still;
-            for (int i : which) gone(i)(e.isEmpty(), e);
-        } else if (all) {
-            helperChange(-1, -1, gone(-1));
-        } else {
-            for (int i : still) helperChange(i, -1, gone(i));
-        }
-    }
+    if (const QList<int> still = modesRead && m_writable ? notTurning() : QList<int>(); !still.isEmpty()) giveUpOn(still);
     if (!takenBack.isEmpty()) {
         const QString why = m_host.t(u"The firmware took the fans back; Solwind leaves them to it"_s);
         // (one mode file: all of them went back)
@@ -310,6 +245,84 @@ void JsonFan::poll()
         else claim();
     }
     if (changedNow) emit changed();
+}
+
+// The fans' stable ids: the plugin, the device the driver belongs to, the speed file (a driver without a device link: its
+// hwmon name). Made from the first folder found and kept for as long as solwindd runs, also when the driver comes back as
+// another hwmon<n> or another device: the core keeps a driven fan's state under its id, and a new id would leave that
+// state without a fan (the fans would go back to automatic and the setting be lost)
+void JsonFan::nameFans()
+{
+    const QString &dir = m_drv.dir();
+    if (dir.isEmpty() || !m_fans.value(0).id.isEmpty()) return;
+    QString device = hwmonDevice(dir);
+    if (device.isEmpty()) device = u"name/"_s + m_spec.hwmonName;
+    for (int i = 0; i < m_fans.size(); ++i) m_fans[i].id = FanId::json(m_id, FanId::escaped(device), m_spec.fans[i].pwm);
+}
+
+// The fans the firmware took back by itself (only if the file says it does that on purpose): they are left to it. Only
+// from a mode file read well that says "auto": a failed read or another mode (full speed) isn't taken for it.
+// Not right after a speed: the fan helper may hold it for up to a second, and a curve reads "auto" while it is written.
+// What was asked is taken to hold until the next read then: shown as automatic, the control would write the speed again,
+// and a firmware that did take the fans would never be noticed.
+QList<int> JsonFan::takenByFirmware()
+{
+    QList<int> out;
+    if (!m_spec.firmwareTakesOver) return out;
+    const bool settled = !m_speedAt || now() - *m_speedAt >= 2000;
+    for (int i = 0; i < m_pct.size(); ++i) {
+        if (m_pct[i] < 0 || m_mode[i] != Mode::Automatic) continue;
+        if (settled) out << i;
+        else m_mode[i] = Mode::Untold;
+    }
+    return out;
+}
+
+// What the driver really does, per fan; up: its folder is there
+void JsonFan::readFans(bool up)
+{
+    const QList<int> run = m_drv.runsAt(m_pct);
+    for (int i = 0; i < m_fans.size(); ++i) {
+        Fan &f = m_fans[i];
+        f.temp = m_temp;
+        // With one mode file, a fan asked to be automatic next to one with a speed runs with that one (it counts as
+        // handed back)
+        m_linked[i] = manual(i) && m_pct[i] < 0 && run[i] >= 0;
+        f.autoControl = !manual(i) || m_linked[i];
+        // (a driver that doesn't tell how fast it runs: what was asked, 0 on automatic)
+        f.current = up ? m_drv.speed(i).value_or(manual(i) ? std::max(run[i], 0) : 0) : 0;
+        f.target = f.autoControl ? f.current : m_pct[i];
+        m_lowest[i] = m_drv.lowestPercent(i);
+    }
+}
+
+// Fans that don't turn although they are asked to (the driver may not take speeds on this laptop: a board where the
+// command does nothing; or the fan is stuck): back to automatic, and said
+void JsonFan::giveUpOn(const QList<int> &still)
+{
+    QStringList named;
+    for (int i : still) named << m_spec.fans[i].name;
+    const QString why = m_host.t(u"%1 didn't turn for 15 s although Solwind asked for half its speed or more: back on automatic. The driver may not take speeds on this laptop, or the fan is stuck."_s)
+                            .arg(named.join(u", "_s));
+    std::fprintf(stderr, "solwindd: %s\n", qPrintable(why));
+    // Said to the user only once it took: a hand-back that failed is tried again by the same rule, without a new notice
+    // each time
+    const auto gone = [this, why](int fan) {
+        return [this, fan, why](bool ok, const QString &error) {
+            if (ok) emit handedBack(fan, why);
+            else std::fprintf(stderr, "solwindd: handing it back failed: %s\n", qPrintable(error));
+        };
+    };
+    // (one mode file: none can be handed back alone)
+    const QList<int> which = m_spec.sharedMode() || still.size() == m_pct.size() ? QList<int>{ -1 } : still;
+    if (!m_helperSha.isEmpty()) {
+        for (int i : which) helperChange(i, -1, gone(i));
+        return;
+    }
+    if (which.contains(-1)) m_pct.fill(-1);
+    else for (int i : still) m_pct[i] = -1;
+    const QString e = apply();
+    for (int i : which) gone(i)(e.isEmpty(), e);
 }
 
 // (a driver that never tells its mode: what was asked is taken to hold)
