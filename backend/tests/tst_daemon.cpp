@@ -236,9 +236,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
         const QString fans = u"/solwind/Fans"_s;
         QTRY_VERIFY_WITH_TIMEOUT(getProperty(fans, u"solwind.Fans"_s, u"Running"_s).toBool(), 5000);
+        QString lang = u"en"_s;
         auto run = [&](const QStringList &args, QString *out = nullptr, QString *err = nullptr) {
             QProcess c;
-            c.setProcessEnvironment(m_world.env());
+            QProcessEnvironment env = m_world.env();
+            env.insert(u"SOLWIND_LANG"_s, lang);              // (as bin/solwind gives it)
+            c.setProcessEnvironment(env);
             c.start(QStringLiteral(SOLWINDD_PATH), QStringList{ u"--fan"_s } + args);
             c.waitForFinished(10000);
             if (out) *out = QString::fromUtf8(c.readAllStandardOutput()).trimmed();
@@ -256,11 +259,12 @@ private slots:
         const QString defaultCurve = curveOf(setting(0));
         QString out, err;
         QCOMPARE(run({ u"1"_s, u"fixed"_s, u"40"_s }, &out), 0);
-        QCOMPARE(out, u"1: fixed 40 %"_s);
+        QCOMPARE(out, u"Fan 1: fixed 40%"_s);
         QTRY_COMPARE_WITH_TIMEOUT(setting(0).value(u"mode"_s).toInt(), 1, 3000);
         QCOMPARE(setting(0).value(u"fixed"_s).toDouble(), 0.4);
         QCOMPARE(curveOf(setting(0)), defaultCurve);              // (kept)
         QCOMPARE(run({ u"2"_s, u"curve"_s, u"45:20"_s, u"60:50"_s, u"80:100"_s, u"--source"_s, u"gpu"_s }, &out), 0);
+        QCOMPARE(out, u"Fan 2: curve 45:20 60:50 80:100 (source gpu)"_s);
         QTRY_COMPARE_WITH_TIMEOUT(setting(1).value(u"mode"_s).toInt(), 2, 3000);
         QCOMPARE(curveOf(setting(1)), u"45:20 60:50 80:100"_s);
         QCOMPARE(setting(1).value(u"src"_s).toString(), u"gpu"_s);
@@ -268,7 +272,12 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(setting(0).value(u"mode"_s).toInt(), 2, 3000);
         QCOMPARE(curveOf(setting(0)), defaultCurve);
         QCOMPARE(setting(0).value(u"fixed"_s).toDouble(), 0.4);    // (kept)
-        QCOMPARE(run({ u"1"_s, u"auto"_s }), 0);
+        lang = u"tr"_s;
+        QCOMPARE(run({ u"1"_s, u"fixed"_s, u"35"_s }, &out), 0);
+        QCOMPARE(out, u"Fan 1: sabit %35"_s);                       // (the percent sign first)
+        QCOMPARE(run({ u"1"_s, u"auto"_s }, &out), 0);
+        QCOMPARE(out, u"Fan 1: otomatik"_s);
+        lang = u"en"_s;
         QTRY_COMPARE_WITH_TIMEOUT(setting(0).value(u"mode"_s).toInt(), 0, 3000);
         // refused
         QCOMPARE(run({ u"3"_s, u"auto"_s }, nullptr, &err), 2);
@@ -282,16 +291,17 @@ private slots:
         QCOMPARE(setting(0).value(u"mode"_s).toInt(), 0);          // (nothing changed by those)
         // Global
         QCOMPARE(run({ u"all"_s, u"fixed"_s, u"60"_s }, &out), 0);
-        QCOMPARE(out, u"all: fixed 60 %"_s);
+        QCOMPARE(out, u"Global setting (every fan): fixed 60%"_s);
         QTRY_VERIFY_WITH_TIMEOUT(getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
         QCOMPARE(getProperty(fans, u"solwind.Fans"_s, u"Global"_s).toMap().value(u"fixed"_s).toDouble(), 0.6);
         QCOMPARE(run({ u"1"_s, u"fixed"_s, u"30"_s }, nullptr, &err), 0);
-        QCOMPARE(err, u"global"_s);                                 // (it ruled fan 1 too: off now, and fan 2 keeps it)
+        QVERIFY2(err.contains(u"it left the Global setting"_s), qPrintable(err));   // (it ruled fan 1 too: off now, and fan 2 keeps it)
         QTRY_VERIFY_WITH_TIMEOUT(!getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
         QCOMPARE(setting(0).value(u"fixed"_s).toDouble(), 0.3);
         QCOMPARE(setting(1).value(u"fixed"_s).toDouble(), 0.6);
         QCOMPARE(run({ u"all"_s, u"auto"_s }), 0);
-        QCOMPARE(run({ u"all"_s, u"off"_s }), 0);
+        QCOMPARE(run({ u"all"_s, u"off"_s }, &out), 0);
+        QCOMPARE(out, u"Global setting off: every fan follows its own setting"_s);
         QTRY_VERIFY_WITH_TIMEOUT(!getProperty(fans, u"solwind.Fans"_s, u"GlobalOn"_s).toBool(), 3000);
         // Fans "id" and SetFanById (API 2): NBFC's fans give no id of their own, so they are known by position
         const VariantMapList list = getProperty(fans, u"solwind.Fans"_s, u"Fans"_s).value<VariantMapList>();

@@ -374,34 +374,9 @@ case "${1:-}" in
         esac
         need_up
         shift
-        fanerr=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/solwind-fan.XXXXXX") || exit 1
-        said=$("$daemon" --fan "$@" 2>"$fanerr")
+        SOLWIND_LANG=$lang "$daemon" --fan "$@"
         rc=$?
-        if [ $rc = 0 ]; then
-            what=${said#*: }
-            case "$1:$what" in
-                all:off|"all:all off") t "Global setting off: every fan follows its own setting" "Genel ayar kapalı: her fan kendi ayarını izler" ;;
-                *)
-                    case "$what" in
-                        auto) tr_what=$(t "automatic" "otomatik") ;;
-                        "fixed "*) p=${what#fixed }; p=${p% %}; tr_what=$(t "fixed $p%" "sabit %$p") ;;
-                        curve*) tr_what=$(t "curve${what#curve}" "eğri${what#curve}") ;;
-                        *) tr_what=$what ;;
-                    esac
-                    case "$tr_what" in *"(source "*) tr_what=$(printf '%s' "$tr_what" | sed "s/(source /($(t "source" "kaynak") /") ;; esac
-                    if [ "$1" = all ]; then t "Global setting (every fan): $tr_what" "Genel ayar (bütün fanlar): $tr_what"
-                    else t "Fan $1: $tr_what" "Fan $1: $tr_what"; fi ;;
-            esac
-            if [ "$(cat "$fanerr")" = global ]; then
-                err "  (it left the Global setting, or the profile, all fans ran by; the others keep that as their own setting)" \
-                    "  (bütün fanların izlediği Genel ayardan ya da profilden ayrıldı; ötekiler onu kendi ayarı olarak sürdürüyor)"
-            fi
-        elif [ $rc = 4 ]; then
-            not_running
-        else
-            cat "$fanerr" >&2
-        fi
-        rm -f "$fanerr"
+        [ $rc != 4 ] || not_running
         exit $rc ;;
     watch)
         # Also while solwindd doesn't run: it says so and follows it when it starts

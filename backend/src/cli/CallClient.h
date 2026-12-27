@@ -15,8 +15,8 @@ int call(const QStringList &args);
 int get(const QStringList &args);
 // `solwindd --fan <n|all> auto | fixed <percent> | curve <°C:%>... [--source cpu|gpu|max] | off` (bin/solwind fan):
 // one fan's setting (n from 1, as the status shows them) or the one of all of them (ChangeFan, ChangeAllFans: the parts
-// not given stay). solwindd checks every value. Exit as call(); 2 wrong usage. Prints one line saying what is set now;
-// "global" (stderr) when a fan was set while the Global setting ruled it: that is off now.
+// not given stay). solwindd checks every value. Exit as call(); 2 wrong usage. Prints one line saying what is set now,
+// in the language of SOLWIND_LANG; on stderr when a fan was set while the Global setting ruled it: that is off now.
 int fan(const QStringList &args);
 
 } // namespace CallClient

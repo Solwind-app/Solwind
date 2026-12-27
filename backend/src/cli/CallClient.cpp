@@ -2,6 +2,7 @@
 
 #include "client/Api.h"
 #include "client/DBusValue.h"
+#include "core/I18n.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -111,6 +112,14 @@ int call(const QStringList &args)
 namespace {
 const QString propsIface = u"org.freedesktop.DBus.Properties"_s;
 
+// A text in the user's language (SOLWIND_LANG, which bin/solwind works out; else the system's)
+QString t(const QString &s)
+{
+    static const I18n i18n;
+    const QString lang = qEnvironmentVariable("SOLWIND_LANG");
+    return i18n.tIn(lang.isEmpty() ? i18n.lang() : lang, s);
+}
+
 // A property's value, nullopt and the exit code if it couldn't be read
 std::optional<QVariant> property(const solwindapi::Object &o, const QString &name, int *rc)
 {
@@ -121,7 +130,7 @@ std::optional<QVariant> property(const solwindapi::Object &o, const QString &nam
 
 struct FanChange {
     QVariantMap fields;        // for ChangeFan / ChangeAllFans
-    QString said;              // "fixed 40 %"
+    QString said;              // "fixed 40%", in the user's language
 };
 
 // auto | fixed <percent> | curve [<°C:%>...], and --source <cpu|gpu|max> anywhere after it. nullopt: why ("" = the usage)
@@ -134,16 +143,16 @@ std::optional<FanChange> fanChange(QStringList words, QString *why)
         words.remove(i, 2);
     }
     const QString mode = words.value(0);
-    c.said = words.join(u' ');
     if (mode == u"auto"_s && words.size() == 1) {
         c.fields.insert(u"mode"_s, 0);
+        c.said = t(u"automatic"_s);
     } else if (mode == u"fixed"_s && words.size() == 2) {
         bool ok = false;
         const int p = QString(words[1]).remove(u'%').toInt(&ok);
         if (!ok || p < 0 || p > 100) { *why = u"fixed: a whole percent from 0 to 100"_s; return std::nullopt; }
         c.fields.insert(u"mode"_s, 1);
         c.fields.insert(u"fixed"_s, p / 100.0);
-        c.said = u"fixed %1 %"_s.arg(p);
+        c.said = t(u"fixed %1%"_s).arg(p);
     } else if (mode == u"curve"_s && words.size() != 2) {      // (alone: the curve it has)
         QVariantList pts;
         for (const QString &x : words.mid(1)) {
@@ -155,10 +164,11 @@ std::optional<FanChange> fanChange(QStringList words, QString *why)
         }
         c.fields.insert(u"mode"_s, 2);
         if (!pts.isEmpty()) c.fields.insert(u"curve"_s, pts);
+        c.said = QStringList(QStringList{ t(u"curve"_s) } + words.mid(1)).join(u' ');
     } else {
         return std::nullopt;
     }
-    if (c.fields.contains(u"src"_s)) c.said += u" (source "_s + c.fields.value(u"src"_s).toString() + u')';
+    if (c.fields.contains(u"src"_s)) c.said += u" ("_s + t(u"source %1"_s).arg(c.fields.value(u"src"_s).toString()) + u')';
     return c;
 }
 } // namespace
@@ -172,7 +182,7 @@ int fan(const QStringList &args)
     const auto &fans = *solwindapi::object(u"fans"_s);
     if (args == QStringList{ u"all"_s, u"off"_s }) {
         if (const int rc = send(method(fans, fans.iface, u"SetGlobalOn"_s, { false }), 30000); rc != Ok) return rc;
-        print(u"all off"_s);
+        print(t(u"Global setting off: every fan follows its own setting"_s));
         return Ok;
     }
     const bool all = args.value(0) == u"all"_s;
@@ -188,7 +198,7 @@ int fan(const QStringList &args)
     int rc = Ok;
     if (all) {
         rc = send(method(fans, fans.iface, u"ChangeAllFans"_s, { change->fields }), 30000);
-        if (rc == Ok) print(u"all: "_s + change->said);
+        if (rc == Ok) print(t(u"Global setting (every fan): %1"_s).arg(change->said));
         return rc;
     }
     const auto list = property(fans, u"Fans"_s, &rc);
@@ -201,8 +211,9 @@ int fan(const QStringList &args)
     }
     rc = send(method(fans, fans.iface, u"ChangeFan"_s, { known[n - 1].toMap().value(u"id"_s), change->fields }), 30000);
     if (rc != Ok) return rc;
-    print(u"%1: %2"_s.arg(n).arg(change->said));
-    if (global->toBool()) printErr(u"global"_s);          // (it ruled every fan; it went off)
+    print(t(u"Fan %1: %2"_s).arg(QString::number(n), change->said));
+    if (global->toBool())
+        printErr(u"  ("_s + t(u"it left the Global setting, or the profile, all fans ran by; the others keep that as their own setting"_s) + u')');
     return Ok;
 }
 
