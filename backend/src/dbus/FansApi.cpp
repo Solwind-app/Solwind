@@ -4,7 +4,7 @@
 #include "core/FanState.h"
 #include "core/History.h"
 #include "core/I18n.h"
-#include "core/JsonPlugin.h"
+#include "core/JsonFan.h"
 #include "core/Sensors.h"
 #include "plugins/FanPlugin.h"
 #include "plugins/FanService.h"

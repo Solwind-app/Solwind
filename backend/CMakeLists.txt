@@ -118,6 +118,8 @@ add_library(solwind_core STATIC
     src/core/HelperClient.cpp
     src/core/WriteBlocked.cpp
     src/core/I18n.cpp
+    src/core/JsonFan.cpp
+    src/core/JsonKeyboard.cpp
     src/core/JsonPlugin.cpp
     src/core/CoreHost.h
     src/core/KbdIo.cpp

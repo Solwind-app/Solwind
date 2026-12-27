@@ -2,7 +2,7 @@
 
 #include "FanController.h"
 #include "I18n.h"
-#include "JsonPlugin.h"
+#include "JsonFan.h"
 #include "KeyboardController.h"
 #include "KeyboardText.h"
 #include "NoFanPlugin.h"

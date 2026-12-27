@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "core/JsonFan.h"
 #include "core/JsonPlugin.h"
 
 #include <csignal>

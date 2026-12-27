@@ -4,6 +4,7 @@
 // and the plugin loader's helper folder.
 #include "TestHost.h"
 #include "core/FanController.h"
+#include "core/JsonFan.h"
 #include "core/JsonPlugin.h"
 #include "core/WriteBlocked.h"
 #include "core/PluginLoader.h"

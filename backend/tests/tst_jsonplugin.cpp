@@ -5,6 +5,7 @@
 #include "TestEnv.h"
 #include "TestHost.h"
 #include "core/FanId.h"
+#include "core/JsonFan.h"
 #include "core/JsonPlugin.h"
 
 #include <QDir>
