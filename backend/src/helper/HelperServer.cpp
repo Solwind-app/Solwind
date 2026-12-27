@@ -5,12 +5,12 @@
 #include "HelperServer.h"
 
 #include "fan/JsonFanSpec.h"
+#include "fan/PluginFiles.h"
 #include "fan/RootFiles.h"
 #include "plugins/Sysfs.h"
 
 #include <QCryptographicHash>
 #include <QDir>
-#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -510,15 +510,11 @@ QStringList HelperServer::handBackLeftManual()
 {
     QStringList done;
     if (!QFileInfo(m_opt.pluginDir).isDir()) return done;
-    QDirIterator it(m_opt.pluginDir, { u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
-    QStringList files;
-    while (it.hasNext()) files << it.next();
-    files.sort();
-    for (const QString &file : files) {
-        const QString id = QDir(m_opt.pluginDir).relativeFilePath(file).chopped(12);
+    for (const PluginPath &p : pluginFiles(m_opt.pluginDir)) {
+        if (!p.json) continue;
         QString code, error;
-        const auto spec = loadPlugin(id, nullptr, &code, &error);
-        if (!spec) { if (code != u"not-found"_s) log(u"%1: %2"_s.arg(id, error)); continue; }
+        const auto spec = loadPlugin(p.id, nullptr, &code, &error);
+        if (!spec) { if (code != u"not-found"_s) log(u"%1: %2"_s.arg(p.id, error)); continue; }
         // (a plugin that may not write never took the fans: a manual mode is another program's)
         if (!spec->mayWrite(m_opt.paths)) continue;
         auto d = std::make_unique<FanDriver>(*spec, m_opt.paths);

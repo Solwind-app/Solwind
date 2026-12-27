@@ -1,6 +1,7 @@
 #include "PluginLoader.h"
 
 #include "JsonPlugin.h"
+#include "fan/PluginFiles.h"
 #include "fan/RootFiles.h"
 
 #include "plugins/SolwindPlugin.h"
@@ -8,7 +9,6 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
-#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -105,76 +105,63 @@ void PluginLoader::load(const QStringList &folders)
         const bool viaHelper = root == QDir(helperFolder()).absolutePath();
         struct stat rootSt{};
         ::stat(QFile::encodeName(root).constData(), &rootSt);
-        QStringList files;
-        QDirIterator it(root, { u"*.so"_s, u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) files << it.next();
-        files.sort();
-        for (const QString &file : files) {
-            const bool json = file.endsWith(u".plugin.json"_s);
-            const QString base = file.chopped(json ? 12 : 3);   // <folder>/<Brand>/<name>
+        for (const PluginPath &path : pluginFiles(root)) {
+            const QString &file = path.file, &id = path.id;
+            const QString base = root + u'/' + id;
             if (QFileInfo::exists(base + u".disabled"_s)) {
                 m_turnedOff << file;
-                seen << QDir(root).relativeFilePath(base);       // (its id: not from another folder either)
+                seen << id;                                      // (not from another folder either)
                 continue;
             }
             const QString why = refusal(file, root);
             if (!why.isEmpty()) { m_failures.append({ file, why }); continue; }
-            const QString id = QDir(root).relativeFilePath(base);
-            if (viaHelper && !json) { m_failures.append({ file, u"the fan helper uses JSON plugins only"_s }); continue; }
+            if (viaHelper && !path.json) { m_failures.append({ file, u"the fan helper uses JSON plugins only"_s }); continue; }
             // The helper's: its own mark (in /run, 2 h, this boot), made by the folder's owner (root); else the user's
             const bool testing = viaHelper ? rootfiles::markValid(helperTestingFolder() + u'/' + id, rootSt.st_uid,
                                                                   helperTestingFolder(), rootfiles::boottimeNs())
                                            : QFileInfo::exists(base + u".testing"_s);
-            if (json) { loadJson(file, id, seen, testing, viaHelper); continue; }
-            auto *loader = new QPluginLoader(file);
-            const QJsonObject meta = loader->metaData();
-            if (meta.value(u"IID"_s).toString() != QLatin1String(SolwindPlugin_iid)) {
-                m_failures.append({ file, meta.isEmpty() ? u"not a Solwind plugin"_s
-                                                         : u"made for another plugin interface (%1)"_s.arg(meta.value(u"IID"_s).toString()) });
-                delete loader;
-                continue;
-            }
-            const QJsonObject md = meta.value(u"MetaData"_s).toObject();
-            Plugin p;
-            p.id = md.value(u"id"_s).toString();
-            p.brand = md.value(u"brand"_s).toString();
-            p.module = md.value(u"module"_s).toString();
-            p.kind = md.value(u"kind"_s).toString();
-            p.version = md.value(u"version"_s).toString();
-            p.description = md.value(u"description"_s).toString();
-            p.priority = md.value(u"priority"_s).toInt(100);
-            p.file = file;
-            p.testing = testing;
-            if (p.id.isEmpty() || (p.kind != u"fan"_s && p.kind != u"keyboard"_s)) {
-                m_failures.append({ file, u"no id or kind in its metadata"_s });
-                delete loader;
-                continue;
-            }
-            // Built against another SDK (another version, or changed headers: its classes may differ): never loaded,
-            // it must be built again
-            const QString sdk = md.value(u"sdk"_s).toString();
-            if (sdk != QLatin1String(SOLWIND_SDK_ID)) {
-                m_failures.append({ file, u"built for Solwind %1, this is %2: build it again"_s
-                                              .arg(sdk.isEmpty() ? u"?"_s : sdk, QLatin1String(SOLWIND_SDK_ID)) });
-                delete loader;
-                continue;
-            }
-            if (seen.contains(p.id)) { m_failures.append({ file, u"%1 is loaded already from another folder"_s.arg(p.id) }); delete loader; continue; }
-            QString threw;
-            p.instance = qobject_cast<SolwindPlugin *>(guarded(&threw, [&] { return loader->instance(); }));
-            if (!p.instance) {
-                m_failures.append({ file, threw.isEmpty() ? loader->errorString() : threw });
-                delete loader;
-                continue;
-            }
-            seen << p.id;
-            m_loaders << loader;
-            m_plugins << p;
+            if (path.json) loadJson(file, id, seen, testing, viaHelper);
+            else loadSo(file, seen, testing);
         }
     }
     std::stable_sort(m_plugins.begin(), m_plugins.end(), [](const Plugin &a, const Plugin &b) {
         return a.priority != b.priority ? a.priority < b.priority : a.id < b.id;
     });
+}
+
+// A C++ plugin: its metadata is read and checked before its code is let in
+void PluginLoader::loadSo(const QString &file, QStringList &seen, bool testing)
+{
+    const auto refuse = [&](const QString &why) { m_failures.append({ file, why }); };
+    auto loader = std::make_unique<QPluginLoader>(file);
+    const QJsonObject meta = loader->metaData();
+    const QString iid = meta.value(u"IID"_s).toString();
+    if (iid != QLatin1String(SolwindPlugin_iid))
+        return refuse(meta.isEmpty() ? u"not a Solwind plugin"_s : u"made for another plugin interface (%1)"_s.arg(iid));
+    const QJsonObject md = meta.value(u"MetaData"_s).toObject();
+    Plugin p;
+    p.id = md.value(u"id"_s).toString();
+    p.brand = md.value(u"brand"_s).toString();
+    p.module = md.value(u"module"_s).toString();
+    p.kind = md.value(u"kind"_s).toString();
+    p.version = md.value(u"version"_s).toString();
+    p.description = md.value(u"description"_s).toString();
+    p.priority = md.value(u"priority"_s).toInt(100);
+    p.file = file;
+    p.testing = testing;
+    if (p.id.isEmpty() || (p.kind != u"fan"_s && p.kind != u"keyboard"_s)) return refuse(u"no id or kind in its metadata"_s);
+    // Built against another SDK (another version, or changed headers: its classes may differ): never loaded, it must be
+    // built again
+    const QString sdk = md.value(u"sdk"_s).toString();
+    if (sdk != QLatin1String(SOLWIND_SDK_ID))
+        return refuse(u"built for Solwind %1, this is %2: build it again"_s.arg(sdk.isEmpty() ? u"?"_s : sdk, QLatin1String(SOLWIND_SDK_ID)));
+    if (seen.contains(p.id)) return refuse(u"%1 is loaded already from another folder"_s.arg(p.id));
+    QString threw;
+    p.instance = qobject_cast<SolwindPlugin *>(guarded(&threw, [&] { return loader->instance(); }));
+    if (!p.instance) return refuse(threw.isEmpty() ? loader->errorString() : threw);
+    seen << p.id;
+    m_loaders << loader.release();                               // (kept: never unloaded)
+    m_plugins << p;
 }
 
 // A JSON plugin: read and checked whole (JsonPlugin::parse) before anything of it is used

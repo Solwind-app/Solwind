@@ -85,7 +85,7 @@ endforeach()
 # code that writes its driver files. It uses the SDK's sysfs helpers; whoever links it brings them (solwindd: the SDK,
 # solwind-helper: its own copy, it loads no SDK)
 add_library(solwind_fan STATIC src/fan/FanDriver.cpp src/fan/FanDriver.h src/fan/JsonFanSpec.cpp src/fan/JsonFanSpec.h
-    src/fan/JsonRead.h src/fan/RootFiles.cpp src/fan/RootFiles.h)
+    src/fan/JsonRead.h src/fan/PluginFiles.cpp src/fan/PluginFiles.h src/fan/RootFiles.cpp src/fan/RootFiles.h)
 target_include_directories(solwind_fan PUBLIC src)
 target_link_libraries(solwind_fan PUBLIC Qt6::Core)
 target_compile_definitions(solwind_fan PUBLIC QT_NO_CAST_FROM_ASCII QT_NO_CAST_TO_ASCII)

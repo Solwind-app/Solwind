@@ -18,8 +18,7 @@ class SolwindPlugin;
 // Loads the plugin files (SolwindPlugin.h) at start. Folders, in order: $SOLWIND_PLUGIN_PATH (colon separated; tests,
 // development) when set; else <solwindd's own folder>/plugins and $XDG_DATA_HOME/solwind/plugins
 // (~/.local/share/solwind/plugins). Every *.so and *.plugin.json (a JSON plugin, JsonPlugin.h) below them (any depth:
-// by brand) is tried; a plugin id seen before is
-// skipped (the first folder wins). Not loaded, and reported: another interface version, no plugin metadata, built for
+// by brand) is tried; a plugin id seen before is skipped (the first folder wins). Not loaded, and reported: another interface version, no plugin metadata, built for
 // another SDK (its "sdk": the Solwind version and a hash of the SDK headers, SOLWIND_SDK_ID), a link, a file another
 // user could change, or one in a folder (up to the plugin folder) another user could change (writable by group /
 // others, or owned by someone else than you or root). A plugin turned off by `solwind plugin disable` (a file
@@ -64,6 +63,8 @@ public:
     QStringList fanPluginIds() const;      // of the loaded ones, whether they found their driver or not
 
 private:
+    // Checks and loads one file: into plugins(), or into failures() with the reason
+    void loadSo(const QString &file, QStringList &seen, bool testing);
     void loadJson(const QString &file, const QString &id, QStringList &seen, bool testing, bool viaHelper);
     QList<Plugin> m_plugins;
     QList<Failure> m_failures;

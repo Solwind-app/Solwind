@@ -6,12 +6,12 @@
 #include "Probe.h"
 #include "core/JsonPlugin.h"
 #include "core/PluginLoader.h"
+#include "fan/PluginFiles.h"
 #include "plugins/SolwindPlugin.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <unistd.h>
@@ -38,23 +39,18 @@ namespace PluginTool {
 QList<Installed> installed(const QString &pluginDir)
 {
     QList<Installed> out;
-    QDirIterator it(pluginDir, { u"*.so"_s, u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
-    QStringList files;
-    while (it.hasNext()) files << it.next();
-    files.sort();
-    for (const QString &f : files) {
+    for (const PluginPath &p : pluginFiles(pluginDir)) {
         Installed i;
-        i.id = QDir(pluginDir).relativeFilePath(f).chopped(f.endsWith(u".so"_s) ? 3 : 12);
+        i.id = p.id;
         if (!validPluginId(i.id)) continue;
         i.enabled = !QFileInfo::exists(pluginDir + u'/' + i.id + u".disabled"_s);
-        const bool json = f.endsWith(u".plugin.json"_s);
         QFile r(pluginDir + u'/' + i.id + u".json"_s);
         if (r.open(QIODevice::ReadOnly)) {
             const QJsonObject o = QJsonDocument::fromJson(r.readAll()).object();
             i.commit = o.value(u"commit"_s).toString();
             i.repository = o.value(u"repository"_s).toString();
             // (a JSON plugin isn't built: it fits every Solwind that reads its schema)
-            i.sdk = json ? QStringLiteral(SOLWIND_SDK_ID) : o.value(u"sdk"_s).toString();
+            i.sdk = p.json ? QStringLiteral(SOLWIND_SDK_ID) : o.value(u"sdk"_s).toString();
             i.source = o.value(u"source"_s).toString();
         }
         out << i;
@@ -69,6 +65,9 @@ namespace {
 // (a window waits for the list)
 constexpr qint64 kAskAgainS = 3600;
 constexpr int kAskMs = 10000;
+
+struct HelperPlugin;
+struct Row;
 
 class Runner
 {
@@ -100,11 +99,19 @@ private:
     bool loadCatalog(qint64 maxAgeS);
     // The catalog's entry of a plugin somebody named; nullptr: said why, *code is the exit code
     const Entry *entry(const QString &id, int *code);
-    bool notRoot();
+    // A command that changes plugins, asked with these names: 0 = go on, else its exit code (run as root, not a name; said)
+    int refused(const QStringList &ids);
+    // One such command at a time, as long as this is kept; nullptr: another one runs (said)
+    std::unique_ptr<QLockFile> lock();
+    // An empty folder of its own under the cache folder, with the log in it; "" if it can't be made (said)
+    QString workFolder(const QString &name);
     int exec(const QString &program, const QStringList &args, const QString &dir, int timeoutMs)
     {
         return runLogged(program, args, dir, timeoutMs, log);
     }
+    void listJson(const QList<Row> &rows, const QStringList &others, const QList<HelperPlugin> &helper);
+    void listText(const QList<Row> &rows, const QStringList &others, const QList<HelperPlugin> &helper);
+    QString stateText(const Row &r) const;
     QString tailOfLog() const;
     QString buildAndInstall(const QString &srcDir, const QString &id, const QString &kind, const QString &work,
                             QJsonObject record);
@@ -112,13 +119,12 @@ private:
     // The installed plugin file of id (<id>.so or <id>.plugin.json), "" if neither is there
     QString fileOf(const QString &id) const
     {
-        for (const QString &suffix : { QStringLiteral(".so"), QStringLiteral(".plugin.json") })
+        for (const QString &suffix : { QString(soSuffix), QString(jsonSuffix) })
             if (QFileInfo::exists(o.pluginDir + u'/' + id + suffix)) return o.pluginDir + u'/' + id + suffix;
         return QString();
     }
     QString fetch(const Entry &e, const QString &work);
     void restartHint();
-    bool lock(QLockFile &l);
     int install(const QString &id, const QString &sourceDir, bool hint);
 };
 
@@ -158,11 +164,15 @@ const Entry *Runner::entry(const QString &id, int *code)
     return e;
 }
 
-bool Runner::notRoot()
+int Runner::refused(const QStringList &ids)
 {
-    if (::getuid() != 0) return true;
-    err << t(u"Without sudo: plugins are installed into your own home folder"_s) << Qt::endl;
-    return false;
+    if (::getuid() == 0) return fail(t(u"Without sudo: plugins are installed into your own home folder"_s));
+    for (const QString &id : ids) {
+        if (validPluginId(id)) continue;
+        fail(t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id));
+        return 2;
+    }
+    return 0;
 }
 
 QString Runner::tailOfLog() const
@@ -211,7 +221,7 @@ QString Runner::buildAndInstall(const QString &srcDir, const QString &id, const 
 {
     auto bad = [&](const QString &msg) { fail(msg); return msg; };
     // A JSON plugin (<name>.plugin.json in its folder, no CMakeLists.txt): checked as solwindd will, then copied
-    const QString jsonSrc = srcDir + u'/' + id.section(u'/', 1) + u".plugin.json"_s;
+    const QString jsonSrc = srcDir + u'/' + id.section(u'/', 1) + jsonSuffix;
     if (!QFileInfo::exists(srcDir + u"/CMakeLists.txt"_s) && QFileInfo::exists(jsonSrc)) {
         QString why;
         const auto text = JsonPluginFile::read(jsonSrc, &why);
@@ -219,7 +229,7 @@ QString Runner::buildAndInstall(const QString &srcDir, const QString &id, const 
         if (!j) return bad(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(jsonSrc, why));
         if (!kind.isEmpty() && j->meta().kind != kind)
             return bad(t(u"The built file isn't the plugin %1 for this Solwind (%2): not installed"_s).arg(id, jsonSrc));
-        return installFile(jsonSrc, id, u".plugin.json"_s, record);
+        return installFile(jsonSrc, id, QString(jsonSuffix), record);
     }
     QFile pj(srcDir + u"/plugin.json.in"_s);
     const QJsonObject meta = pj.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(pj.readAll()).object() : QJsonObject();
@@ -237,7 +247,7 @@ QString Runner::buildAndInstall(const QString &srcDir, const QString &id, const 
     if (!QStandardPaths::findExecutable(u"ninja"_s).isEmpty()) conf << u"-G"_s << u"Ninja"_s;
     if (exec(cmake, conf, work, 300000) != 0 || exec(cmake, { u"--build"_s, build }, work, 1800000) != 0)
         return bad(t(u"Building failed (log: %1):"_s).arg(log) + u'\n' + tailOfLog());
-    const QString built = build + u"/plugins/"_s + id + u".so"_s;
+    const QString built = build + u"/plugins/"_s + id + soSuffix;
 
     // What solwindd will check, checked now (read from the file, it isn't loaded here)
     const QJsonObject m = QPluginLoader(built).metaData();
@@ -245,7 +255,7 @@ QString Runner::buildAndInstall(const QString &srcDir, const QString &id, const 
     if (m.value(u"IID"_s).toString() != QLatin1String(SolwindPlugin_iid) || md.value(u"id"_s).toString() != id
         || md.value(u"kind"_s).toString() != wantKind || md.value(u"sdk"_s).toString() != QLatin1String(SOLWIND_SDK_ID))
         return bad(t(u"The built file isn't the plugin %1 for this Solwind (%2): not installed"_s).arg(id, built));
-    return installFile(built, id, u".so"_s, record);
+    return installFile(built, id, QString(soSuffix), record);
 }
 
 // Puts a checked plugin file into the plugin folder (as <id><suffix>) with its record; "" when done, else why
@@ -259,7 +269,7 @@ QString Runner::installFile(const QString &built, const QString &id, const QStri
     if (!QDir().mkpath(brandDir)) return bad(t(u"Can't make %1"_s).arg(brandDir));
     for (const QString &d : { o.pluginDir, brandDir }) QFile::setPermissions(d, dirMode);
     const QString dest = o.pluginDir + u'/' + id + suffix;
-    const QString other = o.pluginDir + u'/' + id + (suffix == u".so"_s ? u".plugin.json"_s : u".so"_s);
+    const QString other = o.pluginDir + u'/' + id + (suffix == soSuffix ? jsonSuffix : soSuffix);
     const QString recordFile = o.pluginDir + u'/' + id + u".json"_s;
     // The old record goes first: a file without a record counts as installed by hand, never as the old one
     if (QFileInfo::exists(recordFile) && !QFile::remove(recordFile)) return bad(t(u"Can't remove %1"_s).arg(recordFile));
@@ -309,16 +319,11 @@ static QList<HelperPlugin> helperPlugins()
 {
     QList<HelperPlugin> out;
     const QString dir = QDir(PluginLoader::helperFolder()).absolutePath();
-    QDirIterator it(dir, { u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
-    QStringList files;
-    while (it.hasNext()) files << it.next();
-    files.sort();
-    for (const QString &f : files) {
-        const QString id = QDir(dir).relativeFilePath(f).chopped(12);
-        if (QFileInfo::exists(dir + u'/' + id + u".disabled"_s) || !PluginLoader::refusal(f, dir).isEmpty()) continue;
+    for (const PluginPath &p : pluginFiles(dir)) {
+        if (!p.json || QFileInfo::exists(dir + u'/' + p.id + u".disabled"_s) || !PluginLoader::refusal(p.file, dir).isEmpty()) continue;
         QString why;
-        const auto text = JsonPluginFile::read(f, &why);
-        const std::unique_ptr<JsonPlugin> j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
+        const auto text = JsonPluginFile::read(p.file, &why);
+        const std::unique_ptr<JsonPlugin> j = text ? JsonPlugin::parse(*text, p.id, &why) : nullptr;
         if (!j || j->meta().kind != u"fan"_s) continue;
         out.append({ j->meta().id, j->meta().description,
                      QString::fromLatin1(QCryptographicHash::hash(*text, QCryptographicHash::Sha256).toHex()), j->meta().priority });
@@ -349,69 +354,90 @@ static Standing standingOf(const Entry &e, const std::optional<Installed> &mine,
     return { stateOf(mine, e), e.forHelper() && !mine };
 }
 
+// One line of the list: a catalog plugin and how it stands here
+struct Row {
+    const Entry *e;
+    std::optional<Installed> mine;        // the copy in the user's folder
+    Standing st;
+    Fit fit = Fit::Unknown;
+    bool behindHelper = false;            // a fan plugin in the user's folder while the fan helper has one, asked first
+};
+
 int Runner::list(bool json)
 {
     if (!loadCatalog(kAskAgainS)) return 1;
     const QList<Installed> have = installed(o.pluginDir);
-    auto mine = [&](const QString &id) -> std::optional<Installed> {
-        for (const Installed &i : have) if (i.id == id) return i;
-        return std::nullopt;
-    };
     const QList<HelperPlugin> helper = helperPlugins();
-    auto standing = [&](const Entry &e) { return standingOf(e, mine(e.id), helper); };
-    // An installed fan plugin of the user's folder while the fan helper has one: that one comes first for the fans
-    const QString helperFirst = helper.isEmpty() ? QString() : helper.first().id;
-    auto behindHelper = [&](const Entry &e) { return !helperFirst.isEmpty() && e.kind == u"fan"_s && mine(e.id) && !standing(e).helper; };
-    if (json) {
-        // For the window's Plugins page: { plugins: [{ id, kind, description, tested, state, enabled, fits: yes|no|"",
-        // helperFirst: the fan helper's plugin that comes first for the fans, "" if none, needs: the Solwind it needs if
-        // this one can't install any version of it, else "", helper: it is the fan helper's (its state there; solwind
-        // helper install / remove <id> instead of solwind plugin ...) }], others: [ids installed but not in the catalog], helper: [{ id, description }:
-        // the fan helper's plugins], catalog: { date: "" if it was never published, note: why it may be old, "" if not } }
-        QJsonArray list, others, helperList;
-        for (const Entry &e : catalog->plugins) {
-            const Fit f = fits(e.fits, o.sysRoot);
-            list.append(QJsonObject{ { u"id"_s, e.id }, { u"kind"_s, e.kind }, { u"description"_s, e.description },
-                                     { u"tested"_s, e.tested }, { u"state"_s, standing(e).state }, { u"helper"_s, standing(e).helper },
-                                     { u"enabled"_s, standing(e).helper || !mine(e.id) || mine(e.id)->enabled },
-                                     { u"fits"_s, f == Fit::Yes ? u"yes"_s : f == Fit::No ? u"no"_s : QString() },
-                                     { u"helperFirst"_s, behindHelper(e) ? helperFirst : QString() },
-                                     { u"needs"_s, e.commitHere().isEmpty() ? e.needs : QString() } });
-        }
-        for (const Installed &i : have) if (!catalog->find(i.id)) others.append(i.id);
-        for (const HelperPlugin &h : helper) helperList.append(QJsonObject{ { u"id"_s, h.id }, { u"description"_s, h.description } });
-        out << QJsonDocument(QJsonObject{ { u"plugins"_s, list }, { u"others"_s, others }, { u"helper"_s, helperList },
-                                          { u"catalog"_s, QJsonObject{ { u"date"_s, catalog->date }, { u"note"_s, note } } } })
-                   .toJson(QJsonDocument::Compact) << Qt::endl;
-        return 0;
-    }
+    QList<Row> rows;
     for (const Entry &e : catalog->plugins) {
-        const auto i = mine(e.id);
-        const Standing st = standing(e);
-        QString state = st.helper && st.state == u"update"_s ? t(u"installed for the fan helper; the catalog has another version (it replaces yours): solwind helper install %1"_s).arg(e.id)
-                      : st.helper && st.state == u"current"_s && !e.forThisSolwind() ? t(u"installed, the newest one needs Solwind %1"_s).arg(e.needs)
-                      : st.helper && st.state == u"current"_s ? t(u"installed for the fan helper, up to date"_s)
-                      : !i && e.commitHere().isEmpty() ? t(u"needs Solwind %1 or newer"_s).arg(e.needs)
-                      : st.helper ? t(u"not installed: solwind helper install %1"_s).arg(e.id)
-                      : !i ? t(u"not installed"_s)
-                      : i->source.isEmpty() ? t(u"installed by hand (solwind plugin install %1 puts the catalog's in)"_s).arg(e.id)
-                      : i->sdk != QLatin1String(SOLWIND_SDK_ID) ? t(u"installed, built for another Solwind: solwind plugin update"_s)
-                      : i->source == u"local"_s ? t(u"installed from a local folder"_s)
-                      : i->commit != e.commit && !e.forThisSolwind() ? t(u"installed, the newest one needs Solwind %1"_s).arg(e.needs)
-                      : i->commit != e.commit ? t(u"installed, an update is in the catalog: solwind plugin update"_s)
-                      : t(u"installed, up to date"_s);
-        const Fit f = fits(e.fits, o.sysRoot);
-        const QString fit = f == Fit::Yes ? t(u"fits this computer"_s) : f == Fit::No ? t(u"doesn't fit this computer"_s) : QString();
-        out << e.id << u"  ("_s << t(e.kind == u"fan"_s ? u"fans"_s : u"keyboard light"_s) << u")\n"_s
-            << u"    "_s << e.description << u'\n'
-            << u"    "_s << state << (i && !i->enabled && !st.helper ? u" · "_s + t(u"turned off"_s) : QString()) << (fit.isEmpty() ? QString() : u" · "_s + fit)
-            << (e.tested.isEmpty() ? QString() : u" · "_s + t(u"tested on: %1"_s).arg(e.tested)) << Qt::endl;
-        if (behindHelper(e))
-            out << u"    "_s << t(u"Not used for the fans while the fan helper's %1 finds its fans (it comes first)"_s).arg(helperFirst) << Qt::endl;
+        const auto i = std::find_if(have.begin(), have.end(), [&](const Installed &x) { return x.id == e.id; });
+        const std::optional<Installed> mine = i == have.end() ? std::nullopt : std::optional(*i);
+        const Standing st = standingOf(e, mine, helper);
+        rows.append({ &e, mine, st, fits(e.fits, o.sysRoot), !helper.isEmpty() && e.kind == u"fan"_s && mine && !st.helper });
     }
-    for (const Installed &i : have)
-        if (!catalog->find(i.id))
-            out << i.id << u"\n    "_s << t(u"installed, not in the catalog (solwind plugin remove %1)"_s).arg(i.id) << Qt::endl;
+    QStringList others;                   // installed, but not in the catalog
+    for (const Installed &i : have) if (!catalog->find(i.id)) others << i.id;
+    if (json) listJson(rows, others, helper);
+    else listText(rows, others, helper);
+    return 0;
+}
+
+// For the window's Plugins page: { plugins: [{ id, kind, description, tested, state, enabled, fits: yes|no|"",
+// helperFirst: the fan helper's plugin that comes first for the fans, "" if none, needs: the Solwind it needs if
+// this one can't install any version of it, else "", helper: it is the fan helper's (its state there; solwind
+// helper install / remove <id> instead of solwind plugin ...) }], others: [ids installed but not in the catalog],
+// helper: [{ id, description }: the fan helper's plugins], catalog: { date: "" if it was never published, note: why it
+// may be old, "" if not } }
+void Runner::listJson(const QList<Row> &rows, const QStringList &others, const QList<HelperPlugin> &helper)
+{
+    QJsonArray list, helperList;
+    for (const Row &r : rows)
+        list.append(QJsonObject{ { u"id"_s, r.e->id }, { u"kind"_s, r.e->kind }, { u"description"_s, r.e->description },
+                                 { u"tested"_s, r.e->tested }, { u"state"_s, r.st.state }, { u"helper"_s, r.st.helper },
+                                 { u"enabled"_s, r.st.helper || !r.mine || r.mine->enabled },
+                                 { u"fits"_s, r.fit == Fit::Yes ? u"yes"_s : r.fit == Fit::No ? u"no"_s : QString() },
+                                 { u"helperFirst"_s, r.behindHelper ? helper.first().id : QString() },
+                                 { u"needs"_s, r.e->commitHere().isEmpty() ? r.e->needs : QString() } });
+    for (const HelperPlugin &h : helper) helperList.append(QJsonObject{ { u"id"_s, h.id }, { u"description"_s, h.description } });
+    out << QJsonDocument(QJsonObject{ { u"plugins"_s, list }, { u"others"_s, QJsonArray::fromStringList(others) }, { u"helper"_s, helperList },
+                                      { u"catalog"_s, QJsonObject{ { u"date"_s, catalog->date }, { u"note"_s, note } } } })
+               .toJson(QJsonDocument::Compact) << Qt::endl;
+}
+
+// Its state in words, with the command that changes it
+QString Runner::stateText(const Row &r) const
+{
+    const Entry &e = *r.e;
+    const QString &state = r.st.state;
+    const QString newer = t(u"installed, the newest one needs Solwind %1"_s).arg(e.needs);
+    if (r.st.helper) {
+        if (state == u"update"_s) return t(u"installed for the fan helper; the catalog has another version (it replaces yours): solwind helper install %1"_s).arg(e.id);
+        if (state == u"current"_s) return e.forThisSolwind() ? t(u"installed for the fan helper, up to date"_s) : newer;
+    }
+    if (!r.mine && e.commitHere().isEmpty()) return t(u"needs Solwind %1 or newer"_s).arg(e.needs);
+    if (r.st.helper) return t(u"not installed: solwind helper install %1"_s).arg(e.id);
+    if (state == u"none"_s) return t(u"not installed"_s);
+    if (state == u"hand"_s) return t(u"installed by hand (solwind plugin install %1 puts the catalog's in)"_s).arg(e.id);
+    if (state == u"sdk"_s) return t(u"installed, built for another Solwind: solwind plugin update"_s);
+    if (state == u"local"_s) return t(u"installed from a local folder"_s);
+    if (state == u"update"_s) return t(u"installed, an update is in the catalog: solwind plugin update"_s);
+    return r.mine->commit != e.commit ? newer : t(u"installed, up to date"_s);
+}
+
+void Runner::listText(const QList<Row> &rows, const QStringList &others, const QList<HelperPlugin> &helper)
+{
+    for (const Row &r : rows) {
+        QStringList about{ stateText(r) };
+        if (r.mine && !r.mine->enabled && !r.st.helper) about << t(u"turned off"_s);
+        if (r.fit != Fit::Unknown) about << t(r.fit == Fit::Yes ? u"fits this computer"_s : u"doesn't fit this computer"_s);
+        if (!r.e->tested.isEmpty()) about << t(u"tested on: %1"_s).arg(r.e->tested);
+        out << r.e->id << u"  ("_s << t(r.e->kind == u"fan"_s ? u"fans"_s : u"keyboard light"_s) << u")\n    "_s
+            << r.e->description << u"\n    "_s << about.join(u" · "_s) << Qt::endl;
+        if (r.behindHelper)
+            out << u"    "_s << t(u"Not used for the fans while the fan helper's %1 finds its fans (it comes first)"_s).arg(helper.first().id) << Qt::endl;
+    }
+    for (const QString &id : others)
+        out << id << u"\n    "_s << t(u"installed, not in the catalog (solwind plugin remove %1)"_s).arg(id) << Qt::endl;
     if (!helper.isEmpty()) {
         out << Qt::endl << t(u"The fan helper's plugins (%1), asked first for the fans:"_s).arg(PluginLoader::helperFolder()) << Qt::endl;
         for (const HelperPlugin &h : helper)
@@ -423,38 +449,43 @@ int Runner::list(bool json)
         out << t(u"%1 more in the list are for a newer Solwind"_s).arg(catalog->skipped.size()) << Qt::endl;
     if (!catalog->date.isEmpty()) out << t(u"The plugin list is of %1"_s).arg(catalog->date) << Qt::endl;
     out << t(u"Install one: solwind plugin install <name>"_s) << Qt::endl;
-    return 0;
 }
 
-// One solwind plugin command that changes something at a time
-bool Runner::lock(QLockFile &l)
+std::unique_ptr<QLockFile> Runner::lock()
 {
-    if (!QDir().mkpath(o.cacheDir)) { fail(t(u"Can't make %1"_s).arg(o.cacheDir)); return false; }
+    if (!QDir().mkpath(o.cacheDir)) { fail(t(u"Can't make %1"_s).arg(o.cacheDir)); return nullptr; }
     QFile::setPermissions(o.cacheDir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-    if (l.tryLock(0)) return true;
+    auto l = std::make_unique<QLockFile>(o.cacheDir + u"/lock"_s);
+    if (l->tryLock(0)) return l;
     fail(t(u"Another solwind plugin command is running"_s));
-    return false;
+    return nullptr;
+}
+
+QString Runner::workFolder(const QString &name)
+{
+    const QString work = o.cacheDir + u'/' + name;
+    QDir(work).removeRecursively();
+    if (!QDir().mkpath(work)) { fail(t(u"Can't make %1"_s).arg(work)); return QString(); }
+    log = work + u"/log.txt"_s;
+    return work;
 }
 
 int Runner::install(const QString &id, const QString &sourceDir) { return install(id, sourceDir, true); }
 
 int Runner::install(const QString &id, const QString &sourceDir, bool hint)
 {
-    if (!notRoot()) return 1;
-    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (const int code = refused({ id })) return code;
     const Entry *e = nullptr;
     if (int code; sourceDir.isEmpty() && !(e = entry(id, &code))) return code;
     // One at a time; everything of it under the cache folder, only yours
-    QLockFile lk(o.cacheDir + u"/lock"_s);
-    if (!lock(lk)) return 1;
+    const auto running = lock();
+    if (!running) return 1;
     // A plugin that isn't there has no state: a marker its file left behind (deleted by hand) would turn the new one off
     if (fileOf(id).isEmpty()) QFile::remove(o.pluginDir + u'/' + id + u".disabled"_s);
     // A test was of the files tested: a new version (update, another source) is untested again until asked
     QFile::remove(o.pluginDir + u'/' + id + u".testing"_s);
-    const QString work = o.cacheDir + u'/' + QString(id).replace(u'/', u'-');
-    QDir(work).removeRecursively();
-    if (!QDir().mkpath(work)) return fail(t(u"Can't make %1"_s).arg(work));
-    log = work + u"/log.txt"_s;
+    const QString work = workFolder(QString(id).replace(u'/', u'-'));
+    if (work.isEmpty()) return 1;
 
     QJsonObject record;
     QString src;
@@ -488,10 +519,9 @@ int Runner::giveJson(const QString &file, const QString &id, QTextStream &to)
 
 int Runner::fetchJson(const QString &id, QTextStream &to)
 {
-    if (!notRoot()) return 1;
-    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (const int code = refused({ id })) return code;
     // One of your own, which the catalog doesn't have: the file in your plugin folder
-    const QString own = o.pluginDir + u'/' + id + u".plugin.json"_s;
+    const QString own = o.pluginDir + u'/' + id + jsonSuffix;
     if (QFileInfo(own).isFile() && !QFileInfo(own).isSymLink() && loadCatalog(0) && !catalog->find(id)) {
         err << t(u"From a local folder, not checked against the catalog: %1"_s).arg(own) << Qt::endl;
         return giveJson(own, id, to);
@@ -500,16 +530,14 @@ int Runner::fetchJson(const QString &id, QTextStream &to)
     const Entry *e = entry(id, &code);
     if (!e) return code;
     if (e->kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
-    QLockFile lk(o.cacheDir + u"/lock"_s);
-    if (!lock(lk)) return 1;
-    const QString work = o.cacheDir + u'/' + QString(id).replace(u'/', u'-') + u"-fetch"_s;
-    QDir(work).removeRecursively();
-    if (!QDir().mkpath(work)) return fail(t(u"Can't make %1"_s).arg(work));
-    log = work + u"/log.txt"_s;
+    const auto running = lock();
+    if (!running) return 1;
+    const QString work = workFolder(QString(id).replace(u'/', u'-') + u"-fetch"_s);
+    if (work.isEmpty()) return 1;
     const QString src = fetch(*e, work);
     if (src.isEmpty()) return 1;
     // Only a JSON plugin: nothing of it is built, nothing runs (the helper loads no code)
-    const QString file = src + u'/' + id.section(u'/', 1) + u".plugin.json"_s;
+    const QString file = src + u'/' + id.section(u'/', 1) + jsonSuffix;
     if (QFileInfo::exists(src + u"/CMakeLists.txt"_s) || !QFileInfo::exists(file) || QFileInfo(file).isSymLink())
         return fail(t(u"%1 isn't a JSON plugin (the fan helper takes only those): its folder has no %2"_s).arg(id, QFileInfo(file).fileName()));
     // (and really in its own folder of the download: no link in the way leads elsewhere)
@@ -523,9 +551,8 @@ int Runner::fetchJson(const QString &id, QTextStream &to)
 
 int Runner::update(const QStringList &ids)
 {
-    if (!notRoot() || !loadCatalog(0)) return 1;
-    for (const QString &id : ids)
-        if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    if (const int code = refused(ids)) return code;
+    if (!loadCatalog(0)) return 1;
     int done = 0, failed = 0;
     for (const Installed &i : installed(o.pluginDir)) {
         if (!ids.isEmpty() && !ids.contains(i.id)) continue;
@@ -571,10 +598,9 @@ int Runner::update(const QStringList &ids)
 
 int Runner::remove(const QString &id)
 {
-    if (!notRoot()) return 1;
-    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
-    QLockFile lk(o.cacheDir + u"/lock"_s);
-    if (!lock(lk)) return 1;
+    if (const int code = refused({ id })) return code;
+    const auto running = lock();
+    if (!running) return 1;
     if (fileOf(id).isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
     for (QString f = fileOf(id); !f.isEmpty(); f = fileOf(id))   // (both kinds, if both are there)
         if (!QFile::remove(f)) return fail(t(u"Can't remove %1"_s).arg(f));
@@ -589,10 +615,9 @@ int Runner::remove(const QString &id)
 // Off: a file next to the plugin, which solwindd doesn't open then. Nothing of the plugin changes.
 int Runner::setEnabled(const QString &id, bool on)
 {
-    if (!notRoot()) return 1;
-    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
-    QLockFile lk(o.cacheDir + u"/lock"_s);
-    if (!lock(lk)) return 1;
+    if (const int code = refused({ id })) return code;
+    const auto running = lock();
+    if (!running) return 1;
     if (fileOf(id).isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
     const QString marker = o.pluginDir + u'/' + id + u".disabled"_s;
     if (on ? QFileInfo::exists(marker) && !QFile::remove(marker) : !QFile(marker).open(QIODevice::WriteOnly))
@@ -605,10 +630,9 @@ int Runner::setEnabled(const QString &id, bool on)
 // Asked first: nobody ran it on this hardware.
 int Runner::setTesting(const QString &id, bool on, bool yes)
 {
-    if (!notRoot()) return 1;
-    if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
-    QLockFile lk(o.cacheDir + u"/lock"_s);
-    if (!lock(lk)) return 1;
+    if (const int code = refused({ id })) return code;
+    const auto running = lock();
+    if (!running) return 1;
     const QString file = fileOf(id);
     if (file.isEmpty()) return fail(t(u"%1 isn't installed"_s).arg(id));
     const QString marker = o.pluginDir + u'/' + id + u".testing"_s;
@@ -621,7 +645,7 @@ int Runner::setTesting(const QString &id, bool on, bool yes)
     // Only an untested fan plugin: a keyboard one has no such level, a tested one writes anyway, a read-only one never
     QString kind;
     std::optional<JsonFanSpec::Trust> trust;                  // (nullopt: a C++ plugin, it is in its code)
-    if (file.endsWith(u".plugin.json"_s)) {
+    if (file.endsWith(QString(jsonSuffix))) {
         QString why;
         const auto text = JsonPluginFile::read(file, &why);
         const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
