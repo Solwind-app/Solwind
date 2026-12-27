@@ -5,6 +5,7 @@
 #include "JsonRead.h"
 #include "plugins/Sysfs.h"
 
+#include <QFile>
 #include <QJsonDocument>
 #include <QRegularExpression>
 
@@ -17,6 +18,15 @@ bool validPluginId(const QString &id)
 {
     static const QRegularExpression re(u"\\A[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}/[A-Za-z0-9][A-Za-z0-9_.+-]{0,63}\\z"_s);
     return re.match(id).hasMatch() && !id.contains(u".."_s) && !id.endsWith(u".plugin"_s) && !id.endsWith(u".plugin.json"_s);
+}
+
+std::optional<QByteArray> JsonPluginFile::read(const QString &path, QString *error)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) { *error = f.errorString(); return std::nullopt; }
+    QByteArray text = f.read(maxBytes + 1);
+    if (text.size() > maxBytes) { *error = u"bigger than %1 KiB"_s.arg(maxBytes / 1024); return std::nullopt; }
+    return text;
 }
 
 std::optional<JsonPluginFile> JsonPluginFile::parse(const QByteArray &json, const QString &id, QString *error)

@@ -327,6 +327,12 @@ private slots:
         QCOMPARE(run({ u"install"_s, u"--source"_s, src, u"Test/bad"_s }, o, i18n, out, err), 1);
         QVERIFY(errText.contains(u"isn't a valid JSON plugin: the file: \"version\" is missing"_s));
         QVERIFY(!QFileInfo::exists(plugins + u"/Test/bad.plugin.json"_s));
+        // One too big is said to be, not cut off and called broken
+        FakeWorld::writeAt(src + u"/Test/big/big.plugin.json"_s, R"({"solwind": 1, "id": "Test/big", "kind": "keyboard",
+            "version": "1.0.0", "keyboard": {"backend": "led-mono", "lights": "named", "name": "x::kbd_backlight"}})" + QByteArray(256 * 1024, ' '));
+        errText.clear();
+        QCOMPARE(run({ u"install"_s, u"--source"_s, src, u"Test/big"_s }, o, i18n, out, err), 1);
+        QVERIFY2(errText.contains(u"bigger than 256 KiB"_s), qPrintable(errText));
         QCOMPARE(run({ u"disable"_s, u"Test/kbd"_s }, o, i18n, out, err), 0);
         QVERIFY(!installed(plugins)[0].enabled);
         QCOMPARE(run({ u"remove"_s, u"Test/kbd"_s }, o, i18n, out, err), 0);

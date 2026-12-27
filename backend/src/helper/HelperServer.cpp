@@ -327,13 +327,11 @@ std::optional<JsonFanSpec> HelperServer::loadPlugin(const QString &id, QByteArra
         *error = why;
         return std::nullopt;
     }
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) { *code = u"bad-config"_s; *error = f.errorString(); return std::nullopt; }
-    const QByteArray text = f.read(256 * 1024 + 1);
-    if (text.size() > 256 * 1024) { *code = u"bad-config"_s; *error = u"bigger than 256 KiB"_s; return std::nullopt; }
-    if (sha256) *sha256 = QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex();
+    const auto text = JsonPluginFile::read(path, error);
+    if (!text) { *code = u"bad-config"_s; return std::nullopt; }
+    if (sha256) *sha256 = QCryptographicHash::hash(*text, QCryptographicHash::Sha256).toHex();
     QString why;
-    const auto file = JsonPluginFile::parse(text, id, &why);
+    const auto file = JsonPluginFile::parse(*text, id, &why);
     if (!file || file->kind != u"fan"_s) {
         *code = u"bad-config"_s;
         *error = file ? u"not a fan plugin"_s : why;

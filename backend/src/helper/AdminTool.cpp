@@ -76,7 +76,7 @@ int allow(const HelperOptions &o, uint uid, bool on, QTextStream &out, QTextStre
 
 int install(const HelperOptions &o, const QByteArray &text, QTextStream &out, QTextStream &err)
 {
-    if (text.size() > 256 * 1024) { err << "bigger than 256 KiB" << Qt::endl; return 1; }
+    if (text.size() > JsonPluginFile::maxBytes) { err << "bigger than 256 KiB" << Qt::endl; return 1; }
     const QString id = QJsonDocument::fromJson(text).object().value(u"id"_s).toString();
     if (!validPluginId(id)) { err << "the file's \"id\" isn't <Brand>/<name>" << Qt::endl; return 1; }
     QString why;

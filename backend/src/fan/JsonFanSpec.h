@@ -24,6 +24,9 @@ struct JsonPluginFile {
     QString id, brand, module, kind, version, description;
     int priority = 100;
     QJsonObject part;
+    static constexpr qint64 maxBytes = 256 * 1024;
+    // The file's text; nullopt and why: it can't be read, or is bigger than a plugin may be
+    static std::optional<QByteArray> read(const QString &path, QString *error);
     // json: the file; id: what its place in the plugin folder says it must be (<Brand>/<name>)
     static std::optional<JsonPluginFile> parse(const QByteArray &json, const QString &id, QString *error);
 };

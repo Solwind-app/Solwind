@@ -145,17 +145,15 @@ int probe::runCheck(const Paths &paths, const QString &file, const QString &help
                     QTextStream &out, QTextStream &err)
 {
     const auto t = [&](const QString &s) { return i18n.tIn(lang, s); };
-    QFile f(file);
-    if (!f.open(QIODevice::ReadOnly)) { err << t(u"Can't read %1"_s).arg(file) << Qt::endl; return 1; }
-    const QByteArray text = f.read(256 * 1024 + 1);
-    if (text.size() > 256 * 1024) { err << t(u"%1 is bigger than 256 KiB"_s).arg(file) << Qt::endl; return 1; }
-    const QString id = QJsonDocument::fromJson(text).object().value(u"id"_s).toString();
+    QString why;
+    const auto text = JsonPluginFile::read(file, &why);
+    if (!text) { err << t(u"Can't read %1"_s).arg(file) << u": "_s << why << Qt::endl; return 1; }
+    const QString id = QJsonDocument::fromJson(*text).object().value(u"id"_s).toString();
     if (!validPluginId(id)) {
         err << t(u"Not valid: its \"id\" must be <Brand>/<name>"_s) << Qt::endl;
         return 1;
     }
-    QString why;
-    const auto j = JsonPlugin::parse(text, id, &why);
+    const auto j = JsonPlugin::parse(*text, id, &why);
     if (!j) { err << t(u"Not valid: %1"_s).arg(why) << Qt::endl; return 1; }
     out << t(u"Valid: %1 (%2 plugin)"_s).arg(id, j->meta().kind) << Qt::endl;
     if (j->meta().kind != u"fan"_s) {
@@ -171,9 +169,9 @@ int probe::runCheck(const Paths &paths, const QString &file, const QString &help
         return 0;
     }
     if (!checkFan(paths, j->fanSpec(), t, out)) return 3;
-    QFile h(helperDir + u'/' + id + u".plugin.json"_s);
-    if (!h.open(QIODevice::ReadOnly)) out << t(u"  not installed for the fan helper (solwind helper install %1)"_s).arg(file) << Qt::endl;
-    else if (h.read(256 * 1024 + 1) == text) out << t(u"  installed for the fan helper, the same file"_s) << Qt::endl;
+    const auto theirs = JsonPluginFile::read(helperDir + u'/' + id + u".plugin.json"_s, &why);
+    if (!theirs) out << t(u"  not installed for the fan helper (solwind helper install %1)"_s).arg(file) << Qt::endl;
+    else if (*theirs == *text) out << t(u"  installed for the fan helper, the same file"_s) << Qt::endl;
     else out << t(u"  installed for the fan helper, but another version of it (solwind helper install %1)"_s).arg(file) << Qt::endl;
     return 0;
 }

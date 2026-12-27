@@ -8,6 +8,7 @@
 #include "HelperServer.h"
 #include "core/SystemdWatchdog.h"
 #include "core/UnixSignals.h"
+#include "fan/JsonFanSpec.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -28,7 +29,7 @@ int main(int argc, char **argv)
         QByteArray text;
         if (args.value(0) == u"--install"_s) {
             QFile in;
-            if (in.open(stdin, QIODevice::ReadOnly)) text = in.read(256 * 1024 + 1);
+            if (in.open(stdin, QIODevice::ReadOnly)) text = in.read(JsonPluginFile::maxBytes + 1);
         }
         QTextStream out(stdout), err(stderr);
         return adminCommand(HelperOptions::fromEnvironment(), args, text, out, err);

@@ -213,10 +213,9 @@ QString Runner::buildAndInstall(const QString &srcDir, const QString &id, const 
     // A JSON plugin (<name>.plugin.json in its folder, no CMakeLists.txt): checked as solwindd will, then copied
     const QString jsonSrc = srcDir + u'/' + id.section(u'/', 1) + u".plugin.json"_s;
     if (!QFileInfo::exists(srcDir + u"/CMakeLists.txt"_s) && QFileInfo::exists(jsonSrc)) {
-        QFile jf(jsonSrc);
-        if (!jf.open(QIODevice::ReadOnly)) return bad(t(u"Can't read %1"_s).arg(jsonSrc));
         QString why;
-        const auto j = JsonPlugin::parse(jf.read(256 * 1024), id, &why);
+        const auto text = JsonPluginFile::read(jsonSrc, &why);
+        const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
         if (!j) return bad(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(jsonSrc, why));
         if (!kind.isEmpty() && j->meta().kind != kind)
             return bad(t(u"The built file isn't the plugin %1 for this Solwind (%2): not installed"_s).arg(id, jsonSrc));
@@ -317,15 +316,12 @@ static QList<HelperPlugin> helperPlugins()
     for (const QString &f : files) {
         const QString id = QDir(dir).relativeFilePath(f).chopped(12);
         if (QFileInfo::exists(dir + u'/' + id + u".disabled"_s) || !PluginLoader::refusal(f, dir).isEmpty()) continue;
-        QFile r(f);
-        if (!r.open(QIODevice::ReadOnly)) continue;
-        const QByteArray text = r.read(256 * 1024 + 1);
-        if (text.size() > 256 * 1024) continue;
         QString why;
-        const std::unique_ptr<JsonPlugin> j = JsonPlugin::parse(text, id, &why);
+        const auto text = JsonPluginFile::read(f, &why);
+        const std::unique_ptr<JsonPlugin> j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
         if (!j || j->meta().kind != u"fan"_s) continue;
         out.append({ j->meta().id, j->meta().description,
-                     QString::fromLatin1(QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex()), j->meta().priority });
+                     QString::fromLatin1(QCryptographicHash::hash(*text, QCryptographicHash::Sha256).toHex()), j->meta().priority });
     }
     // in the order solwindd asks them (PluginLoader: by priority, then id)
     std::stable_sort(out.begin(), out.end(), [](const HelperPlugin &a, const HelperPlugin &b) {
@@ -480,14 +476,12 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
 
 int Runner::giveJson(const QString &file, const QString &id, QTextStream &to)
 {
-    QFile f(file);
-    if (!f.open(QIODevice::ReadOnly)) return fail(t(u"Can't read %1"_s).arg(file));
-    const QByteArray text = f.read(256 * 1024 + 1);
     QString why;
-    const auto j = text.size() <= 256 * 1024 ? JsonPlugin::parse(text, id, &why) : nullptr;
-    if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why.isEmpty() ? u"bigger than 256 KiB"_s : why));
+    const auto text = JsonPluginFile::read(file, &why);
+    const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
+    if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
     if (j->meta().kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
-    to << QString::fromUtf8(text);
+    to << QString::fromUtf8(*text);
     to.flush();
     return 0;
 }
@@ -627,9 +621,9 @@ int Runner::setTesting(const QString &id, bool on, bool yes)
     // Only an untested fan plugin: a keyboard one has no such level, a tested one writes anyway, a read-only one never
     QString kind, trust;
     if (file.endsWith(u".plugin.json"_s)) {
-        QFile f(file);
         QString why;
-        const auto j = f.open(QIODevice::ReadOnly) ? JsonPlugin::parse(f.read(256 * 1024), id, &why) : nullptr;
+        const auto text = JsonPluginFile::read(file, &why);
+        const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
         if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
         kind = j->meta().kind;
         if (kind == u"fan"_s) {

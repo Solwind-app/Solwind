@@ -180,18 +180,15 @@ void PluginLoader::load(const QStringList &folders)
 // A JSON plugin: read and checked whole (JsonPlugin::parse) before anything of it is used
 void PluginLoader::loadJson(const QString &file, const QString &id, QStringList &seen, bool testing, bool viaHelper)
 {
-    QFile f(file);
-    if (!f.open(QIODevice::ReadOnly)) { m_failures.append({ file, f.errorString() }); return; }
-    const QByteArray text = f.read(256 * 1024 + 1);
-    if (text.size() > 256 * 1024) { m_failures.append({ file, u"bigger than 256 KiB"_s }); return; }
     QString why;
-    std::unique_ptr<JsonPlugin> j = JsonPlugin::parse(text, id, &why);
+    const auto text = JsonPluginFile::read(file, &why);
+    std::unique_ptr<JsonPlugin> j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
     if (!j) { m_failures.append({ file, why }); return; }
     const JsonPlugin::Meta &m = j->meta();
     if (viaHelper) {
         if (m.kind != u"fan"_s) { m_failures.append({ file, u"the fan helper uses fan plugins only"_s }); return; }
         // (the helper compares it with the file it reads: both must see the same fans and limits)
-        j->setViaHelper(QCryptographicHash::hash(text, QCryptographicHash::Sha256).toHex());
+        j->setViaHelper(QCryptographicHash::hash(*text, QCryptographicHash::Sha256).toHex());
     }
     if (seen.contains(m.id)) { m_failures.append({ file, u"%1 is loaded already from another folder"_s.arg(m.id) }); return; }
     Plugin p;
