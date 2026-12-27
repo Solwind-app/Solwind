@@ -3,6 +3,7 @@
 #include "core/I18n.h"
 #include "core/JsCompat.h"
 #include "core/KeyboardController.h"
+#include "core/KeyboardText.h"
 #include "core/WriteBlocked.h"
 
 #include <QRegularExpression>
@@ -70,13 +71,13 @@ QStringList KeyboardApi::themeColors() const { return hexes(m_kbd.themeColors())
 bool KeyboardApi::effectActive() const { return m_kbd.effectActive(); }
 bool KeyboardApi::paused() const { return m_kbd.paused(); }
 int KeyboardApi::cycleIndex() const { return m_kbd.cycleIndex(); }
-QString KeyboardApi::kindText() const { return m_kbd.kindText(); }
-QString KeyboardApi::supportText() const { return m_kbd.supportText(); }
-QString KeyboardApi::noPermissionText() const { return m_kbd.noPermissionText(); }
+QString KeyboardApi::kindText() const { return kbdtext::kind(m_kbd, m_i18n); }
+QString KeyboardApi::supportText() const { return kbdtext::support(m_kbd, m_i18n); }
+QString KeyboardApi::noPermissionText() const { return kbdtext::noPermission(m_i18n); }
 QStringList KeyboardApi::noteTexts() const
 {
     QStringList out;
-    for (const QString &n : m_kbd.notes()) out << m_kbd.noteText(n);
+    for (const QString &n : m_kbd.notes()) out << kbdtext::note(m_kbd, n, m_i18n);
     return out;
 }
 
@@ -105,15 +106,15 @@ bool KeyboardApi::lacksPermission()
 {
     if (m_kbd.writable()) return false;
     m_kbd.refresh();                                      // (it may have been granted meanwhile)
-    failed(m_kbd.noPermissionText());
+    failed(kbdtext::noPermission(m_i18n));
     return true;
 }
 QString KeyboardApi::usage(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errUsage), msg); return QString(); }
 QString KeyboardApi::failed(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), msg); return QString(); }
 
 void KeyboardApi::Refresh() { m_kbd.refresh(); }
-QString KeyboardApi::StatusText() const { return m_kbd.statusText(); }
-QString KeyboardApi::InfoText() const { return m_kbd.infoText(); }
+QString KeyboardApi::StatusText() const { return kbdtext::status(m_kbd, m_i18n); }
+QString KeyboardApi::InfoText() const { return kbdtext::info(m_kbd, m_i18n); }
 QString KeyboardApi::DetectionText() const { return m_kbd.detectionText(); }
 
 QString KeyboardApi::SetColor(const QString &hex)

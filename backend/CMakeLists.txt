@@ -122,10 +122,12 @@ add_library(solwind_core STATIC
     src/core/CaelestiaScheme.cpp
     src/core/CoreHost.h
     src/core/KbdIo.cpp
+    src/core/KeyboardColors.cpp
     src/core/KeyboardController.cpp
     src/core/KeyboardParse.cpp
     src/core/KeyboardRule.cpp
     src/core/KeyboardScan.cpp
+    src/core/KeyboardText.cpp
     src/core/NoFanPlugin.h
     src/core/Notifier.cpp
     src/core/PluginDraft.cpp

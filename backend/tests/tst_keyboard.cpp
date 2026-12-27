@@ -9,6 +9,7 @@
 #include "TestEnv.h"
 #include "core/I18n.h"
 #include "core/KeyboardController.h"
+#include "core/KeyboardText.h"
 #include "core/Settings.h"
 
 #include <QSignalSpy>
@@ -315,7 +316,7 @@ private slots:
         QSignalSpy frames(k.get(), &KeyboardController::wroteFrame);
         QTest::qWait(500);
         QCOMPARE(frames.count(), 0);
-        QVERIFY(k->statusText().contains(u"Effect: static"_s));
+        QVERIFY(kbdtext::status(*k, i18n).contains(u"Effect: static"_s));
     }
     // An RGB light of another driver: HP's plugins don't take it (each brand has its own), nothing is written
     void aLightNoPluginTakes()
@@ -327,8 +328,8 @@ private slots:
         QVERIFY(!k->available());
         QCOMPARE(k->notes(), QStringList{ u"no-plugin"_s });
         const QString why = u"Found the keyboard light x::kbd_backlight (driver some-driver), but no installed plugin supports it."_s;
-        QCOMPARE(k->statusText(), why);
-        QVERIFY(k->infoText().contains(u"- "_s + why));
+        QCOMPARE(kbdtext::status(*k, i18n), why);
+        QVERIFY(kbdtext::info(*k, i18n).contains(u"- "_s + why));
         QSignalSpy wrote(k.get(), &KeyboardController::wrote);
         k->setColor(QColor::fromString(u"#00ff00"));
         QTest::qWait(300);

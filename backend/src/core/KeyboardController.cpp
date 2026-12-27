@@ -2,6 +2,7 @@
 
 #include "I18n.h"
 #include "JsCompat.h"
+#include "KeyboardColors.h"
 #include "KeyboardRule.h"
 #include "Settings.h"
 
@@ -65,22 +66,7 @@ KeyboardController::KeyboardController(const Paths &paths, Settings &settings, c
     // A second look a few seconds after the fix: the firmware may light the keyboard after the first read
     m_wakeVerify.setSingleShot(true);
     m_wakeVerify.setInterval(3000);
-    connect(&m_wakeVerify, &QTimer::timeout, this, [this] {
-        if (m_wakeVerified || !m_control || !available() || !hasBrightness() || !m_writable || m_quitting) return;
-        m_wakeVerified = true;
-        const int wanted = m_wakeFixed;
-        readFiles({ dir() + u"/brightness"_s, dir() + u"/brightness_hw_changed"_s }, [this, wanted](const QStringList &c, const QList<bool> &ok) {
-            bool num = false;
-            const int b = c.value(0).trimmed().toInt(&num);
-            const QString hw = ok.value(1) ? c.value(1).trimmed() : u"none"_s;
-            const bool keyTurnedOff = hw == u"0"_s && m_hwSeen != u"0"_s;   // (pressed in these 3 s)
-            m_hwSeen = hw;
-            if (!ok.value(0) || !num || m_pendingBrightness || wanted == 0 || keyTurnedOff || b != 0) return;
-            std::fprintf(stderr, "[solwind] keyboard light still at brightness 0 after waking up; setting %d again\n", wanted);
-            m_lastFrame.clear();
-            setBrightness(wanted);
-        });
-    });
+    connect(&m_wakeVerify, &QTimer::timeout, this, &KeyboardController::verifyWake);
     connect(&m_scheme, &CaelestiaScheme::changed, this, &KeyboardController::changed);
 }
 
@@ -257,12 +243,17 @@ void KeyboardController::queue(const QString &kind, const QString &value)
     }
 }
 
+QStringList KeyboardController::batch(const std::optional<QString> &color, const std::optional<QString> &brightness) const
+{
+    QStringList pv;
+    if (color) for (const QString &z : m_zones) pv << colorPath(z) << *color;
+    if (brightness && hasBrightness()) for (const QString &z : m_zones) pv << z + u"/brightness"_s << *brightness;
+    return pv;
+}
+
 void KeyboardController::writeNext()
 {
-    // Colour first, then brightness (so the light never shows the new colour at the old brightness)
-    QStringList pv;
-    if (m_pendingColor) for (const QString &z : m_zones) pv << colorPath(z) << *m_pendingColor;
-    if (m_pendingBrightness && hasBrightness()) for (const QString &z : m_zones) pv << z + u"/brightness"_s << *m_pendingBrightness;
+    const QStringList pv = batch(m_pendingColor, m_pendingBrightness);
     m_pendingColor.reset();
     m_pendingBrightness.reset();
     if (!pv.isEmpty()) write(pv, nullptr);
@@ -284,8 +275,7 @@ void KeyboardController::write(const QStringList &pv, std::function<void(const Q
 
 void KeyboardController::sendColor(const QString &value, bool frame)
 {
-    QStringList pv;
-    for (const QString &z : m_zones) pv << colorPath(z) << value;
+    const QStringList pv = batch(value, std::nullopt);
     if (!pv.isEmpty()) write(pv, nullptr, frame);
 }
 
@@ -423,44 +413,9 @@ void KeyboardController::flushSaves()
     if (m_saveRange.isActive()) { m_saveRange.stop(); m_settings.setKbd({ { u"min"_s, m_minLevel }, { u"max"_s, m_maxLevel } }); }
 }
 
-QColor KeyboardController::vivid(const QColor &in)
-{
-    const QColor c = Qml::lighter(in, 1);
-    return c.hsvSaturationF() < 0.05 ? Qml::rgba(1, 1, 1, 1)
-                                     : Qml::hsva(c.hsvHueF(), js::max(c.hsvSaturationF(), 0.85), 1, 1);
-}
-
-// Theme colours: the theme's primary colour first, then from secondary/tertiary and the theme's accent colours the
-// hues furthest from the ones already picked (count in total), so look-alikes come last. Grey/white (no hue, vivid()
-// makes it white) counts as far from every hue and the same as another white.
-QList<QColor> KeyboardController::themeColorsOf(const QColor &primary, const QColor &secondary, const QColor &tertiary,
-                                                const QStringList &accents, int count)
-{
-    QList<QColor> out{ vivid(primary) };
-    QList<QColor> pool{ vivid(secondary), vivid(tertiary) };
-    for (const QString &a : accents) pool << vivid(QColor::fromString(a));
-    auto grey = [](const QColor &c) { return c.hsvHueF() < 0 || c.hsvSaturationF() < 0.05; };
-    auto dist = [&](const QColor &a, const QColor &b) -> double {
-        if (grey(a) || grey(b)) return grey(a) && grey(b) ? 0 : 0.5;
-        const double x = std::fabs(double(a.hsvHueF()) - double(b.hsvHueF()));
-        return js::min(x, 1 - x);
-    };
-    while (out.size() < count && !pool.isEmpty()) {
-        qsizetype best = 0;
-        double bestD = -1;
-        for (qsizetype i = 0; i < pool.size(); ++i) {
-            double d = std::numeric_limits<double>::infinity();   // Math.min.apply(null, ...)
-            for (const QColor &o : out) d = js::min(d, dist(o, pool[i]));
-            if (d > bestD) { bestD = d; best = i; }
-        }
-        out << pool.takeAt(best);
-    }
-    return out;
-}
-
 QList<QColor> KeyboardController::themeColors() const
 {
-    return themeColorsOf(m_scheme.primary(), m_scheme.secondary(), m_scheme.tertiary(), m_scheme.accents(), m_themeCount);
+    return kbdcolor::theme(m_scheme.primary(), m_scheme.secondary(), m_scheme.tertiary(), m_scheme.accents(), m_themeCount);
 }
 
 QList<QColor> KeyboardController::cycle() const
@@ -472,42 +427,6 @@ QList<QColor> KeyboardController::cycle() const
     }
     if (m_source == u"theme"_s) return themeColors();
     return { m_color };
-}
-
-// (QColor's parts are floats; JS takes them as doubles before any arithmetic, so the sums here are in double too)
-QColor KeyboardController::mix(const QColor &a, const QColor &b, double f)
-{
-    const double ar = a.redF(), ag = a.greenF(), ab = a.blueF(), br = b.redF(), bg = b.greenF(), bb = b.blueF();
-    return Qml::rgba(ar + (br - ar) * f, ag + (bg - ag) * f, ab + (bb - ab) * f, 1);
-}
-
-// Mix along the hue: no dark/muddy midpoint between vivid colours (red -> yellow -> green)
-QColor KeyboardController::mixHsv(const QColor &a, const QColor &b, double f)
-{
-    const double ah = a.hsvHueF(), as = a.hsvSaturationF(), av = a.valueF();
-    const double bh = b.hsvHueF(), bs = b.hsvSaturationF(), bv = b.valueF();
-    if (as < 0.05 || bs < 0.05) return mix(a, b, f);     // white/grey: plain RGB mix
-    double d = bh - ah;
-    if (d > 0.5) d -= 1;
-    if (d < -0.5) d += 1;
-    const double h = std::fmod(std::fmod(ah + d * f, 1) + 1, 1);   // ((h % 1) + 1) % 1
-    return Qml::hsva(h, as + (bs - as) * f, av + (bv - av) * f, 1);
-}
-
-// At very low levels the channels round to tiny integers and the hue shifts (pink -> [1 0 0] red, for example): when
-// the strongest channel drops below lowCut the light turns off instead of showing a wrong colour
-QString KeyboardController::frame(const QColor &c, double level) const
-{
-    const double p[3] = { c.redF(), c.greenF(), c.blueF() };
-    QList<double> v;
-    for (qsizetype k = 0; k < m_format.channels.size(); ++k)
-        v << js::max(0, js::min(1, p[m_format.channels[k]] * level)) * (k < m_format.maxIntensity.size() ? m_format.maxIntensity[k] : 255);
-    double top = -std::numeric_limits<double>::infinity();
-    for (double x : v) top = js::max(top, x);
-    if (top < lowCut) return u"0 0 0"_s;
-    QStringList out;
-    for (double x : v) out << Qml::number(js::round(x));
-    return out.join(u' ');
 }
 
 void KeyboardController::tick()
@@ -527,11 +446,11 @@ void KeyboardController::tick()
     if (m_effect == u"cycle"_s) {
         // Colour cycle: from colour k to the next with an ease-in/ease-out transition; the light never dims
         const double e = (1 - std::cos(M_PI * f)) / 2;
-        v = frame(n > 1 ? mixHsv(cy[idx], cy[int(std::fmod(k + 1, double(n)))], e) : cy[0], 1);
+        v = kbdcolor::frame(n > 1 ? kbdcolor::mixHsv(cy[idx], cy[int(std::fmod(k + 1, double(n)))], e) : cy[0], 1, m_format);
     } else {
         // Breathing: one colour per breath; the colour changes at the darkest point (f = 0), nothing in between
         const double l = std::pow((1 - std::cos(2 * M_PI * f)) / 2, 1.8);
-        v = frame(cy[idx], m_minLevel + (m_maxLevel - m_minLevel) * l);
+        v = kbdcolor::frame(cy[idx], m_minLevel + (m_maxLevel - m_minLevel) * l, m_format);
     }
     if (v != m_lastFrame) {
         m_lastFrame = v;
@@ -560,10 +479,7 @@ void KeyboardController::restoreForQuit(std::function<void()> done)
 {
     flushSaves();
     const bool active = effectActive();
-    const std::optional<QString> c = active ? std::optional<QString>(colorValue(m_color, 1)) : m_pendingColor;
-    QStringList pv;
-    if (c) for (const QString &z : m_zones) pv << colorPath(z) << *c;
-    if (m_pendingBrightness && hasBrightness()) for (const QString &z : m_zones) pv << z + u"/brightness"_s << *m_pendingBrightness;
+    const QStringList pv = batch(active ? std::optional<QString>(colorValue(m_color, 1)) : m_pendingColor, m_pendingBrightness);
     m_flush.stop();
     m_pendingColor.reset();
     m_pendingBrightness.reset();
@@ -619,6 +535,21 @@ void KeyboardController::seedHwChanged()
     });
 }
 
+void KeyboardController::lookAfterWake(std::function<void(const WakeLook &)> done)
+{
+    readFiles({ dir() + u"/brightness"_s, dir() + u"/brightness_hw_changed"_s },
+              [this, done = std::move(done)](const QStringList &c, const QList<bool> &ok) {
+        WakeLook l;
+        bool num = false;
+        const int b = c.value(0).trimmed().toInt(&num);
+        if (ok.value(0) && num) l.brightness = b;
+        l.hw = ok.value(1) ? c.value(1).trimmed() : u"none"_s;
+        l.keyTurnedOff = l.hw == u"0"_s && m_hwSeen != u"0"_s;
+        m_hwSeen = l.hw;
+        done(l);
+    });
+}
+
 void KeyboardController::afterWake(const char *how)
 {
     const int before = m_awakeBrightness;
@@ -628,18 +559,12 @@ void KeyboardController::afterWake(const char *how)
         return;
     }
     m_wakeReading = true;
-    readFiles({ dir() + u"/brightness"_s, dir() + u"/brightness_hw_changed"_s }, [this, before, how](const QStringList &c, const QList<bool> &ok) {
+    lookAfterWake([this, before, how](const WakeLook &l) {
         m_wakeReading = false;
-        bool num = false;
-        const int b = c.value(0).trimmed().toInt(&num);
-        const QString hw = ok.value(1) ? c.value(1).trimmed() : u"none"_s;
-        // The key (Fn) only counts if it changed brightness_hw_changed to 0 since it was last looked at
-        const bool keyTurnedOff = hw == u"0"_s && m_hwSeen != u"0"_s;
-        m_hwSeen = hw;
         std::fprintf(stderr, "[solwind] woke up (%s): keyboard brightness before %d, now %s, brightness_hw_changed %s\n",
-                     how, before, ok.value(0) && num ? qPrintable(QString::number(b)) : "unreadable", qPrintable(hw));
-        if (!ok.value(0) || !num || m_pendingBrightness) return;
-        if (b == 0 && !keyTurnedOff) {
+                     how, before, l.brightness ? qPrintable(QString::number(*l.brightness)) : "unreadable", qPrintable(l.hw));
+        if (!l.brightness || m_pendingBrightness) return;
+        if (*l.brightness == 0 && !l.keyTurnedOff) {
             std::fprintf(stderr, "[solwind] setting the keyboard brightness back to %d\n", before);
             m_lastFrame.clear();                          // an effect's next frame is written even if it's the same
             setBrightness(before);
@@ -647,10 +572,23 @@ void KeyboardController::afterWake(const char *how)
             m_wakeVerified = false;
             m_wakeVerify.start();
         } else {
-            m_brightness = b;                             // (turned off with Fn, or nothing to fix)
+            m_brightness = *l.brightness;                 // (turned off with Fn, or nothing to fix)
             m_brightAt = now();
             emit changed();
         }
+    });
+}
+
+// The second look, 3 s after the fix (the key may have been pressed in between)
+void KeyboardController::verifyWake()
+{
+    if (m_wakeVerified || !m_control || !available() || !hasBrightness() || !m_writable || m_quitting) return;
+    m_wakeVerified = true;
+    lookAfterWake([this, wanted = m_wakeFixed](const WakeLook &l) {
+        if (!l.brightness || m_pendingBrightness || wanted == 0 || l.keyTurnedOff || *l.brightness != 0) return;
+        std::fprintf(stderr, "[solwind] keyboard light still at brightness 0 after waking up; setting %d again\n", wanted);
+        m_lastFrame.clear();
+        setBrightness(wanted);
     });
 }
 
@@ -708,85 +646,4 @@ void KeyboardController::permDone(int code, const QByteArray &out, const QByteAr
     // Unpause only after the new permission state has been read: if permission is gone, writable=false stops the
     // effect; if it was cancelled, the effect continues
     refresh([this] { m_paused = false; updateTimers(); emit changed(); });
-}
-
-// ---------- texts ----------
-
-QString KeyboardController::kindText() const
-{
-    const QString b = backend();
-    if (b == u"hp-zoned"_s || b == u"hp-rgbzones"_s) return m_i18n.t(u"RGB, %1 zones (same color on all)"_s).arg(m_zones.size());
-    if (b == u"asus-tuf"_s) return m_i18n.t(u"RGB, single zone, ASUS TUF"_s);
-    if (b == u"led-rgb"_s) return m_i18n.t(u"RGB, single zone"_s);
-    if (rgb()) return m_i18n.t(u"RGB, one color on the whole keyboard"_s);
-    return m_i18n.t(u"single color, %1 brightness levels"_s).arg(m_maxBrightness);
-}
-
-// Detection report (solwind kbd info): what was found, step by step, for bug reports
-QString KeyboardController::infoText() const
-{
-    QStringList laptop;
-    for (const QString &x : { m_dmi[0], m_dmi[1] }) if (!x.isEmpty()) laptop << x;
-    const QString perm = !available() ? u"-"_s
-                       : m_writable ? m_i18n.t(u"yes"_s) + (m_ruleLegacy ? u" ("_s + m_i18n.t(u"old, less strict rule"_s) + u")"_s : QString())
-                       : m_i18n.t(u"no"_s);
-    QStringList lines{
-        m_i18n.t(u"Laptop: %1"_s).arg(laptop.isEmpty() ? u"?"_s : laptop.join(u" · "_s)) + (m_dmi[3].isEmpty() ? QString() : u" ("_s + m_dmi[3] + u")"_s),
-        m_i18n.t(u"Kernel: %1"_s).arg(m_kernel.isEmpty() ? u"?"_s : m_kernel),
-        m_i18n.t(u"Driver: %1"_s).arg(m_driver.isEmpty() ? u"-"_s : m_driver),
-        m_i18n.t(u"Light: %1"_s).arg(available() ? m_name + u" ("_s + kindText() + u")"_s : m_i18n.t(u"none found"_s)),
-        m_i18n.t(u"Permission: %1"_s).arg(perm),
-        m_i18n.t(u"Support: %1"_s).arg(supportText()),
-    };
-    for (const QString &n : m_notes) lines << u"- "_s + noteText(n);
-    return lines.join(u'\n');
-}
-
-QString KeyboardController::supportText() const
-{
-    if (!available()) return m_i18n.t(u"not supported"_s);
-    if (tested()) return m_i18n.t(u"full (tested)"_s);
-    if (backend() == u"hp-rgbzones"_s) return m_i18n.t(u"color only, same on all zones (not tested on this keyboard type)"_s);
-    if (rgb()) return m_i18n.t(u"color and brightness (not tested on this model)"_s);
-    return m_i18n.t(u"brightness only"_s);
-}
-
-QString KeyboardController::noteText(const QString &n) const
-{
-    if (n == u"legion-usb"_s)
-        return m_i18n.t(u"This Lenovo has a USB RGB keyboard controller (ITE). Its colors are not exposed by the kernel; tools like L5P-Keyboard-RGB or OpenRGB control it."_s);
-    if (n == u"rog-usb"_s)
-        return m_i18n.t(u"This ASUS has an Aura (N-KEY) USB keyboard. Its colors are controlled by asusctl, not through the kernel light."_s);
-    if (n == u"no-plugin"_s)
-        return m_i18n.t(u"Found the keyboard light %1 (driver %2), but no installed plugin supports it."_s)
-            .arg(m_unsupportedName, m_unsupportedDriver.isEmpty() ? u"?"_s : m_unsupportedDriver);
-    if (n == u"hp-none"_s)
-        return m_i18n.t(u"No HP keyboard light found. If this laptop has an RGB keyboard: the official kernel doesn't support HP keyboard lights yet, they need the extra hp-wmi-fan-and-backlight-control module (see the README). White (single-color) backlights and per-key RGB keyboards aren't supported by it either; their light only changes with the Fn key."_s);
-    return n;
-}
-
-QString KeyboardController::noPermissionText() const
-{
-    return m_i18n.t(u"Solwind has no permission to write the keyboard light. To give it: solwind kbd allow"_s);
-}
-
-QString KeyboardController::statusText() const
-{
-    // (a light no installed plugin takes: say which)
-    if (!available()) return m_notes.contains(u"no-plugin"_s) ? noteText(u"no-plugin"_s) : m_i18n.t(u"No keyboard light found"_s);
-    const QString src = m_source == u"single"_s ? m_i18n.t(u"chosen color"_s)
-                      : m_source == u"multi"_s ? m_i18n.t(u"%1 colors"_s).arg(m_colors.size())
-                      : m_source == u"theme"_s ? m_i18n.t(u"Caelestia theme, %1 colors"_s).arg(m_themeCount)
-                                               : u"undefined"_s;   // (src[source] of an unknown source)
-    const QString fx = !effectsAllowed() ? m_i18n.t(u"static"_s)
-        : m_effect == u"breathing"_s
-            ? m_i18n.t(u"breathing (%1, %2 s, %3%–%4%)"_s).arg(src, m_i18n.num(period(), 1))
-                  .arg(Qml::number(js::round(m_minLevel * 100)), Qml::number(js::round(m_maxLevel * 100)))
-        : m_effect == u"cycle"_s ? m_i18n.t(u"color cycle (%1, %2 s per color)"_s).arg(src, m_i18n.num(period(), 1))
-                                 : m_i18n.t(u"static"_s);
-    return m_i18n.t(u"Keyboard light: %1"_s).arg(m_name) + u" ("_s + kindText() + u")"_s
-        + u"\n"_s + m_i18n.t(u"Color: %1"_s).arg(rgb() ? Qml::hex(m_color) : u"-"_s)
-        + (hasBrightness() ? u"\n"_s + m_i18n.t(u"Brightness: %1%"_s).arg(Qml::number(js::round(m_brightness * 100.0 / m_maxBrightness))) : QString())
-        + u"\n"_s + m_i18n.t(u"Effect: %1"_s).arg(fx)
-        + (m_writable ? QString() : u"\n"_s + noPermissionText());
 }

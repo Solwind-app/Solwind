@@ -21,7 +21,7 @@ class Settings;
 // The keyboard light, on top of the keyboard plugins:
 // detection (one read at a time), the chosen colour and brightness, writing (colour first, then brightness), software
 // effects (breathing, colour cycle), recovery after a write error, the brightness fix after waking up, granting and
-// removing the write permission (pkexec), the texts of `solwind kbd`.
+// removing the write permission (pkexec). What it is called in words is KeyboardText's.
 // control false (tests, probes): it only reads, nothing is ever written, no effect runs.
 // Deliberate differences: writes go through a thread of the daemon instead of an awk process (no
 // lost writes while it restarts; nothing is created in /sys; an effect skips a frame while the last one is still being
@@ -48,6 +48,9 @@ public:
     QStringList dmi() const { return m_dmi; }             // vendor, product, family, board
     QString kernel() const { return m_kernel; }
     QStringList notes() const { return m_notes; }
+    // A light no plugin takes (the note no-plugin): its name and driver
+    QString unsupportedName() const { return m_unsupportedName; }
+    QString unsupportedDriver() const { return m_unsupportedDriver; }
     bool rgb() const { return m_plugin && m_plugin->rgb(); }
     bool hasBrightness() const { return m_plugin && m_plugin->hasBrightness(); }
     bool effectsAllowed() const { return rgb() && m_plugin->effectsTested(m_driver); }
@@ -102,23 +105,6 @@ public:
     void goingToSleep();
     void wokeUp();
 
-    // ---------- texts ----------
-    QString kindText() const;
-    QString infoText() const;
-    QString supportText() const;
-    QString noteText(const QString &n) const;
-    QString noPermissionText() const;
-    QString statusText() const;
-
-    // ---------- the maths (pure) ----------
-    QString colorValue(const QColor &c, double level) const;
-    QString frame(const QColor &c, double level) const;
-    static QColor mix(const QColor &a, const QColor &b, double f);
-    static QColor mixHsv(const QColor &a, const QColor &b, double f);
-    static QColor vivid(const QColor &c);
-    static QList<QColor> themeColorsOf(const QColor &primary, const QColor &secondary, const QColor &tertiary,
-                                       const QStringList &accents, int count);
-    static constexpr int lowCut = 8;                      // below this the light turns off instead of a wrong hue
     static constexpr int wakeGap = 15000;                 // a wall-clock jump this long between wake checks = slept
 
 signals:
@@ -133,6 +119,9 @@ private:
     void queue(const QString &kind, const QString &value);
     void writeNext();
     void write(const QStringList &pathsAndValues, std::function<void(const QString &)> done, bool frame = false);
+    // What to write for every zone: path, value, path, value... The colour first, then the brightness, so the light never
+    // shows the new colour at the old brightness
+    QStringList batch(const std::optional<QString> &color, const std::optional<QString> &brightness) const;
     void sendColor(const QString &value, bool frame = false);
     void writeFailed(const QString &why);
     void scheduleRecover();
@@ -140,10 +129,16 @@ private:
     void restoreSavedEffect();
     void tick();
     void afterWake(const char *how);
+    void verifyWake();
+    // The light as it is after waking up. The key (Fn) only counts if it changed brightness_hw_changed to "0" since that
+    // was last looked at
+    struct WakeLook { std::optional<int> brightness; bool keyTurnedOff = false; QString hw; };
+    void lookAfterWake(std::function<void(const WakeLook &)> done);
     void seedHwChanged();
     void permDone(int code, const QByteArray &out, const QByteArray &err);
     void updateTimers();
     QString colorPath(const QString &zone) const;
+    QString colorValue(const QColor &c, double level) const;   // as the light takes it
     QString dir() const { return m_zones.isEmpty() ? QString() : m_zones[0]; }
     void readFiles(const QStringList &files, std::function<void(const QStringList &, const QList<bool> &)> done);
 

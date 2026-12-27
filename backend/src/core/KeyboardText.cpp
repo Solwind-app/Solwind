@@ -1,0 +1,91 @@
+#include "KeyboardText.h"
+
+#include "I18n.h"
+#include "JsCompat.h"
+#include "KeyboardController.h"
+
+using namespace Qt::StringLiterals;
+
+namespace kbdtext {
+
+QString kind(const KeyboardController &k, const I18n &i18n)
+{
+    const QString b = k.backend();
+    if (b == u"hp-zoned"_s || b == u"hp-rgbzones"_s) return i18n.t(u"RGB, %1 zones (same color on all)"_s).arg(k.zones().size());
+    if (b == u"asus-tuf"_s) return i18n.t(u"RGB, single zone, ASUS TUF"_s);
+    if (b == u"led-rgb"_s) return i18n.t(u"RGB, single zone"_s);
+    if (k.rgb()) return i18n.t(u"RGB, one color on the whole keyboard"_s);
+    return i18n.t(u"single color, %1 brightness levels"_s).arg(k.maxBrightness());
+}
+
+// Detection report (solwind kbd info): what was found, step by step, for bug reports
+QString info(const KeyboardController &k, const I18n &i18n)
+{
+    QStringList laptop;
+    const QStringList dmi = k.dmi();
+    for (const QString &x : { dmi[0], dmi[1] }) if (!x.isEmpty()) laptop << x;
+    const QString perm = !k.available() ? u"-"_s
+                       : k.writable() ? i18n.t(u"yes"_s) + (k.ruleLegacy() ? u" ("_s + i18n.t(u"old, less strict rule"_s) + u")"_s : QString())
+                       : i18n.t(u"no"_s);
+    QStringList lines{
+        i18n.t(u"Laptop: %1"_s).arg(laptop.isEmpty() ? u"?"_s : laptop.join(u" · "_s)) + (dmi[3].isEmpty() ? QString() : u" ("_s + dmi[3] + u")"_s),
+        i18n.t(u"Kernel: %1"_s).arg(k.kernel().isEmpty() ? u"?"_s : k.kernel()),
+        i18n.t(u"Driver: %1"_s).arg(k.driver().isEmpty() ? u"-"_s : k.driver()),
+        i18n.t(u"Light: %1"_s).arg(k.available() ? k.name() + u" ("_s + kind(k, i18n) + u")"_s : i18n.t(u"none found"_s)),
+        i18n.t(u"Permission: %1"_s).arg(perm),
+        i18n.t(u"Support: %1"_s).arg(support(k, i18n)),
+    };
+    for (const QString &n : k.notes()) lines << u"- "_s + note(k, n, i18n);
+    return lines.join(u'\n');
+}
+
+QString support(const KeyboardController &k, const I18n &i18n)
+{
+    if (!k.available()) return i18n.t(u"not supported"_s);
+    if (k.tested()) return i18n.t(u"full (tested)"_s);
+    if (k.backend() == u"hp-rgbzones"_s) return i18n.t(u"color only, same on all zones (not tested on this keyboard type)"_s);
+    if (k.rgb()) return i18n.t(u"color and brightness (not tested on this model)"_s);
+    return i18n.t(u"brightness only"_s);
+}
+
+QString note(const KeyboardController &k, const QString &n, const I18n &i18n)
+{
+    if (n == u"legion-usb"_s)
+        return i18n.t(u"This Lenovo has a USB RGB keyboard controller (ITE). Its colors are not exposed by the kernel; tools like L5P-Keyboard-RGB or OpenRGB control it."_s);
+    if (n == u"rog-usb"_s)
+        return i18n.t(u"This ASUS has an Aura (N-KEY) USB keyboard. Its colors are controlled by asusctl, not through the kernel light."_s);
+    if (n == u"no-plugin"_s)
+        return i18n.t(u"Found the keyboard light %1 (driver %2), but no installed plugin supports it."_s)
+            .arg(k.unsupportedName(), k.unsupportedDriver().isEmpty() ? u"?"_s : k.unsupportedDriver());
+    if (n == u"hp-none"_s)
+        return i18n.t(u"No HP keyboard light found. If this laptop has an RGB keyboard: the official kernel doesn't support HP keyboard lights yet, they need the extra hp-wmi-fan-and-backlight-control module (see the README). White (single-color) backlights and per-key RGB keyboards aren't supported by it either; their light only changes with the Fn key."_s);
+    return n;
+}
+
+QString noPermission(const I18n &i18n)
+{
+    return i18n.t(u"Solwind has no permission to write the keyboard light. To give it: solwind kbd allow"_s);
+}
+
+QString status(const KeyboardController &k, const I18n &i18n)
+{
+    // (a light no installed plugin takes: say which)
+    if (!k.available()) return k.notes().contains(u"no-plugin"_s) ? note(k, u"no-plugin"_s, i18n) : i18n.t(u"No keyboard light found"_s);
+    const QString src = k.source() == u"single"_s ? i18n.t(u"chosen color"_s)
+                      : k.source() == u"multi"_s ? i18n.t(u"%1 colors"_s).arg(k.colors().size())
+                      : k.source() == u"theme"_s ? i18n.t(u"Caelestia theme, %1 colors"_s).arg(k.themeCount())
+                                               : u"undefined"_s;   // (src[source] of an unknown source)
+    const QString fx = !k.effectsAllowed() ? i18n.t(u"static"_s)
+        : k.effect() == u"breathing"_s
+            ? i18n.t(u"breathing (%1, %2 s, %3%–%4%)"_s).arg(src, i18n.num(k.period(), 1))
+                  .arg(Qml::number(js::round(k.minLevel() * 100)), Qml::number(js::round(k.maxLevel() * 100)))
+        : k.effect() == u"cycle"_s ? i18n.t(u"color cycle (%1, %2 s per color)"_s).arg(src, i18n.num(k.period(), 1))
+                                 : i18n.t(u"static"_s);
+    return i18n.t(u"Keyboard light: %1"_s).arg(k.name()) + u" ("_s + kind(k, i18n) + u")"_s
+        + u"\n"_s + i18n.t(u"Color: %1"_s).arg(k.rgb() ? Qml::hex(k.color()) : u"-"_s)
+        + (k.hasBrightness() ? u"\n"_s + i18n.t(u"Brightness: %1%"_s).arg(Qml::number(js::round(k.brightness() * 100.0 / k.maxBrightness()))) : QString())
+        + u"\n"_s + i18n.t(u"Effect: %1"_s).arg(fx)
+        + (k.writable() ? QString() : u"\n"_s + noPermission(i18n));
+}
+
+}
