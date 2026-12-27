@@ -191,13 +191,13 @@ installed)
         t "  background service can't be turned on (systemd doesn't look for services under $prefix)." \
           "  arka plan servisi açılamaz (systemd $prefix altında servis aramaz)."
     fi
-    # No plugin comes with Solwind; a C++ one built for another Solwind isn't loaded. Yours, and the fan helper's (root's)
+    # No plugin comes with Solwind; the C++ ones of Solwind 1.2 and older aren't used any more. Yours, and the fan helper's (root's)
     if [ -n "$(find "$data/solwind/plugins" -name '*.so' 2>/dev/null | head -n 1)" ]; then
-        t "  Build your plugins again for this Solwind (without sudo): solwind plugin update" \
-          "  Eklentilerini bu Solwind için yeniden derle (sudo olmadan): solwind plugin update"
+        t "  Your plugins are from an older Solwind and need their new version (without sudo): solwind plugin update" \
+          "  Eklentilerin eski bir Solwind sürümünden, yenileri gerekiyor (sudo olmadan): solwind plugin update"
     elif [ -n "$(find "$data/solwind/plugins" "$helperplugins" -name '*.plugin.json' 2>/dev/null | head -n 1)" ]; then
-        t "  Your plugins go on working (nothing to build). Whether a newer one is out: solwind plugins" \
-          "  Eklentilerin çalışmaya devam eder (derlenecek bir şey yok). Daha yenisi var mı: solwind plugins"
+        t "  Your plugins go on working. Whether a newer one is out: solwind plugins" \
+          "  Eklentilerin çalışmaya devam eder. Daha yenisi var mı: solwind plugins"
     else
         t "  No plugin comes with Solwind. What there is for this laptop, and the command for each: solwind plugins" \
           "  Solwind eklentisiz gelir. Bu laptop için neler var ve her birinin komutu: solwind plugins"

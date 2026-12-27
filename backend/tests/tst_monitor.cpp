@@ -1,7 +1,7 @@
 // NbfcMonitor against the fake nbfc (tests/fake/nbfc): which config the fans belong to, the admin action's refresh,
 // the config lists, a lost service, how often it reads. Each test has its own world.
 #include "TestEnv.h"
-#include "NbfcMonitor.h"
+#include "core/nbfc/NbfcMonitor.h"
 
 #include <QSignalSpy>
 #include <QStandardPaths>

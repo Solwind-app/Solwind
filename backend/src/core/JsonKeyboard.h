@@ -14,6 +14,9 @@
 //   "driver": "<driver>" (optional: only its lights), "rgb": true (multi_intensity) | false (brightness only),
 //   "brightness": true, "tested": ["<driver>"], "effectsTested": ["<driver>"],
 //   "atStart": "never" | "whenStaticAndOn" | "always" }
+// Lights that aren't the kernel's LED class:
+//   { "backend", "lights": "rgbZones", "driver" }: hp-wmi's rgb_zones files of older modules, "RRGGBB" each
+//   { "backend", "lights": "openrgb" }: a keyboard of the OpenRGB server on this computer (openrgb/OpenRgbKeyboard.h)
 struct JsonKeyboardSpec {
     QString backend, lights, name, driver;
     bool rgb = false, brightness = true;
@@ -38,6 +41,25 @@ public:
 
 private:
     JsonKeyboardSpec m_spec;
+};
+
+// rgb_zones files (one per zone, the same color on all): no brightness, and no software effects (each write reads and
+// writes the firmware's whole color table)
+class RgbZonesKeyboard : public KeyboardPlugin
+{
+public:
+    RgbZonesKeyboard(QString backend, QString driver) : m_backend(std::move(backend)), m_driver(std::move(driver)) {}
+    QString id() const override { return m_backend; }
+    bool rgb() const override { return true; }
+    bool hasBrightness() const override { return false; }
+    QList<KbdLight> match(const KbdCandidates &c) const override;
+    bool writable(const QList<KbdLight> &lights) const override;
+    std::optional<QColor> shownColor(const KbdLight &first, const KbdFormat &) const override;
+    QString colorPath(const QString &zone) const override { return zone; }
+    QString colorValue(const QColor &c, double level, const KbdFormat &) const override;
+
+private:
+    const QString m_backend, m_driver;
 };
 
 // The light a plugin's "keyboard" part describes; nullptr and why if something in it is wrong

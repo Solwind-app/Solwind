@@ -2,7 +2,7 @@
 // handed back first, holding, messages, quiet), a lost service, saved fixed speeds. Each test has its own fake world;
 // nothing real is run.
 #include "TestEnv.h"
-#include "NbfcPlugin.h"
+#include "core/nbfc/NbfcPlugin.h"
 #include "TestHost.h"
 
 #include <QRegularExpression>

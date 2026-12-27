@@ -2,8 +2,8 @@
 // data of protocols 3 to 5, which device is the keyboard, what is sent. Then the way the core uses it: the light comes
 // through KbdIo's detection and KeyboardParse, its writes through KbdIo. MSI/msi-ec-keyboard's light too.
 #include "TestEnv.h"
-#include "OpenRgbKeyboard.h"
-#include "MsiEcKeyboard.h"
+#include "core/openrgb/OpenRgbKeyboard.h"
+#include "RealPlugin.h"
 #include "core/KbdIo.h"
 #include "core/KeyboardParse.h"
 
@@ -212,7 +212,7 @@ private slots:
     {
         quint16 unused;
         { FakeServer s; unused = s.port; }
-        OpenRgbKeyboard k(unused);
+        OpenRgbKeyboard k(u"openrgb"_s, unused);
         QCOMPARE(k.externalLights().size(), 0);
         QVERIFY(!k.externalPending());
     }
@@ -220,14 +220,14 @@ private slots:
     {
         FakeServer s;
         s.devices = { { "Mouse", "Scroll Wheel" } };
-        OpenRgbKeyboard k(s.port);
+        OpenRgbKeyboard k(u"openrgb"_s, s.port);
         QCOMPARE(k.externalLights().size(), 0);
         QVERIFY(k.writeExternal(u"openrgb:0/color"_s, u"ff0000"_s).contains(u"no keyboard"_s));
     }
     void throughDetectionAndWrites()
     {
         FakeServer s;
-        OpenRgbKeyboard k(s.port);
+        OpenRgbKeyboard k(u"openrgb"_s, s.port);
         QTemporaryDir root;
         Paths p;
         p.sysRoot = root.path();
@@ -254,7 +254,7 @@ private slots:
     void reconnects()
     {
         FakeServer s;
-        OpenRgbKeyboard k(s.port);
+        OpenRgbKeyboard k(u"openrgb"_s, s.port);
         QCOMPARE(k.externalLights().size(), 1);
         s.dropClient();
         QTest::qWait(100);
@@ -266,7 +266,7 @@ private slots:
     {
         quint16 port;
         std::unique_ptr<OpenRgbKeyboard> k;
-        { FakeServer s; port = s.port; k = std::make_unique<OpenRgbKeyboard>(port); QCOMPARE(k->externalLights().size(), 1); QVERIFY(!k->externalPending()); }
+        { FakeServer s; port = s.port; k = std::make_unique<OpenRgbKeyboard>(u"openrgb"_s, port); QCOMPARE(k->externalLights().size(), 1); QVERIFY(!k->externalPending()); }
         QCOMPARE(k->externalLights().size(), 0);
         QVERIFY(k->externalPending());                        // the core looks again in a moment
     }
@@ -274,13 +274,13 @@ private slots:
     {
         FakeServer s;
         s.devices = { { "Corsair Keyboard", "Keyboard" }, { "MSI Laptop Keyboard", "Keyboard" } };
-        OpenRgbKeyboard k(s.port);
+        OpenRgbKeyboard k(u"openrgb"_s, s.port);
         QCOMPARE(k.externalLights().value(0).name, u"MSI Laptop Keyboard"_s);
     }
     void refusesWrongValues()
     {
         FakeServer s;
-        OpenRgbKeyboard k(s.port);
+        OpenRgbKeyboard k(u"openrgb"_s, s.port);
         k.externalLights();
         QVERIFY(!k.writeExternal(u"openrgb:1/color"_s, u"nope"_s).isEmpty());
         QVERIFY(!k.writeExternal(u"openrgb:1/brightness"_s, u"x"_s).isEmpty());
@@ -288,8 +288,9 @@ private slots:
     void kernelLightComesFirst()
     {
         FakeServer s;
-        OpenRgbKeyboard k(s.port);
-        MsiEcKeyboard msi;
+        OpenRgbKeyboard k(u"openrgb"_s, s.port);
+        const RealPlugin msiFile(u"MSI/msi-ec-keyboard"_s);
+        const KeyboardPlugin &msi = *msiFile.light();
         QTemporaryDir root;
         FakeWorld::writeAt(root.path() + u"/sys/class/leds/msiacpi::kbd_backlight/brightness"_s, "2\n");
         FakeWorld::writeAt(root.path() + u"/sys/class/leds/msiacpi::kbd_backlight/max_brightness"_s, "3\n");

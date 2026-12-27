@@ -8,7 +8,7 @@
 #include <functional>
 #include <optional>
 
-// What a fan plugin may offer beyond the fans (SDK): a service it runs on (NBFC: its systemd service, read-only mode,
+// What a fan plugin may offer beyond the fans: a service it runs on (NBFC: its systemd service, read-only mode,
 // start at boot, laptop configs). The fan controls (FanPlugin) work without it; solwindd's Fans D-Bus object shows
 // these parts only when the active fan plugin has them (FanPlugin::service()). Admin actions ask for the password
 // themselves (pkexec) and report through message().

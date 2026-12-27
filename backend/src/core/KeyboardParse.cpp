@@ -89,7 +89,7 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
         if (!use.isEmpty()) { r.plugin = pl; break; }
     }
     for (const KbdLight &l : use) r.zones << l.path;
-    if (r.plugin && r.plugin->id() == u"hp-rgbzones"_s) r.name = u"hp-wmi rgb_zones ×%1"_s.arg(use.size());
+    if (!use.isEmpty() && !c.rgbZones.isEmpty() && use[0].path == c.rgbZones[0].path) r.name = u"hp-wmi rgb_zones ×%1"_s.arg(use.size());
     else if (use.size() > 1) {
         static const QRegularExpression suffix(u"(-[^-]*|_zone[0-9]+)\\z"_s);
         QString n = use[0].name;

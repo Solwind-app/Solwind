@@ -487,14 +487,16 @@ private slots:
         QStringList ids;
         for (const QVariantMap &m : list) ids << m.value(u"id"_s).toString();
         // (by priority: HP's zone plugins are asked before the single light, as the old built-in order)
-        QCOMPARE(ids, (QStringList{ u"HP/hp-wmi-keyboard-zones"_s, u"HP/hp-wmi-rgb-zones"_s, u"HP/hp-wmi-keyboard"_s, u"MSI/msi-ec-keyboard"_s, u"NBFC/nbfc"_s, u"MSI/msi-fan"_s, u"OpenRGB/openrgb"_s }));
+        QCOMPARE(ids, (QStringList{ u"HP/hp-wmi-keyboard-zones"_s, u"HP/hp-wmi-rgb-zones"_s, u"HP/hp-wmi-keyboard"_s, u"MSI/msi-ec-keyboard"_s,
+                                    u"NBFC/nbfc"_s, u"HP/hp-wmi-fan"_s, u"OpenRGB/openrgb"_s, u"ASUS/asus-fan-curve"_s,
+                                    u"Alienware/alienware-fan-boost"_s, u"Lenovo/lenovo-wmi-fan"_s }));
         QCOMPARE(list[4].value(u"kind"_s).toString(), u"fan"_s);
         QCOMPARE(list[4].value(u"brand"_s).toString(), u"NBFC"_s);
-        QCOMPARE(list[4].value(u"file"_s).toString(), QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.so"_s);
+        QCOMPARE(list[4].value(u"file"_s).toString(), QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.plugin.json"_s);
         QCOMPARE(list[0].value(u"kind"_s).toString(), u"keyboard"_s);
         // (only one fan plugin drives the fans: NBFC's priority comes first)
         for (const QVariantMap &m : list)
-            QCOMPARE(m.value(u"used"_s).toBool(), m.value(u"id"_s).toString() != u"MSI/msi-fan"_s);
+            QCOMPARE(m.value(u"used"_s).toBool(), m.value(u"kind"_s).toString() == u"keyboard"_s || m.value(u"id"_s).toString() == u"NBFC/nbfc"_s);
         QCOMPARE(qvariant_cast<VariantMapList>(getProperty(path, service, u"PluginFailures"_s)).size(), 0);
         QCOMPARE(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Plugin"_s).toString(), u"NBFC/nbfc"_s);
         QCOMPARE(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"HasService"_s).toBool(), true);
@@ -576,29 +578,23 @@ private slots:
     {
         QTemporaryDir d;
         const QString root = d.path();
-        FakeWorld::writeAt(root + u"/HP/notes.so"_s, "hello\n");
-        QDir().mkpath(root + u"/Test"_s);
-        for (const QString &t : { u"oldsdk"_s, u"nokind"_s, u"emptyfan"_s, u"throwfan"_s })
-            QVERIFY(QFile::copy(QStringLiteral(TEST_PLUGINS) + u'/' + t + u".so"_s, root + u"/Test/"_s + t + u".so"_s));
+        const QString built = QStringLiteral(PLUGINS_DIR);
+        FakeWorld::writeAt(root + u"/HP/old.so"_s, "a C++ plugin of Solwind 1.2");
         QDir().mkpath(root + u"/Links"_s);
-        QVERIFY(QFile::link(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard-zones.so"_s, root + u"/Links/zones.so"_s));
+        QVERIFY(QFile::link(built + u"/HP/hp-wmi-keyboard-zones.plugin.json"_s, root + u"/Links/zones.plugin.json"_s));
         QDir().mkpath(root + u"/GW"_s);
-        QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard-zones.so"_s, root + u"/GW/zones.so"_s));
-        QVERIFY(QFile::setPermissions(root + u"/GW/zones.so"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::WriteGroup));
+        QVERIFY(QFile::copy(built + u"/HP/hp-wmi-keyboard-zones.plugin.json"_s, root + u"/GW/zones.plugin.json"_s));
+        QVERIFY(QFile::setPermissions(root + u"/GW/zones.plugin.json"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::WriteGroup));
         QDir().mkpath(root + u"/Open"_s);
-        QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.so"_s, root + u"/Open/nbfc.so"_s));
+        QVERIFY(QFile::copy(built + u"/NBFC/nbfc.plugin.json"_s, root + u"/Open/nbfc.plugin.json"_s));
         QVERIFY(QFile::setPermissions(root + u"/Open"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
                                                          | QFile::ReadGroup | QFile::WriteGroup | QFile::ExeGroup));
         // (a folder others can change, above the plugin's own folder)
         QDir().mkpath(root + u"/Shared/HP"_s);
-        QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-rgb-zones.so"_s, root + u"/Shared/HP/hp-wmi-rgb-zones.so"_s));
+        QVERIFY(QFile::copy(built + u"/HP/hp-wmi-rgb-zones.plugin.json"_s, root + u"/Shared/HP/hp-wmi-rgb-zones.plugin.json"_s));
         QVERIFY(QFile::setPermissions(root + u"/Shared"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner
                                                            | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther));
-        for (const QString &sub : { u"A"_s, u"B"_s }) {
-            QDir().mkpath(root + u'/' + sub);
-            QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/MSI/msi-ec-keyboard.so"_s, root + u'/' + sub + u"/msi-ec-keyboard.so"_s));
-        }
-        // JSON plugins: one that is fine, one that says another id than its place, one with a typo, one others can change
+        // One that is fine, one that says another id than its place, one with a typo, one others can change
         FakeWorld::writeAt(root + u"/Json/kbd.plugin.json"_s, R"({"solwind": 1, "id": "Json/kbd", "kind": "keyboard",
             "version": "2.0.0", "priority": 200, "keyboard": {"backend": "led-mono", "lights": "named", "name": "x::kbd_backlight"}})");
         FakeWorld::writeAt(root + u"/Json/wrongid.plugin.json"_s, R"({"solwind": 1, "id": "Json/other", "kind": "keyboard", "version": "1"})");
@@ -611,35 +607,24 @@ private slots:
         QVERIFY(p->waitForStarted(3000));
         QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
         const VariantMapList list = qvariant_cast<VariantMapList>(getProperty(path, service, u"Plugins"_s));
-        QCOMPARE(list.size(), 4);
-        QCOMPARE(list[3].value(u"id"_s).toString(), u"Json/kbd"_s);            // (priority 200: asked last)
-        QCOMPARE(list[3].value(u"format"_s).toString(), u"json"_s);
-        QCOMPARE(list[3].value(u"version"_s).toString(), u"2.0.0"_s);
-        QCOMPARE(list[2].value(u"format"_s).toString(), u"so"_s);
-        QCOMPARE(list[0].value(u"id"_s).toString(), u"Test/throw-fan"_s);       // (priority 0: asked first, threw)
-        QCOMPARE(list[0].value(u"used"_s).toBool(), false);
-        QCOMPARE(list[1].value(u"id"_s).toString(), u"Test/empty-fan"_s);       // (priority 1)
-        QCOMPARE(list[1].value(u"used"_s).toBool(), false);
-        QCOMPARE(list[2].value(u"id"_s).toString(), u"MSI/msi-ec-keyboard"_s);
-        QCOMPARE(list[2].value(u"file"_s).toString(), root + u"/A/msi-ec-keyboard.so"_s);
-        QCOMPARE(list[2].value(u"used"_s).toBool(), true);
+        QCOMPARE(list.size(), 1);
+        QCOMPARE(list[0].value(u"id"_s).toString(), u"Json/kbd"_s);
+        QCOMPARE(list[0].value(u"format"_s).toString(), u"json"_s);
+        QCOMPARE(list[0].value(u"version"_s).toString(), u"2.0.0"_s);
+        QCOMPARE(list[0].value(u"file"_s).toString(), root + u"/Json/kbd.plugin.json"_s);
+        QCOMPARE(list[0].value(u"used"_s).toBool(), true);
         QMap<QString, QString> why;
         for (const QVariantMap &m : qvariant_cast<VariantMapList>(getProperty(path, service, u"PluginFailures"_s)))
             why.insert(m.value(u"file"_s).toString().mid(root.size() + 1), m.value(u"why"_s).toString());
-        QCOMPARE(why.value(u"HP/notes.so"_s), u"not a Solwind plugin"_s);
-        QCOMPARE(why.value(u"Test/oldsdk.so"_s), u"built for Solwind 0.0.0, this is "_s + QStringLiteral(SOLWIND_SDK_ID) + u": build it again"_s);
-        QVERIFY(QStringLiteral(SOLWIND_SDK_ID).startsWith(QStringLiteral(SOLWIND_VERSION) + u'+'));
-        QCOMPARE(why.value(u"Test/nokind.so"_s), u"no id or kind in its metadata"_s);
-        QCOMPARE(why.value(u"Open/nbfc.so"_s), u"others can change its folder "_s + root + u"/Open"_s);
-        QCOMPARE(why.value(u"B/msi-ec-keyboard.so"_s), u"MSI/msi-ec-keyboard is loaded already from another folder"_s);
-        QCOMPARE(why.value(u"Shared/HP/hp-wmi-rgb-zones.so"_s), u"others can change its folder "_s + root + u"/Shared"_s);
-        QCOMPARE(why.value(u"Links/zones.so"_s), u"a link (install the file itself)"_s);
-        QCOMPARE(why.value(u"GW/zones.so"_s), u"others can change it"_s);
-        QCOMPARE(why.value(u"Test/throwfan.so"_s), u"threw an exception: boom"_s);
+        QCOMPARE(why.value(u"HP/old.so"_s), u"a C++ plugin: Solwind 1.3.0 and newer only take JSON ones (solwind plugin update)"_s);
+        QCOMPARE(why.value(u"Open/nbfc.plugin.json"_s), u"others can change its folder "_s + root + u"/Open"_s);
+        QCOMPARE(why.value(u"Shared/HP/hp-wmi-rgb-zones.plugin.json"_s), u"others can change its folder "_s + root + u"/Shared"_s);
+        QCOMPARE(why.value(u"Links/zones.plugin.json"_s), u"a link (install the file itself)"_s);
+        QCOMPARE(why.value(u"GW/zones.plugin.json"_s), u"others can change it"_s);
         QCOMPARE(why.value(u"Json/wrongid.plugin.json"_s), u"its id \"Json/other\" isn't its place in the plugin folder (Json/wrongid)"_s);
         QCOMPARE(why.value(u"Json/typo.plugin.json"_s), u"the file: unknown field \"versoin\""_s);
         QCOMPARE(why.value(u"Json/open.plugin.json"_s), u"others can change it"_s);
-        QCOMPARE(why.size(), 12);
+        QCOMPARE(why.size(), 8);
         QCOMPARE(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Plugin"_s).toString(), QString());
         QVERIFY(signalProcess(*p, SIGTERM));
         expectCleanExit(*p);

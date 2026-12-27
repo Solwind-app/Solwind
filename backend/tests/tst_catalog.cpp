@@ -284,19 +284,19 @@ private slots:
     {
         QTemporaryDir d;
         const QString root = d.path();
-        FakeWorld::writeAt(root + u"/HP/a.so"_s, "x");
-        FakeWorld::writeAt(root + u"/HP/a.json"_s, "{\"id\": \"HP/a\", \"commit\": \"c\", \"sdk\": \"s\", \"source\": \"catalog\", \"repository\": \"r\"}");
-        FakeWorld::writeAt(root + u"/NBFC/nbfc.so"_s, "x");       // installed by hand: no record
-        FakeWorld::writeAt(root + u"/a/b/c.so"_s, "x");          // too deep: not a plugin of the tool
-        FakeWorld::writeAt(root + u"/top.so"_s, "x");
+        FakeWorld::writeAt(root + u"/HP/a.plugin.json"_s, "{}");
+        FakeWorld::writeAt(root + u"/HP/a.json"_s, "{\"id\": \"HP/a\", \"commit\": \"c\", \"source\": \"catalog\", \"repository\": \"r\"}");
+        FakeWorld::writeAt(root + u"/NBFC/nbfc.so"_s, "x");       // a C++ one of Solwind 1.2, installed by hand: no record
+        FakeWorld::writeAt(root + u"/a/b/c.plugin.json"_s, "{}");          // too deep: not a plugin of the tool
+        FakeWorld::writeAt(root + u"/top.plugin.json"_s, "{}");
         const QList<Installed> l = installed(root);
         QCOMPARE(l.size(), 2);
         QCOMPARE(l[0].id, u"HP/a"_s);
         QCOMPARE(l[0].commit, u"c"_s);
-        QCOMPARE(l[0].sdk, u"s"_s);
         QCOMPARE(l[0].source, u"catalog"_s);
         QCOMPARE(l[1].id, u"NBFC/nbfc"_s);
         QCOMPARE(l[1].source, QString());
+        QVERIFY(l[1].old && !l[0].old);
         QVERIFY(l[0].enabled);
         FakeWorld::writeAt(root + u"/HP/a.disabled"_s, "");       // turned off
         QVERIFY(!installed(root)[0].enabled);
@@ -350,7 +350,7 @@ private slots:
                            catalogWith(entry({}, "NBFC/nbfc").replace("keyboard", "fan") + ", " + entry({}, "HP/k")));
         FakeWorld::writeAt(plugins + u"/NBFC/nbfc.so"_s, "x");
         FakeWorld::writeAt(plugins + u"/NBFC/nbfc.disabled"_s, "");
-        FakeWorld::writeAt(plugins + u"/HP/k.so"_s, "x");
+        FakeWorld::writeAt(plugins + u"/HP/k.plugin.json"_s, "{}");
         FakeWorld::writeAt(helper + u"/HP/hp-wmi-fan.plugin.json"_s, R"({"solwind": 1, "id": "HP/hp-wmi-fan", "kind": "fan",
             "version": "1", "description": "helper fans",
             "fan": {"trust": "untested", "hwmon": {"name": "hp"}, "mode": {"file": "pwm1_enable", "manual": 1, "auto": 2},
@@ -385,6 +385,7 @@ private slots:
         QVERIFY2(text.contains(u"The fan helper's plugins (%1), asked first for the fans:\nHP/zz  (fans)\n    zz fans\n"_s.arg(helper)),
                  qPrintable(text));
         QVERIFY2(text.contains(u"\nHP/hp-wmi-fan  (fans)\n    helper fans\n"_s), qPrintable(text));
+        QCOMPARE(text.count(u"a C++ plugin of an older Solwind, not used any more: solwind plugin update"_s), 1);
         QCOMPARE(text.count(u"Not used for the fans while the fan helper's HP/zz finds its fans"_s), 1);   // (NBFC's only)
         QVERIFY(!text.contains(u"HP/kbd"_s));
         QVERIFY(!text.contains(u"HP/open"_s));
@@ -396,6 +397,7 @@ private slots:
         const QJsonArray ps = j.value(u"plugins"_s).toArray();
         QCOMPARE(ps.size(), 2);
         QCOMPARE(ps[0].toObject().value(u"helperFirst"_s).toString(), u"HP/zz"_s);   // NBFC/nbfc
+        QCOMPARE(ps[0].toObject().value(u"state"_s).toString(), u"sdk"_s);            // (the window offers its update)
         QCOMPARE(ps[1].toObject().value(u"helperFirst"_s).toString(), QString());             // HP/k, a keyboard plugin
         // Without a plugin of the fan helper: nothing of it
         qputenv("SOLWIND_HELPER_PLUGINS", QFile::encodeName(d.path() + u"/none"_s));
@@ -454,7 +456,7 @@ private slots:
         FakeWorld::writeAt(work + u"/HP/kbd/kbd.plugin.json"_s, R"({ "solwind": 1, "id": "HP/kbd", "kind": "keyboard", "version": "1",
             "keyboard": { "backend": "led-rgb", "lights": "single", "rgb": true } })");
         FakeWorld::writeAt(work + u"/HP/cpp/CMakeLists.txt"_s, "project(x)\n");
-        FakeWorld::writeAt(work + u"/HP/cpp/cpp.plugin.json"_s, fan);
+        FakeWorld::writeAt(work + u"/HP/cpp/plugin.json.in"_s, "{}");
         FakeWorld::writeAt(work + u"/HP/bad/bad.plugin.json"_s, "{ \"solwind\": 1, \"id\": \"HP/bad\" }");
         // a folder that is a link to another one of the download
         QVERIFY(QFile::link(u"x-fan"_s, work + u"/HP/linked"_s));
@@ -497,8 +499,8 @@ private slots:
         QVERIFY2(e.contains(u"Downloading HP/x-fan"_s), qPrintable(e));
         QVERIFY(!QDir(o.cacheDir + u"/HP-x-fan-fetch"_s).exists());   // (cleaned up)
         QCOMPARE(fetch(u"HP/kbd"_s, &e).first, 1);             // not a fan plugin
-        QVERIFY2(e.contains(u"only fan plugins go to the fan helper"_s), qPrintable(e));
-        QCOMPARE(fetch(u"HP/cpp"_s, &e).first, 1);             // built: never for the helper
+        QVERIFY2(e.contains(u"has no fan files for the fan helper to write"_s), qPrintable(e));
+        QCOMPARE(fetch(u"HP/cpp"_s, &e).first, 1);             // (a C++ plugin of before)
         QVERIFY2(e.contains(u"isn't a JSON plugin"_s), qPrintable(e));
         QCOMPARE(fetch(u"HP/bad"_s, &e).first, 1);
         QVERIFY2(e.contains(u"isn't a valid JSON plugin"_s), qPrintable(e));

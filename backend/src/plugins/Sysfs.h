@@ -8,7 +8,7 @@
 
 #include <optional>
 
-// Small /sys helpers every plugin needs (SDK): short reads and writes of driver files, finding a hwmon driver by its
+// Small /sys helpers: short reads and writes of driver files, finding a hwmon driver by its
 // name, the CPU temperature. Paths go through Paths::sys() so the tests' fake /sys works the same. Nothing here is
 // slow: a driver file is read or written in place.
 namespace sysfs {

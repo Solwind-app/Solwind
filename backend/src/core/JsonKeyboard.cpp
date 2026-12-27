@@ -1,7 +1,9 @@
 // SAFETY: a keyboard plugin's file names a kind of light, never a path: what is written goes to the lights detection found.
 #include "JsonKeyboard.h"
 
+#include "JsCompat.h"
 #include "fan/JsonRead.h"
+#include "openrgb/OpenRgbKeyboard.h"
 
 #include <QRegularExpression>
 
@@ -15,15 +17,25 @@ std::unique_ptr<KeyboardPlugin> parseKeyboard(const QJsonObject &part, QString *
     Reader r{ error };
     const QString w = u"keyboard"_s;
     const QJsonObject &k = part;
+    const QString backend = r.str(k, u"backend"_s, w, true), lights = r.str(k, u"lights"_s, w, true);
+    static const QRegularExpression backendRe(u"^[a-z0-9-]{1,32}$"_s);
+    if (r.ok && !backendRe.match(backend).hasMatch()) r.fail(u"keyboard: \"backend\" may only have a-z, 0-9 and -"_s);
+    if (lights == u"openrgb"_s) {
+        r.only(k, { u"backend"_s, u"lights"_s }, w);
+        return r.ok ? std::make_unique<OpenRgbKeyboard>(backend) : nullptr;
+    }
+    if (lights == u"rgbZones"_s) {
+        r.only(k, { u"backend"_s, u"lights"_s, u"driver"_s }, w);
+        const QString driver = r.str(k, u"driver"_s, w, true);
+        return r.ok ? std::make_unique<RgbZonesKeyboard>(backend, driver) : nullptr;
+    }
     r.only(k, { u"backend"_s, u"lights"_s, u"name"_s, u"driver"_s, u"rgb"_s, u"brightness"_s, u"tested"_s,
                 u"effectsTested"_s, u"atStart"_s }, w);
     JsonKeyboardSpec s;
-    s.backend = r.str(k, u"backend"_s, w, true);
-    static const QRegularExpression backendRe(u"^[a-z0-9-]{1,32}$"_s);
-    if (r.ok && !backendRe.match(s.backend).hasMatch()) r.fail(u"keyboard: \"backend\" may only have a-z, 0-9 and -"_s);
-    s.lights = r.str(k, u"lights"_s, w, true);
+    s.backend = backend;
+    s.lights = lights;
     if (r.ok && s.lights != u"single"_s && s.lights != u"zoned"_s && s.lights != u"named"_s)
-        r.fail(u"keyboard: \"lights\" must be single, zoned or named"_s);
+        r.fail(u"keyboard: \"lights\" must be single, zoned, named, rgbZones or openrgb"_s);
     s.name = r.str(k, u"name"_s, w, s.lights == u"named"_s);
     s.driver = r.str(k, u"driver"_s, w, false);
     s.rgb = r.boolean(k, u"rgb"_s, w, false);
@@ -66,4 +78,28 @@ bool JsonKeyboard::writable(const QList<KbdLight> &lights) const
 std::optional<QColor> JsonKeyboard::shownColor(const KbdLight &first, const KbdFormat &f) const
 {
     return m_spec.rgb ? kbd::multiColor(first, f) : std::nullopt;
+}
+
+QList<KbdLight> RgbZonesKeyboard::match(const KbdCandidates &c) const
+{
+    const bool mine = !c.rgbZones.isEmpty() && std::all_of(c.rgbZones.begin(), c.rgbZones.end(), [&](const KbdLight &l) {
+        return l.driver == m_driver && KbdCandidates::isHex(l);
+    });
+    return mine ? c.rgbZones : QList<KbdLight>();
+}
+
+bool RgbZonesKeyboard::writable(const QList<KbdLight> &l) const
+{
+    return kbd::every(l, [](const KbdLight &x) { return x.w.contains(u"color"_s); });
+}
+
+std::optional<QColor> RgbZonesKeyboard::shownColor(const KbdLight &first, const KbdFormat &) const
+{
+    return QColor::fromString(u'#' + first.v.value(u"color"_s));   // (isHex: six hex digits)
+}
+
+QString RgbZonesKeyboard::colorValue(const QColor &c, double level, const KbdFormat &) const
+{
+    const auto at = [&](float x) { return js::max(0, js::min(1, x * level)); };
+    return Qml::hex(Qml::rgba(at(c.redF()), at(c.greenF()), at(c.blueF()), 1)).mid(1);
 }

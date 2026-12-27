@@ -1,5 +1,5 @@
-// What the keyboard light plugins share (SDK, libsolwind-sdk): QML's colour helpers to the bit, the multicolor LED
-// class's format and colour, and the default colour value .
+// What the keyboard light plugins share: QML's colour helpers to the bit, the multicolor LED
+// class's format and colour, and the default colour value.
 #include "core/JsCompat.h"
 #include "plugins/KeyboardPlugin.h"
 

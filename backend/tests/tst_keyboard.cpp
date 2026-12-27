@@ -3,11 +3,9 @@
 // a write error stopping the effect and the recovery after it, the fix after waking up, quitting, a read-only
 // controller, the permission actions (never run: the fake pkexec only logs), one read at a time, the theme's colours
 // given from outside, a light no plugin takes.
-#include "HpWmiKeyboardZones.h"
-#include "HpWmiRgbZones.h"
+#include "RealPlugin.h"
 #include "TestEnv.h"
 #include "core/I18n.h"
-#include "core/JsonPlugin.h"
 #include "core/KeyboardController.h"
 #include "core/KeyboardText.h"
 #include "core/Settings.h"
@@ -55,9 +53,7 @@ class TstKeyboard : public QObject
 {
     Q_OBJECT
 
-    std::unique_ptr<JsonPlugin> hpSingle;                       // HP/hp-wmi-keyboard, the file people install
-    const HpWmiKeyboardZones hpZones;
-    const HpWmiRgbZones hpRgbZones;
+    const RealPlugin hpSingle{ u"HP/hp-wmi-keyboard"_s }, hpZones{ u"HP/hp-wmi-keyboard-zones"_s }, hpRgbZones{ u"HP/hp-wmi-rgb-zones"_s };
     const WriteOnlyColour writeOnly;
 
     std::unique_ptr<FakeWorld> w;
@@ -107,7 +103,7 @@ class TstKeyboard : public QObject
         p.udevRoot = w->cct() + u"/udev"_s;
         p.appDir = QStringLiteral(SOLWIND_SOURCE_APP_DIR);
         k = std::make_unique<KeyboardController>(p, *settings, i18n, control);
-        k->setPlugins({ &hpZones, &hpRgbZones, hpSingle->keyboardPlugins().value(0), &writeOnly });   // (their priorities' order)
+        k->setPlugins({ hpZones.light(), hpRgbZones.light(), hpSingle.light(), &writeOnly });   // (their priorities' order)
         k->start();
         QTRY_VERIFY(k->ready());
     }
@@ -167,14 +163,6 @@ private slots:
         const auto written = [&] { const std::lock_guard l(late.lock); return late.written; };
         QTRY_VERIFY(!written().isEmpty());
         QCOMPARE(written().value(0), u"late:0/multi_intensity=16 32 48"_s);
-    }
-    void initTestCase()
-    {
-        QString why;
-        const auto text = JsonPluginFile::read(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard.plugin.json"_s, &why);
-        QVERIFY2(text, qPrintable(why));
-        hpSingle = JsonPlugin::parse(*text, u"HP/hp-wmi-keyboard"_s, &why);
-        QVERIFY2(hpSingle, qPrintable(why));
     }
     void init()
     {

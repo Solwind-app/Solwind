@@ -337,8 +337,8 @@ private slots:
         QStringList failed;
         for (const auto &f : l.failures()) failed << QFileInfo(f.file).fileName() + u": "_s + f.why;
         failed.sort();
-        QCOMPARE(failed, (QStringList{ u"kbd.plugin.json: the fan helper uses fan plugins only"_s,
-                                       u"native.so: the fan helper uses JSON plugins only"_s }));
+        QCOMPARE(failed, (QStringList{ u"kbd.plugin.json: the fan helper only uses fan plugins for a driver's files"_s,
+                                       u"native.so: a C++ plugin: Solwind 1.3.0 and newer only take JSON ones (solwind plugin update)"_s }));
         bool sawTested = false, sawUntested = false;
         for (const auto &pl : l.plugins()) {
             if (pl.id == u"HP/hp-wmi-fan"_s) { sawTested = true; QVERIFY(!pl.testing); }

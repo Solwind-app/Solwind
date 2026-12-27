@@ -31,7 +31,7 @@ int runLogged(const QString &program, const QStringList &args, const QString &di
     l.close();
     QProcess p;
     p.setProcessEnvironment(toolEnvironment());
-    // A group of its own: on a time-out the whole build goes (make / ninja and the compilers), not only cmake
+    // A group of its own: on a time-out the programs it started go too
     p.setChildProcessModifier([] { ::setpgid(0, 0); });
     p.setWorkingDirectory(dir);
     p.setProcessChannelMode(QProcess::MergedChannels);

@@ -7,9 +7,9 @@
 
 #include <optional>
 
-// Running git, cmake and the like for solwind-plugin.
+// Running git and the like for solwind-plugin.
 namespace PluginTool {
-// For git and cmake: nothing of your shell or your git configuration steers git (GIT_DIR and the like, url.*.insteadOf,
+// For git: nothing of your shell or your git configuration steers git (GIT_DIR and the like, url.*.insteadOf,
 // filter drivers, fsmonitor); never ask for a password (the repository is public); only https or a local path,
 // nothing that runs a command (ext::). (A proxy still works through http_proxy / https_proxy.)
 QProcessEnvironment toolEnvironment();

@@ -291,8 +291,8 @@ private slots:
     void neverBackToAnOlderVersion()
     {
         const QString plugins = root(u"plugins"_s);
-        FakeWorld::writeAt(plugins + u"/T/bundled.so"_s, "x");
-        FakeWorld::writeAt(plugins + u"/T/bundled.json"_s, "{\"source\": \"catalog\", \"commit\": \"" + QByteArray(40, 'c') + "\", \"sdk\": \"" SOLWIND_SDK_ID "\"}");
+        FakeWorld::writeAt(plugins + u"/T/bundled.plugin.json"_s, "{}");
+        FakeWorld::writeAt(plugins + u"/T/bundled.json"_s, "{\"source\": \"catalog\", \"commit\": \"" + QByteArray(40, 'c') + "\"}");
         const QByteArray t = text(4, "bundled").replace("\"kind\"", "\"needs\": \"999.0\", \"kind\"").replace(QByteArray(40, 'a'), QByteArray(40, 'b'));
         server(t, sign(t));
         const QJsonObject list = QJsonDocument::fromJson(tool({ u"list"_s, u"--json"_s }).toUtf8()).object();

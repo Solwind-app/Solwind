@@ -7,7 +7,6 @@
 #include "core/JsonPlugin.h"
 #include "core/PluginLoader.h"
 #include "fan/PluginFiles.h"
-#include "plugins/SolwindPlugin.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -18,7 +17,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
-#include <QPluginLoader>
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -43,14 +41,13 @@ QList<Installed> installed(const QString &pluginDir)
         Installed i;
         i.id = p.id;
         if (!validPluginId(i.id)) continue;
+        i.old = !p.json;
         i.enabled = !QFileInfo::exists(pluginDir + u'/' + i.id + u".disabled"_s);
         QFile r(pluginDir + u'/' + i.id + u".json"_s);
         if (r.open(QIODevice::ReadOnly)) {
             const QJsonObject o = QJsonDocument::fromJson(r.readAll()).object();
             i.commit = o.value(u"commit"_s).toString();
             i.repository = o.value(u"repository"_s).toString();
-            // (a JSON plugin isn't built: it fits every Solwind that reads its schema)
-            i.sdk = p.json ? QStringLiteral(SOLWIND_SDK_ID) : o.value(u"sdk"_s).toString();
             i.source = o.value(u"source"_s).toString();
         }
         out << i;
@@ -91,7 +88,7 @@ private:
     QTextStream &out, &err;
     std::optional<Catalog> catalog;
     QString note;                         // why it may not be the newest one ("" = it is, as far as the server says)
-    QString log;                          // the build log of the plugin being installed
+    QString log;                          // git's words for the plugin being installed
 
     QString t(const QString &s) const { return i18n.tIn(o.lang, s); }
     int fail(const QString &msg) { err << msg << Qt::endl; return 1; }
@@ -113,9 +110,8 @@ private:
     void listText(const QList<Row> &rows, const QStringList &others, const QList<HelperPlugin> &helper);
     QString stateText(const Row &r) const;
     QString tailOfLog() const;
-    QString buildAndInstall(const QString &srcDir, const QString &id, const QString &kind, const QString &work,
-                            QJsonObject record);
-    QString installFile(const QString &built, const QString &id, const QString &suffix, QJsonObject record);
+    // Checks <srcDir>/<name>.plugin.json as solwindd will and puts it into the plugin folder; false: said why
+    bool installFrom(const QString &srcDir, const QString &id, const QString &kind, QJsonObject record);
     // The installed plugin file of id (<id>.so or <id>.plugin.json), "" if neither is there
     QString fileOf(const QString &id) const
     {
@@ -215,82 +211,39 @@ QString Runner::fetch(const Entry &e, const QString &work)
     return src + u'/' + e.id;
 }
 
-// Builds <srcDir> against the SDK and installs the file; "" when done, else why (already said)
-QString Runner::buildAndInstall(const QString &srcDir, const QString &id, const QString &kind, const QString &work,
-                                QJsonObject record)
+bool Runner::installFrom(const QString &srcDir, const QString &id, const QString &kind, QJsonObject record)
 {
-    auto bad = [&](const QString &msg) { fail(msg); return msg; };
-    // A JSON plugin (<name>.plugin.json in its folder, no CMakeLists.txt): checked as solwindd will, then copied
-    const QString jsonSrc = srcDir + u'/' + id.section(u'/', 1) + jsonSuffix;
-    if (!QFileInfo::exists(srcDir + u"/CMakeLists.txt"_s) && QFileInfo::exists(jsonSrc)) {
-        QString why;
-        const auto text = JsonPluginFile::read(jsonSrc, &why);
-        const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
-        if (!j) return bad(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(jsonSrc, why));
-        if (!kind.isEmpty() && j->meta().kind != kind)
-            return bad(t(u"The built file isn't the plugin %1 for this Solwind (%2): not installed"_s).arg(id, jsonSrc));
-        return installFile(jsonSrc, id, QString(jsonSuffix), record);
-    }
-    QFile pj(srcDir + u"/plugin.json.in"_s);
-    const QJsonObject meta = pj.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(pj.readAll()).object() : QJsonObject();
-    if (!QFileInfo::exists(srcDir + u"/CMakeLists.txt"_s) || meta.value(u"id"_s).toString() != id)
-        return bad(t(u"%1 has no plugin %2 (CMakeLists.txt, plugin.json.in with that id)"_s).arg(QDir(srcDir).absolutePath(), id));
-    const QString wantKind = kind.isEmpty() ? meta.value(u"kind"_s).toString() : kind;
-    const QString cmake = QStandardPaths::findExecutable(u"cmake"_s);
-    if (cmake.isEmpty()) return bad(t(u"CMake is needed to build plugins"_s));
-    if (!QFileInfo::exists(o.sdk + u"/SolwindSdkConfig.cmake"_s))
-        return bad(t(u"Solwind's plugin SDK isn't there (%1): install Solwind with make install first"_s).arg(o.sdk));
-
-    out << t(u"Building %1"_s).arg(id) << Qt::endl;
-    const QString build = work + u"/build"_s;
-    QStringList conf{ u"-S"_s, srcDir, u"-B"_s, build, u"-DCMAKE_BUILD_TYPE=Release"_s, u"-DSolwindSdk_DIR="_s + o.sdk };
-    if (!QStandardPaths::findExecutable(u"ninja"_s).isEmpty()) conf << u"-G"_s << u"Ninja"_s;
-    if (exec(cmake, conf, work, 300000) != 0 || exec(cmake, { u"--build"_s, build }, work, 1800000) != 0)
-        return bad(t(u"Building failed (log: %1):"_s).arg(log) + u'\n' + tailOfLog());
-    const QString built = build + u"/plugins/"_s + id + soSuffix;
-
-    // What solwindd will check, checked now (read from the file, it isn't loaded here)
-    const QJsonObject m = QPluginLoader(built).metaData();
-    const QJsonObject md = m.value(u"MetaData"_s).toObject();
-    if (m.value(u"IID"_s).toString() != QLatin1String(SolwindPlugin_iid) || md.value(u"id"_s).toString() != id
-        || md.value(u"kind"_s).toString() != wantKind || md.value(u"sdk"_s).toString() != QLatin1String(SOLWIND_SDK_ID))
-        return bad(t(u"The built file isn't the plugin %1 for this Solwind (%2): not installed"_s).arg(id, built));
-    return installFile(built, id, QString(soSuffix), record);
-}
-
-// Puts a checked plugin file into the plugin folder (as <id><suffix>) with its record; "" when done, else why
-QString Runner::installFile(const QString &built, const QString &id, const QString &suffix, QJsonObject record)
-{
-    auto bad = [&](const QString &msg) { fail(msg); return msg; };
+    const auto bad = [&](const QString &msg) { fail(msg); return false; };
+    const QString file = srcDir + u'/' + id.section(u'/', 1) + jsonSuffix;
+    if (!QFileInfo::exists(file)) return bad(t(u"%1 has no plugin %2 (%3)"_s).arg(QDir(srcDir).absolutePath(), id, QFileInfo(file).fileName()));
+    QString why;
+    const auto text = JsonPluginFile::read(file, &why);
+    const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
+    if (!j) return bad(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
+    if (!kind.isEmpty() && j->meta().kind != kind) return bad(t(u"%1 isn't the kind of plugin the catalog says (%2)"_s).arg(file, kind));
     // Into the plugin folder: only you can change it and its folders (solwindd refuses it otherwise); swapped in whole
     const QString brandDir = o.pluginDir + u'/' + id.section(u'/', 0, 0);
     const QFile::Permissions dirMode = QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup
                                      | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther;
     if (!QDir().mkpath(brandDir)) return bad(t(u"Can't make %1"_s).arg(brandDir));
     for (const QString &d : { o.pluginDir, brandDir }) QFile::setPermissions(d, dirMode);
-    const QString dest = o.pluginDir + u'/' + id + suffix;
-    const QString other = o.pluginDir + u'/' + id + (suffix == soSuffix ? jsonSuffix : soSuffix);
-    const QString recordFile = o.pluginDir + u'/' + id + u".json"_s;
+    const QString base = o.pluginDir + u'/' + id, dest = base + jsonSuffix, old = base + soSuffix, recordFile = base + u".json"_s;
     // The old record goes first: a file without a record counts as installed by hand, never as the old one
     if (QFileInfo::exists(recordFile) && !QFile::remove(recordFile)) return bad(t(u"Can't remove %1"_s).arg(recordFile));
-    QFile::remove(dest + u".new"_s);
-    if (!QFile::copy(built, dest + u".new"_s)
-        || !QFile::setPermissions(dest + u".new"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther)
-        || ::rename(QFile::encodeName(dest + u".new"_s).constData(), QFile::encodeName(dest).constData()) != 0) {
-        QFile::remove(dest + u".new"_s);
+    QSaveFile f(dest);
+    if (!f.open(QIODevice::WriteOnly) || f.write(*text) != text->size()
+        || !f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther) || !f.commit())
         return bad(t(u"Can't write %1"_s).arg(dest));
-    }
-    // (a plugin of the other kind of file with this id goes, once the new one is in: only one of them can be loaded)
-    if (QFileInfo::exists(other) && !QFile::remove(other)) return bad(t(u"Can't remove %1"_s).arg(other));
+    // (the C++ plugin it was before goes, once the new one is in)
+    if (QFileInfo::exists(old) && !QFile::remove(old)) return bad(t(u"Can't remove %1"_s).arg(old));
     record.insert(u"id"_s, id);
-    record.insert(u"sdk"_s, QLatin1String(SOLWIND_SDK_ID));
     record.insert(u"installed"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
     // (what solwind plugin update compares with the catalog later)
     QSaveFile r(recordFile);
     if (!r.open(QIODevice::WriteOnly) || r.write(QJsonDocument(record).toJson()) < 0 || !r.commit())
         return bad(t(u"Can't write %1"_s).arg(recordFile));
     out << t(u"Installed %1 into %2"_s).arg(id, o.pluginDir) << Qt::endl;
-    return QString();
+    return true;
 }
 
 void Runner::restartHint()
@@ -336,10 +289,10 @@ static QList<HelperPlugin> helperPlugins()
 }
 
 // The state of a catalog plugin here: none | current | update (another commit in the catalog, for this Solwind) | sdk
-// (built for another Solwind) | hand (no record) | local (from a local folder)
+// (a C++ plugin of an older Solwind: not loaded any more) | hand (no record) | local (from a local folder)
 static QString stateOf(const std::optional<Installed> &i, const Entry &e)
 {
-    return !i ? u"none"_s : i->source.isEmpty() ? u"hand"_s : i->sdk != QLatin1String(SOLWIND_SDK_ID) ? u"sdk"_s
+    return !i ? u"none"_s : i->old ? u"sdk"_s : i->source.isEmpty() ? u"hand"_s
          : i->source == u"local"_s ? u"local"_s : i->commit != e.commit && e.forThisSolwind() ? u"update"_s : u"current"_s;
 }
 
@@ -418,7 +371,7 @@ QString Runner::stateText(const Row &r) const
     if (r.st.helper) return t(u"not installed: solwind helper install %1"_s).arg(e.id);
     if (state == u"none"_s) return t(u"not installed"_s);
     if (state == u"hand"_s) return t(u"installed by hand (solwind plugin install %1 puts the catalog's in)"_s).arg(e.id);
-    if (state == u"sdk"_s) return t(u"installed, built for another Solwind: solwind plugin update"_s);
+    if (state == u"sdk"_s) return t(u"a C++ plugin of an older Solwind, not used any more: solwind plugin update"_s);
     if (state == u"local"_s) return t(u"installed from a local folder"_s);
     if (state == u"update"_s) return t(u"installed, an update is in the catalog: solwind plugin update"_s);
     return r.mine->commit != e.commit ? newer : t(u"installed, up to date"_s);
@@ -498,7 +451,7 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
         out << t(u"From a local folder, not checked against the catalog: %1"_s).arg(src) << Qt::endl;
         record = { { u"source"_s, u"local"_s }, { u"path"_s, src } };
     }
-    if (!buildAndInstall(src, id, e ? e->kind : QString(), work, record).isEmpty()) return 1;
+    if (!installFrom(src, id, e ? e->kind : QString(), record)) return 1;
     if (e && e->forHelper()) out << t(u"From here it only reads the fans. To set their speeds: solwind helper install %1"_s).arg(id) << Qt::endl;
     QDir(work).removeRecursively();
     if (hint) restartHint();
@@ -511,7 +464,8 @@ int Runner::giveJson(const QString &file, const QString &id, QTextStream &to)
     const auto text = JsonPluginFile::read(file, &why);
     const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
     if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
-    if (j->meta().kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
+    if (j->meta().kind != u"fan"_s || !j->service().isEmpty())
+        return fail(t(u"%1 has no fan files for the fan helper to write: solwind plugin install %1"_s).arg(id));
     to << QString::fromUtf8(*text);
     to.flush();
     return 0;
@@ -529,16 +483,15 @@ int Runner::fetchJson(const QString &id, QTextStream &to)
     int code;
     const Entry *e = entry(id, &code);
     if (!e) return code;
-    if (e->kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
+    if (e->kind != u"fan"_s) return fail(t(u"%1 has no fan files for the fan helper to write: solwind plugin install %1"_s).arg(id));
     const auto running = lock();
     if (!running) return 1;
     const QString work = workFolder(QString(id).replace(u'/', u'-') + u"-fetch"_s);
     if (work.isEmpty()) return 1;
     const QString src = fetch(*e, work);
     if (src.isEmpty()) return 1;
-    // Only a JSON plugin: nothing of it is built, nothing runs (the helper loads no code)
     const QString file = src + u'/' + id.section(u'/', 1) + jsonSuffix;
-    if (QFileInfo::exists(src + u"/CMakeLists.txt"_s) || !QFileInfo::exists(file) || QFileInfo(file).isSymLink())
+    if (!QFileInfo::exists(file) || QFileInfo(file).isSymLink())
         return fail(t(u"%1 isn't a JSON plugin (the fan helper takes only those): its folder has no %2"_s).arg(id, QFileInfo(file).fileName()));
     // (and really in its own folder of the download: no link in the way leads elsewhere)
     const QString real = QFileInfo(file).canonicalFilePath(), base = QFileInfo(src).canonicalFilePath();
@@ -559,18 +512,18 @@ int Runner::update(const QStringList &ids)
         const Entry *e = catalog->find(i.id);
         if (!e) { out << t(u"%1: not in the catalog, left as it is"_s).arg(i.id) << Qt::endl; continue; }
         if (i.source == u"local"_s && !ids.contains(i.id)) {
-            out << t(i.sdk == QLatin1String(SOLWIND_SDK_ID)
+            out << t(!i.old
                          ? u"%1: installed from a local folder, left as it is (solwind plugin update %1 puts the catalog's in)"_s
                          : u"%1: installed from a local folder for another Solwind, so it isn't loaded. Install it from its folder again, or: solwind plugin update %1"_s).arg(i.id) << Qt::endl;
             continue;
         }
-        if (i.source == u"catalog"_s && i.commit == e->commit && i.sdk == QLatin1String(SOLWIND_SDK_ID)) continue;
+        if (i.source == u"catalog"_s && i.commit == e->commit && !i.old) continue;
         // The newest one is for a newer Solwind: what is here stays, unless this Solwind can't load it and has an older one
-        if (!e->forThisSolwind() && (i.sdk == QLatin1String(SOLWIND_SDK_ID) || e->commitHere().isEmpty())) {
+        if (!e->forThisSolwind() && (!i.old || e->commitHere().isEmpty())) {
             out << t(u"%1: the newest one needs Solwind %2 or newer, left as it is"_s).arg(i.id, e->needs) << Qt::endl;
             continue;
         }
-        // a new commit, another Solwind, or not installed by this tool: the catalog's, built for this Solwind
+        // a new commit, a C++ plugin of before, or not installed by this tool: the catalog's
         if (i.source.isEmpty()) out << t(u"%1: installed by hand, replaced by the catalog's"_s).arg(i.id) << Qt::endl;
         Runner one(o, i18n, out, err);
         one.catalog = catalog;
@@ -643,21 +596,12 @@ int Runner::setTesting(const QString &id, bool on, bool yes)
         return 0;
     }
     // Only an untested fan plugin: a keyboard one has no such level, a tested one writes anyway, a read-only one never
-    QString kind;
-    std::optional<JsonFanSpec::Trust> trust;                  // (nullopt: a C++ plugin, it is in its code)
-    if (file.endsWith(QString(jsonSuffix))) {
-        QString why;
-        const auto text = JsonPluginFile::read(file, &why);
-        const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
-        if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
-        kind = j->meta().kind;
-        if (kind == u"fan"_s) trust = j->fanSpec().trustHere(Paths::fromEnvironment());
-    } else {
-        kind = QPluginLoader(file).metaData().value(u"MetaData"_s).toObject().value(u"kind"_s).toString();
-        // (only an untested one writes because of this; solwindd says so)
-        if (kind == u"fan"_s) out << t(u"Only if %1 says it is untested does this change anything: solwindd's log says whether it is being tested."_s).arg(id) << Qt::endl;
-    }
-    if (kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins are tested this way"_s).arg(id));
+    QString why;
+    const auto text = JsonPluginFile::read(file, &why);
+    const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
+    if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
+    if (j->meta().kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins are tested this way"_s).arg(id));
+    const auto trust = j->service().isEmpty() ? j->fanSpec().trustHere(Paths::fromEnvironment()) : JsonFanSpec::Trust::WriteTested;
     if (trust == JsonFanSpec::Trust::WriteTested) return fail(t(u"%1 is tested already: it writes without this"_s).arg(id));
     if (trust == JsonFanSpec::Trust::ReadOnly) return fail(t(u"%1 only reads the fans: there is nothing to test"_s).arg(id));
     out << t(u"Nobody has tested %1 on hardware yet. While you test it, Solwind writes fan speeds through it. The safety limit and handing the fans back still work, but a wrong plugin can leave a fan too slow."_s).arg(id) << Qt::endl

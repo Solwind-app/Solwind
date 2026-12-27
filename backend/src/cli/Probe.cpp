@@ -16,6 +16,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStandardPaths>
 #include <QTextStream>
 
 #include <functional>
@@ -165,6 +166,11 @@ int probe::runCheck(const Paths &paths, const QString &file, const QString &help
         }
         for (const KbdLight &l : takes) out << t(u"  takes %1 (driver %2)"_s).arg(l.name, l.driver) << Qt::endl;
         return 0;
+    }
+    if (!j->service().isEmpty()) {
+        const bool here = !QStandardPaths::findExecutable(j->service()).isEmpty();
+        out << (here ? t(u"  drives the fans through the program %1"_s) : t(u"  its program %1 isn't installed here"_s)).arg(j->service()) << Qt::endl;
+        return here ? 0 : 3;
     }
     if (!checkFan(paths, j->fanSpec(), t, out)) return 3;
     const auto theirs = JsonPluginFile::read(helperDir + u'/' + id + u".plugin.json"_s, &why);

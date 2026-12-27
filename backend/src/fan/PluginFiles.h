@@ -1,6 +1,6 @@
 #pragma once
 
-// The plugin files of a plugin folder, Qt Core only: <folder>/<Brand>/<name>.so (C++) or .plugin.json (JSON), asked the
+// The plugin files of a plugin folder, Qt Core only: <folder>/<Brand>/<name>.plugin.json (.so: a C++ one of Solwind 1.2 or older), asked the
 // same way by solwindd, solwind-helper and solwind plugin.
 
 #include <QList>

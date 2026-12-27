@@ -30,10 +30,10 @@ CHECK_PATHS = case "$$SW_PREFIX" in /?*) ;; *) echo "PREFIX must be an absolute 
 # environment: BUILD is a common name)
 BUILD := $(if $(filter command line,$(origin BUILD)),$(BUILD),build)
 APPDIR  = $(DESTDIR)$(PREFIX)/share/solwind
-# solwindd, its plugin SDK library, solwind-plugin and the QML module (the launcher finds them next to share/solwind:
+# solwindd, solwind-plugin and the QML module (the launcher finds them next to share/solwind:
 # <prefix>/lib/solwind)
 LIBDIR  = $(DESTDIR)$(PREFIX)/lib/solwind
-# The plugin SDK for building plugins (solwind plugin install): its headers and its CMake package
+# What Solwind 1.2 and older installed for building C++ plugins: goes
 INCDIR  = $(DESTDIR)$(PREFIX)/include/solwind
 SDKDIR  = $(DESTDIR)$(PREFIX)/lib/cmake/SolwindSdk
 BINDIR  = $(DESTDIR)$(PREFIX)/bin
@@ -92,14 +92,11 @@ LIVE = [ -z "$(DESTDIR)" ] && [ "$$(id -u)" = 0 ]
 
 all: build
 
-# Release build, without the tests. RPATH: solwindd only $ORIGIN (its libsolwind-sdk.so lies next to it); the QML
-# module none (the system's Qt). Not as
-# root: the build folder would belong to root.
+# Release build, without the tests and without an RPATH (the system's Qt). Not as root: the build folder would belong to root.
 build:
 	@command -v cmake >/dev/null 2>&1 || { echo "cmake is needed to build Solwind (and Qt 6: base, declarative)" >&2; exit 1; }
 	@[ "$$(id -u)" != 0 ] || { echo "Build without sudo: make   (then: sudo make install)" >&2; exit 1; }
-	@# (CMAKE_SKIP_RPATH=OFF: a build folder of Solwind 1.0 has ON in its cache, and solwindd wouldn't find its SDK)
-	cmake -S backend -B $(BUILD) -DCMAKE_BUILD_TYPE=Release -DSOLWIND_BUILD_TESTS=OFF -DCMAKE_SKIP_RPATH=OFF \
+	cmake -S backend -B $(BUILD) -DCMAKE_BUILD_TYPE=Release -DSOLWIND_BUILD_TESTS=OFF -DCMAKE_SKIP_RPATH=ON \
 		$(if $(wildcard $(BUILD)/CMakeCache.txt),,$(if $(shell command -v ninja),-G Ninja,))
 	cmake --build $(BUILD)
 	@# (what make install compares the sources with: a build that had nothing to do still counts as up to date)
@@ -115,7 +112,7 @@ help:
 	@echo "  sudo make uninstall-udev   remove that permission"
 
 install:
-	@[ -x $(BUILD)/solwindd ] && [ -f $(BUILD)/libsolwind-sdk.so ] && [ -x $(BUILD)/solwind-plugin ] && [ -x $(BUILD)/solwind-helper ] && [ -f $(BUILD)/sdk-install/SolwindSdkConfig.cmake ] \
+	@[ -x $(BUILD)/solwindd ] && [ -x $(BUILD)/solwind-plugin ] && [ -x $(BUILD)/solwind-helper ] \
 		&& [ -f $(BUILD)/qml/Solwind/qmldir ] && [ -f $(BUILD)/qml/Solwind/libsolwindqml.so ] \
 		|| { echo "Not built yet: run make first (without sudo), then sudo make install" >&2; exit 1; }
 	@# a build older than this tree (git pull without make) would put an old solwindd next to the new files
@@ -144,7 +141,6 @@ install:
 	rm -rf $(LIBDIR).new $(LIBDIR).old
 	install -d $(LIBDIR).new/qml/Solwind
 	install -m 755 $(BUILD)/solwindd $(LIBDIR).new/solwindd
-	install -m 644 $(BUILD)/libsolwind-sdk.so $(LIBDIR).new/libsolwind-sdk.so
 	install -m 755 $(BUILD)/solwind-plugin $(LIBDIR).new/solwind-plugin
 	install -m 755 $(BUILD)/solwind-helper $(LIBDIR).new/solwind-helper
 	install -m 755 $(BUILD)/qml/Solwind/libsolwindqml.so $(LIBDIR).new/qml/Solwind/
@@ -152,10 +148,7 @@ install:
 	if [ -e $(LIBDIR) ]; then mv $(LIBDIR) $(LIBDIR).old; fi
 	mv $(LIBDIR).new $(LIBDIR)
 	rm -rf $(LIBDIR).old
-	@# the plugin SDK: the headers (by their path under backend/src) and the CMake package (SolwindSdkConfig.cmake)
 	rm -rf $(INCDIR) $(SDKDIR)
-	while read -r h; do install -Dm 644 backend/$$h $(INCDIR)/$${h#src/} || exit 1; done < $(BUILD)/sdk-install/headers.txt
-	install -Dm 644 -t $(SDKDIR) $(BUILD)/sdk-install/SolwindSdkConfig.cmake $(BUILD)/sdk-install/SolwindPlugin.cmake
 	install -Dm 755 bin/solwind $(BINDIR)/solwind
 	@$(OLD_UI_CLEANUP)
 	install -d $(UNITDIR)

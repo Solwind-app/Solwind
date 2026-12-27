@@ -4,42 +4,22 @@
 #include "fan/PluginFiles.h"
 #include "fan/RootFiles.h"
 
-#include "plugins/SolwindPlugin.h"
-
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
-#include <QPluginLoader>
 #include <QStandardPaths>
 
 #include <algorithm>
 #include <cstdio>
-#include <exception>
 #include <sys/stat.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
 
 namespace {
-// A plugin that throws while it is set up counts as not loaded, instead of taking solwindd down with it. (Exceptions
-// must not leave a plugin's other calls: those run from the event loop, where Qt can't carry them.)
-template<typename F>
-auto guarded(QString *threw, F &&f) -> decltype(f())
-{
-    try {
-        return f();
-    } catch (const std::exception &e) {
-        *threw = u"threw an exception: %1"_s.arg(QString::fromLocal8Bit(e.what()));
-    } catch (...) {
-        *threw = u"threw an exception"_s;
-    }
-    std::fprintf(stderr, "solwindd: a plugin %s; not used\n", qPrintable(*threw));
-    return {};
-}
-
 // A plugin runs inside solwindd: nobody but you (or root, for an installed one) may be able to change it or a folder
 // it is in. `what`: "it" for the file, the folder's path for a folder.
 QString unsafe(const QString &path, const QString &what)
@@ -94,7 +74,7 @@ QString PluginLoader::refusal(const QString &file, const QString &root)
 }
 
 PluginLoader::PluginLoader() = default;
-PluginLoader::~PluginLoader() = default;   // (the loaders are never unloaded: the plugins' objects live until exit)
+PluginLoader::~PluginLoader() = default;
 
 void PluginLoader::load(const QStringList &folders)
 {
@@ -115,53 +95,20 @@ void PluginLoader::load(const QStringList &folders)
             }
             const QString why = refusal(file, root);
             if (!why.isEmpty()) { m_failures.append({ file, why }); continue; }
-            if (viaHelper && !path.json) { m_failures.append({ file, u"the fan helper uses JSON plugins only"_s }); continue; }
+            if (!path.json) {
+                m_failures.append({ file, u"a C++ plugin: Solwind 1.3.0 and newer only take JSON ones (solwind plugin update)"_s });
+                continue;
+            }
             // The helper's: its own mark (in /run, 2 h, this boot), made by the folder's owner (root); else the user's
             const bool testing = viaHelper ? rootfiles::markValid(helperTestingFolder() + u'/' + id, rootSt.st_uid,
                                                                   helperTestingFolder(), rootfiles::boottimeNs())
                                            : QFileInfo::exists(base + u".testing"_s);
-            if (path.json) loadJson(file, id, seen, testing, viaHelper);
-            else loadSo(file, seen, testing);
+            loadJson(file, id, seen, testing, viaHelper);
         }
     }
     std::stable_sort(m_plugins.begin(), m_plugins.end(), [](const Plugin &a, const Plugin &b) {
         return a.priority != b.priority ? a.priority < b.priority : a.id < b.id;
     });
-}
-
-// A C++ plugin: its metadata is read and checked before its code is let in
-void PluginLoader::loadSo(const QString &file, QStringList &seen, bool testing)
-{
-    const auto refuse = [&](const QString &why) { m_failures.append({ file, why }); };
-    auto loader = std::make_unique<QPluginLoader>(file);
-    const QJsonObject meta = loader->metaData();
-    const QString iid = meta.value(u"IID"_s).toString();
-    if (iid != QLatin1String(SolwindPlugin_iid))
-        return refuse(meta.isEmpty() ? u"not a Solwind plugin"_s : u"made for another plugin interface (%1)"_s.arg(iid));
-    const QJsonObject md = meta.value(u"MetaData"_s).toObject();
-    Plugin p;
-    p.id = md.value(u"id"_s).toString();
-    p.brand = md.value(u"brand"_s).toString();
-    p.module = md.value(u"module"_s).toString();
-    p.kind = md.value(u"kind"_s).toString();
-    p.version = md.value(u"version"_s).toString();
-    p.description = md.value(u"description"_s).toString();
-    p.priority = md.value(u"priority"_s).toInt(100);
-    p.file = file;
-    p.testing = testing;
-    if (p.id.isEmpty() || (p.kind != u"fan"_s && p.kind != u"keyboard"_s)) return refuse(u"no id or kind in its metadata"_s);
-    // Built against another SDK (another version, or changed headers: its classes may differ): never loaded, it must be
-    // built again
-    const QString sdk = md.value(u"sdk"_s).toString();
-    if (sdk != QLatin1String(SOLWIND_SDK_ID))
-        return refuse(u"built for Solwind %1, this is %2: build it again"_s.arg(sdk.isEmpty() ? u"?"_s : sdk, QLatin1String(SOLWIND_SDK_ID)));
-    if (seen.contains(p.id)) return refuse(u"%1 is loaded already from another folder"_s.arg(p.id));
-    QString threw;
-    p.instance = qobject_cast<SolwindPlugin *>(guarded(&threw, [&] { return loader->instance(); }));
-    if (!p.instance) return refuse(threw.isEmpty() ? loader->errorString() : threw);
-    seen << p.id;
-    m_loaders << loader.release();                               // (kept: never unloaded)
-    m_plugins << p;
 }
 
 // A JSON plugin: read and checked whole (JsonPlugin::parse) before anything of it is used
@@ -173,7 +120,10 @@ void PluginLoader::loadJson(const QString &file, const QString &id, QStringList 
     if (!j) { m_failures.append({ file, why }); return; }
     const JsonPluginFile &m = j->meta();
     if (viaHelper) {
-        if (m.kind != u"fan"_s) { m_failures.append({ file, u"the fan helper uses fan plugins only"_s }); return; }
+        if (m.kind != u"fan"_s || !j->service().isEmpty()) {
+            m_failures.append({ file, u"the fan helper only uses fan plugins for a driver's files"_s });
+            return;
+        }
         // (the helper compares it with the file it reads: both must see the same fans and limits)
         j->setViaHelper(QCryptographicHash::hash(*text, QCryptographicHash::Sha256).toHex());
     }
@@ -187,7 +137,6 @@ void PluginLoader::loadJson(const QString &file, const QString &id, QStringList 
     p.description = m.description;
     p.priority = m.priority;
     p.file = file;
-    p.format = u"json"_s;
     p.testing = testing;
     p.viaHelper = viaHelper;
     if (testing) j->setTesting();
@@ -202,9 +151,7 @@ QList<const KeyboardPlugin *> PluginLoader::keyboardPlugins()
     QList<const KeyboardPlugin *> out;
     for (Plugin &p : m_plugins) {
         if (p.kind != u"keyboard"_s) continue;
-        QString threw;
-        const QList<const KeyboardPlugin *> mine = guarded(&threw, [&] { return p.instance->keyboardPlugins(); });
-        if (!threw.isEmpty()) { m_failures.append({ p.file, threw }); continue; }
+        const QList<const KeyboardPlugin *> mine = p.instance->keyboardPlugins();
         p.used = !mine.isEmpty();
         out << mine;
     }
@@ -227,10 +174,7 @@ FanPlugin *PluginLoader::createFan(const PluginHost &host, QObject *parent, QStr
     for (const bool helperPass : { true, false }) {
         for (Plugin &p : m_plugins) {
             if (p.kind != u"fan"_s || p.viaHelper != helperPass) continue;
-            QString threw;
-            FanPlugin *f = guarded(&threw, [&] { return p.instance->createFan(host, parent); });
-            if (!threw.isEmpty()) { m_failures.append({ p.file, threw }); continue; }
-            if (f) {
+            if (FanPlugin *f = p.instance->createFan(host, parent)) {
                 p.used = true;
                 if (id) *id = p.id;
                 return f;

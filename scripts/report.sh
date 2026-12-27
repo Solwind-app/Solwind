@@ -97,7 +97,7 @@ done
 
 section "Plugins"
 # One line a plugin file, yours and the fan helper's: whether solwindd loaded it and uses it, and what `solwind plugin`
-# recorded when it installed it (commit, source, SDK; the helper's have no record: the file's sha256, as the catalog
+# recorded when it installed it (commit, source; the helper's have no record: the file's sha256, as the catalog
 # has it); then the files it didn't load, and why
 if [ -n "$py" ]; then
     { dget /solwind solwind.Daemon Plugins; echo; dget /solwind solwind.Daemon PluginFailures; echo; } | python3 -I -c '
@@ -141,8 +141,8 @@ for top, root, files in [(t, r, f) for t in (pdir, hdir) for r, _, f in os.walk(
             except OSError as e: whence = e.strerror
             rel += " (fan helper)"
         else:
-            whence = "%s %s | installed %s, sdk %s" % (rec.get("source", "?"), (rec.get("commit") or "")[:12],
-                                                       rec.get("installed", "?"), rec.get("sdk", "?"))
+            whence = "%s %s | installed %s" % (rec.get("source", "?"), (rec.get("commit") or "")[:12],
+                                                       rec.get("installed", "?"))
         rows.append("%s: %s | %s | mode %o %s" % (rel, state, whence, stat.S_IMODE(st.st_mode), owner))
         shown.add(path)
 print("\n".join(rows) if rows else "none in %s or %s" % (pdir, hdir))

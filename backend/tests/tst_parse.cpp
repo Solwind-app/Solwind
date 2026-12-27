@@ -1,6 +1,6 @@
 // The pure parts of reading NBFC and the sensors: nbfc status, configs, sensor lines, the NVIDIA back-off.
 #include "core/Sensors.h"
-#include "NbfcParse.h"
+#include "core/nbfc/NbfcParse.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>

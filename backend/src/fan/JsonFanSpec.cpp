@@ -141,6 +141,8 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     const QString w = u"fan"_s;
     const QJsonObject &f = part;
     Reader r{ error };
+    // (JsonPlugin takes those before: this is the fan helper reading one)
+    if (f.contains(u"service"_s)) r.fail(u"fan: a plugin for a fan service has nothing the fan helper writes: solwind plugin install"_s);
     r.only(f, { u"trust"_s, u"match"_s, u"hwmon"_s, u"mode"_s, u"zeroIsAutomatic"_s, u"fans"_s, u"pwmMax"_s, u"minPercent"_s, u"temperature"_s,
                 u"configId"_s, u"conflicts"_s, u"firmwareTakesOver"_s, u"testedBoards"_s, u"driverKnowsBoards"_s }, w);
     JsonFanSpec s;
