@@ -55,6 +55,8 @@ public:
     void applyTarget(int idx, const FanSt &st);
     void control();                                       // after every successful status read
     void checkBoost();                                    // after every successful status read
+    // The computer slept: a driver can still say a speed its firmware dropped meanwhile, so every speed is written again
+    void wokeUp() { for (FanRuntime &r : m_fans) r.lastSent.reset(); }
     void forgetFans();                                    // another config: the old one's settings don't apply
 
     // Max fan: minutes > 0 for that long, < 0 until turned off, 0 off. false if it can't be turned on now

@@ -335,6 +335,7 @@ void Daemon::connectParts()
     QObject *app = App::instance();
     QObject::connect(&m_sleep, &SleepWatch::goingToSleep, &m_keyboard, &KeyboardController::goingToSleep);
     QObject::connect(&m_sleep, &SleepWatch::wokeUp, &m_keyboard, &KeyboardController::wokeUp);
+    QObject::connect(&m_sleep, &SleepWatch::wokeUp, &m_fans, &FanController::wokeUp);
     QObject::connect(&m_keyboard, &KeyboardController::changed, app, [this] { m_told->keyboard.publish(); });
     QObject::connect(&m_hints, &ClientHints::changed, app, [this] { pace(); });
     QObject::connect(&m_sensors, &Sensors::changed, app, [this] {

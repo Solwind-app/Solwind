@@ -71,6 +71,26 @@ private slots:
         QCOMPARE(r.p.pending(), QStringList{ u"spd 0 40"_s });
         QVERIFY(r.c.needsSensors() && r.c.controlling());
     }
+    // After waking up a driver can still say a speed its firmware dropped (asus-wmi's curves): written again, once
+    void writtenAgainAfterWakingUp()
+    {
+        Rig r;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.4));
+        r.p.finishAll();
+        r.round();
+        r.round();
+        r.p.log.clear();
+        r.round();
+        QVERIFY(!r.p.log.join(u' ').contains(u"spd"_s));
+        r.c.wokeUp();
+        r.round();
+        QCOMPARE(r.p.pending(), QStringList{ u"spd 0 40"_s });
+        r.p.finishAll();
+        r.round();
+        r.round();
+        QVERIFY(r.p.pending().isEmpty());
+    }
     void applyAuto()
     {
         Rig r;
