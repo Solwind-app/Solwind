@@ -64,7 +64,7 @@ the one that drives HP Victus / Omen fans:
     "id": "HP/hp-wmi-fan",
     "kind": "fan",
     "version": "1.1.0",
-    "module": "hp-wmi (hp-wmi-fan-and-backlight-control)",
+    "module": "hp-wmi (Linux 7.3 or newer, or hp-wmi-fan-and-backlight-control)",
     "priority": 60,
     "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, on every board the driver has them for, without NBFC",
     "fan": {
@@ -96,7 +96,7 @@ the one that drives HP Victus / Omen fans:
 | `priority` | | lower is asked first (default 100); the first fan plugin that finds its hardware drives the fans. The fan helper's plugins are asked before all others, whatever their number |
 | `fan.trust` | required | `readOnly`, `untested` or `writeTested` (see *Trust* below) |
 | `fan.testedBoards` | with `writeTested` | the boards (`/sys/class/dmi/id/board_name`) it was tested on; on any other board it is `untested` (but for the next field) |
-| `fan.driverKnowsBoards` | | (Solwind 1.3.0) `true`, with `writeTested`: the kernel driver has these speed files only on the boards it supports, so the driver's own list decides and the plugin writes on all of them. Only after reading that in the driver's source (`hp-wmi`: a list of boards; a driver that shows the files on any laptop is none of these). Every fan needs `rpm` |
+| `fan.driverKnowsBoards` | | (Solwind 1.3.0) `true`, with `writeTested`: the kernel driver has these speed files only on the boards it supports, so the driver's own list decides and the plugin writes on all of them. Only after reading that in the driver's source (`hp-wmi`: a list of boards; a driver that shows the files on any laptop is none of these). Every fan needs `rpm`, and the plugin fits only where those files are too: they show a fan that stands still. A board that ignores the speeds while its firmware keeps the fans turning doesn't show |
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only where `/sys/class/dmi/id/<field>` is one of the values; every field listed must match |
 | `fan.hwmon.name` | required | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
 | `fan.hwmon.files` | | more files the driver must have |
@@ -167,7 +167,7 @@ More in [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins). No pl
 |---|---|
 | `readOnly` | only reads; every change is refused, saying so |
 | `untested` | finished but never run on hardware: reads only, until `solwind helper test` lets it write for 2 hours on your laptop. solwindd says at every start that an untested plugin drives the fans |
-| `writeTested` | writes on the boards in `testedBoards` (with `driverKnowsBoards`, on every board the driver supports). Only for a board someone ran it on and watched |
+| `writeTested` | writes on the boards in `testedBoards` and, with `driverKnowsBoards`, on every other board its driver supports. Only for a plugin someone ran and watched on at least one board, named in `testedBoards` |
 
 ## 3. Install and try it
 

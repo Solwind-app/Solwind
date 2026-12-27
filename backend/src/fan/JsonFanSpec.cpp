@@ -202,7 +202,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         s.fans << one;
     }
     if (r.ok && s.driverKnowsBoards && std::any_of(s.fans.cbegin(), s.fans.cend(), [](const JsonFanSpec::Fan &o) { return o.rpm.isEmpty(); }))
-        r.fail(u"fan: \"driverKnowsBoards\" needs the \"rpm\" of every fan (what shows that a board doesn't take the speeds)"_s);
+        r.fail(u"fan: \"driverKnowsBoards\" needs the \"rpm\" of every fan (what shows a fan that stands still)"_s);
     checkSpeedKind(r, f, s);
     checkSwitches(r, s);
     s.pwmMax = r.integer(f, u"pwmMax"_s, w, 1, 65535, 255);

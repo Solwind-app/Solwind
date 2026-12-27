@@ -58,10 +58,10 @@ What Solwind drives comes from plugins, one for each kind of hardware. "Tested" 
 
 | Laptop | Fans | Keyboard | Tested |
 |---|---|---|---|
-| HP Victus 16-r0xxx (board 8BBD) | `NBFC/nbfc`, or `HP/hp-wmi-fan` with the module patched for this board (the public one [doesn't know it yet](#hp-fans-without-nbfc)) | `HP/hp-wmi-keyboard` (or `HP/hp-wmi-keyboard-json`, nothing to build): color, brightness, effects | Tested |
+| HP Victus 16-r0xxx (board 8BBD) | `NBFC/nbfc`, or `HP/hp-wmi-fan` with a driver patched for this board ([the public ones don't know it yet](#hp-fans-without-nbfc)) | `HP/hp-wmi-keyboard` (or `HP/hp-wmi-keyboard-json`, nothing to build): color, brightness, effects | Tested |
 | Acer Aspire E5-573G | `NBFC/nbfc` with the `Acer Aspire E5-575G` config | | Tested |
 | Other laptops with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Driver only |
-| Other HP Victus / OMEN boards the [module](https://github.com/TUXOV/hp-wmi-fan-and-backlight-control) supports, single-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` | Driver only |
+| Other HP Victus / OMEN boards the [hp-wmi driver](#hp-fans-without-nbfc) controls fans on, single-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` | Driver only |
 | HP Victus / OMEN, four-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard-zones`, or `HP/hp-wmi-rgb-zones` for older module copies: one color on all zones | Fans: driver only; keyboard: no |
 | ASUS laptops whose driver has custom fan curves (`asus_custom_fan_curve`) | `ASUS/asus-fan-curve` | | Driver only |
 | Lenovo Legion with the kernel's `lenovo-wmi-other` driver | `Lenovo/lenovo-wmi-fan` | | Driver only |
@@ -142,7 +142,7 @@ After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp
 
 ### HP fans without NBFC
 
-`HP/hp-wmi-fan` uses the same module's `pwm1` and `pwm2`. Solwind's fan helper (`solwind-helper`, a small root service) writes them.
+`HP/hp-wmi-fan` uses the `pwm1` and `pwm2` of the hp-wmi driver: the official kernel's, from Linux 7.3 on, or the module above. Each has them only on the boards in its own list, so another kernel or the module can know a board the other doesn't. Solwind's fan helper (`solwind-helper`, a small root service) writes them.
 
 ```sh
 solwind quit
@@ -154,9 +154,9 @@ solwind helper install HP/hp-wmi-fan
 solwind start
 ```
 
-- It works on every board the module controls fans on: the module has `pwm1` and `pwm2` only there. Is yours one? `solwind plugins` says whether the plugin fits.
-- I run it on one of them, board 8BBD, and that one needs a patched module: the public one doesn't list it yet. On your board, watch the temperatures and the fans at first, and please send a [hardware report](https://github.com/Solwind-app/Solwind/issues/new?template=hardware-report.yml).
-- A fan that doesn't turn although Solwind asks for half its speed or more goes back to automatic after 15 seconds, and Solwind tells you.
+- It writes on every board the driver has them for. Is yours one? `solwind plugins` says whether the plugin fits.
+- I tested it on one board, my 8BBD, and with a patched module: neither public list has that board yet. The official driver works the same way in its source, but nobody told me of trying it. On your board, watch the temperatures and the fans at first, and please send a [hardware report](https://github.com/Solwind-app/Solwind/issues/new?template=hardware-report.yml).
+- A fan that stands still although Solwind asks for half its speed or more goes back to automatic after 15 seconds, and Solwind tells you.
 - Both fans share one mode, so a fan on Auto next to a driven one runs at that one's speed.
 - The lowest speed Solwind writes is 42% of the range (about 2000 RPM on mine); only automatic control stops the fans.
 

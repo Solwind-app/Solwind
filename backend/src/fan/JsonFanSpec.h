@@ -35,7 +35,7 @@ struct JsonPluginFile {
 //   "testedBoards": ["<board_name>", ...] (required with writeTested: it is writeTested only on these boards, untested
 //     on every other one),
 //   "driverKnowsBoards": true (with writeTested: the driver has the speed files only on the boards it supports, so its
-//     list decides: writeTested wherever they are. Every fan needs "rpm": a board that takes no speeds shows there),
+//     list decides: writeTested wherever they are. Every fan needs "rpm", there too: a fan that stands still shows),
 //   "match": { "dmi": { "<dmi field>": ["<value>", ...] } } (optional: every field listed must have one of its values),
 //   "hwmon": { "name": "<hwmon name>", "files": ["<file>", ...] } (the driver: the first hwmon with this name and files),
 //   "mode": { "file": "pwm1_enable" | "pwm{n}_enable", "manual": 1, "auto": 2 } ({n}: the fan's number, 1.. -

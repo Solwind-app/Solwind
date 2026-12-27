@@ -231,7 +231,7 @@ private slots:
         // The driver's own board list only counts for a plugin somebody ran, and only while a fan that doesn't turn shows
         QByteArray driverList = sharedFan;
         driverList.replace("\"pwmMax\": 255,", "\"pwmMax\": 255, \"driverKnowsBoards\": true,");
-        QCOMPARE(refused(driverList, u"Test/shared"_s), u"fan: \"driverKnowsBoards\" needs the \"rpm\" of every fan (what shows that a board doesn't take the speeds)"_s);
+        QCOMPARE(refused(driverList, u"Test/shared"_s), u"fan: \"driverKnowsBoards\" needs the \"rpm\" of every fan (what shows a fan that stands still)"_s);
         driverList.replace("\"writeTested\", \"testedBoards\": [\"8BBD\", \"8A44\"]", "\"untested\"");
         QCOMPARE(refused(driverList, u"Test/shared"_s), u"fan: \"driverKnowsBoards\" only goes with \"writeTested\""_s);
         QByteArray same = sharedFan;
@@ -676,6 +676,10 @@ private slots:
         // ... unless the driver itself has the speed files only on the boards it supports (hp-wmi): it writes on all of them
         tested.replace("\"minPercent\"", "\"driverKnowsBoards\": true, \"minPercent\"")
             .replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"").replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\"");
+        QString why;
+        QVERIFY(!JsonPlugin::parse(tested, u"Test/perfan"_s, &why)->createFan(*host, nullptr));   // (no RPM to see it by)
+        put(hw + u"/fan1_input"_s, "2000");
+        put(hw + u"/fan2_input"_s, "2000");
         load(tested, u"Test/perfan"_s);
         QCOMPARE(p->trust(), FanPlugin::Trust::WriteTested);
         percent(0, 60);

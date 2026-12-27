@@ -254,6 +254,12 @@ private slots:
         QByteArray everyBoard = hpPlugin(R"("writeTested", "testedBoards": ["8BBD"], "driverKnowsBoards": true)");
         plugin(everyBoard.replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"")
                          .replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\""));
+        // (without the RPM files nothing would show a board that takes no speeds: not its driver then)
+        for (const char *f : { "fan1_input", "fan2_input" }) QFile::remove(hw + u'/' + QLatin1String(f));
+        QVERIFY(code(claimBy(c)) != u"ok"_s);
+        put(hw + u"/fan1_input"_s, "0");
+        QVERIFY(code(claimBy(c)) != u"ok"_s);
+        put(hw + u"/fan2_input"_s, "0");
         QCOMPARE(code(claimBy(c)), u"ok"_s);
         QCOMPARE(code(setFan(c, 0, 60)), u"ok"_s);
         QCOMPARE(file(u"pwm1"_s), 153);

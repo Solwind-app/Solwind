@@ -40,6 +40,8 @@ QStringList FanDriver::needs(const JsonFanSpec &spec)
     for (int i = 0; i < spec.fans.size(); ++i) {
         const QString &f = spec.fans[i].pwm;
         files << point(f, 1) << spec.modeOf(i);
+        // (the driver's own board list is trusted only while a fan that stands still would show)
+        if (spec.driverKnowsBoards) files << spec.fans[i].rpm;
         if (spec.speed == Speed::Target) files << limitFile(f, u"_min"_s) << limitFile(f, u"_max"_s);
     }
     files.removeDuplicates();
