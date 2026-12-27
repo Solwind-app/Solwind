@@ -68,7 +68,8 @@ std::optional<JsonPluginFile> JsonPluginFile::parse(const QByteArray &json, cons
 }
 
 namespace {
-// Only the hwmon fan files (Documentation/ABI/testing/sysfs-class-hwmon) and alienware-wmi's fan<N>_boost, nothing else
+// Only the hwmon fan files (Documentation/ABI/testing/sysfs-class-hwmon) and alienware-wmi's fan<N>_boost and
+// msi-ec's cooler_boost, nothing else
 std::optional<JsonFanSpec::Speed> speedOf(const QString &file)
 {
     using Speed = JsonFanSpec::Speed;
@@ -78,6 +79,7 @@ std::optional<JsonFanSpec::Speed> speedOf(const QString &file)
     if (target.match(file).hasMatch()) return Speed::Target;
     if (boost.match(file).hasMatch()) return Speed::Boost;
     if (curve.match(file).hasMatch()) return Speed::Curve;
+    if (file == u"cooler_boost"_s) return Speed::Full;    // (msi-ec's)
     return std::nullopt;
 }
 
@@ -125,7 +127,15 @@ void checkSpeedKind(Reader &r, const QJsonObject &f, const JsonFanSpec &s)
 {
     using Speed = JsonFanSpec::Speed;
     if (!r.ok) return;
-    if (s.zeroIsAutomatic && s.speed != Speed::Target && s.speed != Speed::Boost)
+    if (s.speed == Speed::Full) {
+        if (s.platform.isEmpty() || !s.zeroIsAutomatic || s.fans.size() != 1)
+            r.fail(u"fan: \"cooler_boost\" is one switch for all fans: \"platform\", \"zeroIsAutomatic\" and one fan"_s);
+        else if (f.contains(u"pwmMax"_s) || f.contains(u"minPercent"_s))
+            r.fail(u"fan: \"cooler_boost\" has no speeds: no \"pwmMax\" and no \"minPercent\""_s);
+        return;
+    }
+    if (!s.platform.isEmpty()) r.fail(u"fan: \"platform\" only goes with cooler_boost"_s);
+    else if (s.zeroIsAutomatic && s.speed != Speed::Target && s.speed != Speed::Boost)
         r.fail(u"fan: \"zeroIsAutomatic\" only goes with fan<N>_target and fan<N>_boost"_s);
     else if (s.speed == Speed::Curve && !s.reset)
         r.fail(u"fan.mode: \"reset\" is missing (the value that brings the firmware's own curve back)"_s);
@@ -144,7 +154,8 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     // (JsonPlugin takes those before: this is the fan helper reading one)
     if (f.contains(u"service"_s)) r.fail(u"fan: a plugin for a fan service has nothing the fan helper writes: solwind plugin install"_s);
     r.only(f, { u"trust"_s, u"match"_s, u"hwmon"_s, u"mode"_s, u"zeroIsAutomatic"_s, u"fans"_s, u"pwmMax"_s, u"minPercent"_s, u"temperature"_s,
-                u"configId"_s, u"conflicts"_s, u"firmwareTakesOver"_s, u"testedBoards"_s, u"driverKnowsBoards"_s }, w);
+                u"configId"_s, u"conflicts"_s, u"firmwareTakesOver"_s, u"testedBoards"_s, u"driverKnowsBoards"_s,
+                u"unsafeBoards"_s, u"platform"_s, u"rpmHwmon"_s }, w);
     JsonFanSpec s;
     const QString trust = r.str(f, u"trust"_s, w, true);
     bool known = false;
@@ -159,6 +170,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     s.driverKnowsBoards = r.boolean(f, u"driverKnowsBoards"_s, w, false);
     if (r.ok && s.driverKnowsBoards && s.trust != Trust::WriteTested)
         r.fail(u"fan: \"driverKnowsBoards\" only goes with \"writeTested\""_s);
+    s.unsafeBoards = r.strings(f, u"unsafeBoards"_s, w);
     const QJsonObject match = r.object(f, u"match"_s, w, false);
     r.only(match, { u"dmi"_s }, u"fan.match"_s);
     const QJsonObject dmi = r.object(match, u"dmi"_s, u"fan.match"_s, false);
@@ -169,12 +181,17 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         if (r.ok && values.isEmpty()) r.fail(u"fan.match.dmi: \"%1\" needs at least one value"_s.arg(it.key()));
         s.dmi.insert(it.key(), values);
     }
-    const QJsonObject hw = r.object(f, u"hwmon"_s, w, true);
+    s.platform = r.str(f, u"platform"_s, w, false);
+    if (!s.platform.isEmpty() && f.contains(u"hwmon"_s)) r.fail(u"fan: either \"hwmon\" or \"platform\""_s);
+    const QJsonObject hw = r.object(f, u"hwmon"_s, w, s.platform.isEmpty());
     r.only(hw, { u"name"_s, u"files"_s }, u"fan.hwmon"_s);
-    s.hwmonName = r.str(hw, u"name"_s, u"fan.hwmon"_s, true);
+    s.hwmonName = r.str(hw, u"name"_s, u"fan.hwmon"_s, s.platform.isEmpty());
+    s.rpmHwmon = r.str(f, u"rpmHwmon"_s, w, false);
     static const QRegularExpression hwmonRe(u"^[A-Za-z0-9_-]{1,64}$"_s);
-    if (r.ok && !hwmonRe.match(s.hwmonName).hasMatch())
-        r.fail(u"fan.hwmon: \"name\" must be a hwmon driver name (letters, digits, _ and -)"_s);
+    if (r.ok && !hwmonRe.match(s.platform.isEmpty() ? s.hwmonName : s.platform).hasMatch())
+        r.fail(u"fan.%1 must be a driver name (letters, digits, _ and -)"_s.arg(s.platform.isEmpty() ? u"hwmon: \"name\""_s : u"platform"_s));
+    if (r.ok && !s.rpmHwmon.isEmpty() && !hwmonRe.match(s.rpmHwmon).hasMatch())
+        r.fail(u"fan: \"rpmHwmon\" must be a hwmon driver name (letters, digits, _ and -)"_s);
     for (const QString &x : r.strings(hw, u"files"_s, u"fan.hwmon"_s)) s.hwmonFiles << r.file(x, u"fan.hwmon.files"_s);
     readMode(r, f, s);
     const QJsonValue fans = f.value(u"fans"_s);
@@ -184,16 +201,18 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         if (!r.ok) break;
         const QJsonObject fo = x.toObject();
         if (!x.isObject()) { r.fail(u"fan.fans: every fan is an object"_s); break; }
-        r.only(fo, { u"name"_s, u"pwm"_s, u"rpm"_s }, u"fan.fans"_s);
+        r.only(fo, { u"name"_s, u"pwm"_s, u"rpm"_s, u"optional"_s }, u"fan.fans"_s);
         JsonFanSpec::Fan one{ r.str(fo, u"name"_s, u"fan.fans"_s, true), r.str(fo, u"pwm"_s, u"fan.fans"_s, true),
-                              r.str(fo, u"rpm"_s, u"fan.fans"_s, false) };
+                              r.str(fo, u"rpm"_s, u"fan.fans"_s, false), r.boolean(fo, u"optional"_s, u"fan.fans"_s, false) };
+        if (r.ok && one.optional ? s.fans.isEmpty() : !s.fans.isEmpty() && s.fans.last().optional)
+            r.fail(u"fan.fans: the \"optional\" fans come last, after at least one that is always there"_s);
         if (r.ok) r.file(QString(one.pwm).replace(u"{p}"_s, u"1"_s), u"fan.fans.pwm"_s);
         static const QRegularExpression rpmRe(u"^fan[1-9][0-9]?_input$"_s);
         if (r.ok && !one.rpm.isEmpty() && !rpmRe.match(one.rpm).hasMatch())
             r.fail(u"fan.fans: \"%1\" is not a fan speed file (fan<N>_input)"_s.arg(one.rpm));
         const auto speed = speedOf(one.pwm);
         if (r.ok && !speed)
-            r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s.arg(one.pwm));
+            r.fail(u"fan.fans: \"%1\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost, pwm<N>_auto_point{p}_pwm or cooler_boost)"_s.arg(one.pwm));
         if (r.ok && !s.fans.isEmpty() && *speed != s.speed)
             r.fail(u"fan.fans: \"%1\" is another kind of speed file than \"%2\""_s.arg(one.pwm, s.fans.first().pwm));
         if (r.ok) s.speed = *speed;
@@ -207,8 +226,13 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         r.fail(u"fan: \"driverKnowsBoards\" needs the \"rpm\" of every fan (what shows a fan that stands still)"_s);
     checkSpeedKind(r, f, s);
     checkSwitches(r, s);
-    s.pwmMax = r.integer(f, u"pwmMax"_s, w, 1, 65535, 255);
-    s.minPercent = r.integer(f, u"minPercent"_s, w, 0, 100, std::nullopt);
+    if (s.speed == Speed::Full) {
+        s.pwmMax = 1;
+        s.minPercent = 100;
+    } else {
+        s.pwmMax = r.integer(f, u"pwmMax"_s, w, 1, 65535, 255);
+        s.minPercent = r.integer(f, u"minPercent"_s, w, 0, 100, std::nullopt);
+    }
     s.temperature = r.str(f, u"temperature"_s, w, false, u"cpu"_s);
     if (r.ok && s.temperature != u"cpu"_s) r.file(s.temperature, u"fan.temperature"_s);
     s.configId = r.str(f, u"configId"_s, w, false, pluginId);
@@ -233,8 +257,11 @@ QString JsonFanSpec::trustName(Trust t)
 
 JsonFanSpec::Trust JsonFanSpec::trustHere(const Paths &paths) const
 {
+    if (unsafeHere(paths)) return Trust::ReadOnly;
     if (trust != Trust::WriteTested) return trust;
     return driverKnowsBoards || testedHere(paths) ? Trust::WriteTested : Trust::Untested;
 }
 
 bool JsonFanSpec::testedHere(const Paths &paths) const { return testedBoards.contains(sysfs::dmi(paths, u"board_name"_s)); }
+
+bool JsonFanSpec::unsafeHere(const Paths &paths) const { return unsafeBoards.contains(sysfs::dmi(paths, u"board_name"_s)); }

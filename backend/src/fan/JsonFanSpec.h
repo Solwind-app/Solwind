@@ -36,14 +36,19 @@ struct JsonPluginFile {
 //     on every other one),
 //   "driverKnowsBoards": true (with writeTested: the driver has the speed files only on the boards it supports, so its
 //     list decides: writeTested wherever they are. Every fan needs "rpm", there too: a fan that stands still shows),
+//   "unsafeBoards": ["<board_name>", ...] (it only reads there, tested or not: boards where the driver's automatic is known
+//     to stop the fans),
 //   "match": { "dmi": { "<dmi field>": ["<value>", ...] } } (optional: every field listed must have one of its values),
 //   "hwmon": { "name": "<hwmon name>", "files": ["<file>", ...] } (the driver: the first hwmon with this name and files),
+//   "platform": "msi-ec" (instead of "hwmon": /sys/devices/platform/<name>; only with cooler_boost),
 //   "mode": { "file": "pwm1_enable" | "pwm{n}_enable", "manual": 1, "auto": 2 } ({n}: the fan's number, 1.. -
 //     one file per fan; without {n} one file for all fans, and a fan set to Auto next to others with a speed runs at
 //     the highest of them, never by itself: some firmwares stop it; "reset": with a curve, see Speed::Curve),
 //   "zeroIsAutomatic": true (instead of "mode", with fan<N>_target and fan<N>_boost: 0 in the speed file is automatic),
 //   "fans": [ { "name": "CPU Fan", "pwm": "pwm1", "rpm": "fan1_input" }, ... ] (1-8; "pwm": the speed file, see Speed;
-//     "rpm" optional: the file with this fan's speed, then a fan that doesn't turn at a speed is handed back),
+//     "rpm" optional: the file with this fan's speed, then a fan that doesn't turn at a speed is handed back;
+//     "optional": true: a fan only some laptops have. The list ends at the first of them that isn't there),
+//   "rpmHwmon": "asus" (the "rpm" files are in this other hwmon driver's folder),
 //   "pwmMax": 255 (the speed file's top value; not with fan<N>_target), "minPercent": <0-100> (required: a speed is
 //     never written below it), "temperature": "cpu" (coretemp / k10temp / zenpower) | "<file in the hwmon folder>",
 //   "configId": "<text>" (fan settings are saved per it; "{board_name}" etc. are DMI fields; default the id),
@@ -61,19 +66,23 @@ struct JsonFanSpec {
         // pwm<N>_auto_point{p}_pwm: the firmware's own curve, every point ({p}: 1, 2, ...) at the same speed. The points
         // count once "manual" is written after them; "reset" is the value that also brings the factory curve back
         Curve,
+        Full,                              // cooler_boost: "on" is full speed, "off" the firmware. No speed in between
     };
     Trust trust = Trust::ReadOnly;
     QStringList testedBoards;
     bool driverKnowsBoards = false;
+    QStringList unsafeBoards;
     QHash<QString, QStringList> dmi;
     QString hwmonName;
     QStringList hwmonFiles;
+    QString platform;                      // /sys/devices/platform/<platform> instead of a hwmon folder; "" = hwmon
+    QString rpmHwmon;                      // the hwmon driver with the "rpm" files, "" = the same folder
     Speed speed = Speed::Pwm;
     QString modeFile;                      // "" with zeroIsAutomatic
     int manual = 1, autoValue = 2;         // (autoValue: 0 with zeroIsAutomatic)
     std::optional<int> reset;              // only with Speed::Curve
     bool zeroIsAutomatic = false;          // the speed file itself is the switch
-    struct Fan { QString name, pwm, rpm = {}; };   // rpm: its fan<N>_input, "" if not given
+    struct Fan { QString name, pwm, rpm = {}; bool optional = false; };   // rpm: its fan<N>_input, "" if not given
     QList<Fan> fans;
     int pwmMax = 255;
     int minPercent = 0;
@@ -88,6 +97,7 @@ struct JsonFanSpec {
     // (driverKnowsBoards; asked once its files were found)
     Trust trustHere(const Paths &paths) const;
     bool testedHere(const Paths &paths) const;           // somebody ran it on this very board
+    bool unsafeHere(const Paths &paths) const;           // unsafeBoards: never written, whatever was tested
     // It writes on this laptop: trusted to, or untested and being tested on it (FanController::canWrite is the same rule)
     bool mayWrite(const Paths &paths) const
     {

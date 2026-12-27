@@ -39,10 +39,14 @@ public:
     bool linked(int fan) const { return m_linked.value(fan, false); }
     int minPercent(int fan) const { return m_lowest.value(fan); }   // no lower speed is written (Fans.Fans "min")
     // Where the fan's RPM is: the driver's hwmon name and its fan<N>_input there ("": the plugin names none)
-    QString hwmonName() const { return m_spec.hwmonName; }
+    QString hwmonName() const { return m_spec.rpmHwmon.isEmpty() ? m_spec.hwmonName : m_spec.rpmHwmon; }
     QString rpmFile(int fan) const { return m_spec.fans.value(fan).rpm; }
 
+    // The driver's automatic is known to stop the fans on this board: it only reads (JsonFanSpec::unsafeBoards)
+    bool unsafeHere() const { return m_spec.unsafeHere(m_host.paths()); }
+
     QString id() const override { return m_id; }
+    bool canSetSpeeds() const override { return m_spec.speed != JsonFanSpec::Speed::Full; }
     Trust trust() const override;
     void start() override;
     void setFast(bool fast) override;

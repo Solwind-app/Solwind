@@ -186,6 +186,12 @@ class TstJsonPlugin : public QObject
                 put(hw + u"/pwm%1_auto_point%2_temp"_s.arg(n).arg(k), QByteArray::number(30 + 8 * k));
             }
     }
+    JsonFan *fan() const { return static_cast<JsonFan *>(p.get()); }
+    static QByteArray with(QByteArray json, const char *what, const char *instead)
+    {
+        if (!json.contains(what)) qFatal("not in it: %s", what);
+        return json.replace(what, instead);
+    }
     static QStringList points(int fan)
     {
         QStringList out;
@@ -209,7 +215,7 @@ private slots:
         QCOMPARE(refused(path, u"Test/shared"_s), u"fan.fans.pwm: \"../../../dmi/id/x\" is not a plain file name"_s);
         QByteArray notFan = sharedFan;
         notFan.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"power1_cap\"");
-        QCOMPARE(refused(notFan, u"Test/shared"_s), u"fan.fans: \"power1_cap\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s);
+        QCOMPARE(refused(notFan, u"Test/shared"_s), u"fan.fans: \"power1_cap\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost, pwm<N>_auto_point{p}_pwm or cooler_boost)"_s);
         QByteArray twice = sharedFan;
         twice.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm1\"");
         QCOMPARE(refused(twice, u"Test/shared"_s), u"fan.fans: \"pwm1\" is given to two fans"_s);
@@ -221,7 +227,7 @@ private slots:
         QCOMPARE(refused(noTrust, u"Test/shared"_s), u"fan: \"trust\" is missing"_s);
         QByteArray modeAsSpeed = sharedFan;
         modeAsSpeed.replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm1_enable\"");
-        QCOMPARE(refused(modeAsSpeed, u"Test/shared"_s), u"fan.fans: \"pwm1_enable\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s);
+        QCOMPARE(refused(modeAsSpeed, u"Test/shared"_s), u"fan.fans: \"pwm1_enable\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost, pwm<N>_auto_point{p}_pwm or cooler_boost)"_s);
         // writeTested says on which boards; only writeTested does
         QByteArray noBoards = sharedFan;
         noBoards.replace(" \"testedBoards\": [\"8BBD\", \"8A44\"],", "");
@@ -746,6 +752,89 @@ private slots:
         QVERIFY(FanDriver::find(spec->fanSpec(), host->paths()).isEmpty());
     }
     // A boost: added to the firmware's speed, so 0 % is only as slow as automatic - and still not the file's 0
+    // msi-ec's cooler_boost: a switch in the platform device's folder, full speed or the firmware
+    void fullSpeedSwitch()
+    {
+        const QByteArray json = R"({ "solwind": 1, "id": "Test/full", "kind": "fan", "version": "1", "fan": { "trust": "writeTested",
+            "testedBoards": ["8BBD"], "platform": "msi-ec", "zeroIsAutomatic": true, "fans": [ { "name": "All fans", "pwm": "cooler_boost" } ] } })";
+        world();
+        const QString boost = root() + u"/sys/devices/platform/msi-ec/cooler_boost"_s;
+        QString why;
+        QVERIFY(!JsonPlugin::parse(json, u"Test/full"_s, &why)->createFan(*host, nullptr));   // (no msi-ec here)
+        put(boost, "off");
+        load(json, u"Test/full"_s);
+        QVERIFY(!p->canSetSpeeds());
+        QVERIFY(p->fans()[0].autoControl);
+        QCOMPARE(p->fans()[0].id, u"json:Test/full:platform/msi-ec:cooler_boost"_s);
+        percent(0, 100);
+        QCOMPARE(read(boost), QByteArray("on"));
+        QVERIFY(!p->fans()[0].autoControl);
+        QCOMPARE(p->fans()[0].target, 100.0);
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->setAuto(0, dn); }), QString());
+        QCOMPARE(read(boost), QByteArray("off"));
+        // Its key turned it on: not Solwind's, so nothing is taken for a speed that has to go back
+        put(boost, "on");
+        fan()->readNow();
+        QVERIFY(p->fans()[0].autoControl);
+        QProcess sh;
+        const QStringList back = p->handBackCommand();
+        sh.start(back.first(), back.mid(1));
+        QVERIFY(sh.waitForFinished(5000) && sh.exitCode() == 0);
+        QCOMPARE(read(boost), QByteArray("off"));
+        QCOMPARE(refused(with(json, "\"zeroIsAutomatic\": true", "\"minPercent\": 0, \"zeroIsAutomatic\": true"), u"Test/full"_s),
+                 u"fan: \"cooler_boost\" has no speeds: no \"pwmMax\" and no \"minPercent\""_s);
+        QCOMPARE(refused(with(json, "\"platform\": \"msi-ec\"", "\"hwmon\": { \"name\": \"msi\" }"), u"Test/full"_s),
+                 u"fan: \"cooler_boost\" is one switch for all fans: \"platform\", \"zeroIsAutomatic\" and one fan"_s);
+        QCOMPARE(refused(with(json, "cooler_boost", "fan1_boost"), u"Test/full"_s), u"fan: \"platform\" only goes with cooler_boost"_s);
+    }
+    // Fans only some laptops have, and the RPM in another driver's folder
+    void optionalFansAndTheirRpm()
+    {
+        QByteArray json = with(curveFan, "\"pwm2_auto_point{p}_pwm\" }", "\"pwm2_auto_point{p}_pwm\", \"rpm\": \"fan2_input\" }, "
+                                         "{ \"name\": \"Mid Fan\", \"pwm\": \"pwm3_auto_point{p}_pwm\", \"rpm\": \"fan3_input\", \"optional\": true }");
+        json = with(json, "\"minPercent\": 20", "\"minPercent\": 20, \"rpmHwmon\": \"asus\"");
+        asus();
+        load(json, u"Test/curve"_s);
+        QCOMPARE(p->fans().size(), 2);                             // (this one has no third)
+        QCOMPARE(fan()->hwmonName(), u"asus"_s);                  // where a client finds the RPM
+        asus();
+        const QString other = root() + u"/sys/class/hwmon/hwmon9"_s;
+        put(other + u"/name"_s, "asus");
+        put(other + u"/fan2_input"_s, "2400");
+        put(other + u"/fan3_input"_s, "0");
+        put(hw + u"/pwm3_enable"_s, "2");
+        for (int k = 1; k <= 8; ++k) put(hw + u"/pwm3_auto_point%1_pwm"_s.arg(k), "10");
+        load(json, u"Test/curve"_s);
+        QCOMPARE(p->fans().size(), 3);
+        qint64 clock = 0;
+        fan()->now = [&] { return clock; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(1, 60);
+        percent(2, 60);
+        QCOMPARE(file(u"pwm3_auto_point8_pwm"_s), 153);
+        // The third one doesn't turn (its RPM is the other driver's): given back, the others stay
+        for (int i = 0; i < 6; ++i) { clock += 4000; fan()->readNow(); }
+        QTRY_COMPARE(back.count(), 1);
+        QCOMPARE(back[0][0].toInt(), 2);
+        QCOMPARE(file(u"pwm3_enable"_s), 3);                      // (reset: the factory's curve)
+        QCOMPARE(file(u"pwm2_enable"_s), 1);
+        QCOMPARE(refused(with(json, "{ \"name\": \"CPU Fan\", ", "{ \"name\": \"CPU Fan\", \"optional\": true, "), u"Test/curve"_s),
+                 u"fan.fans: the \"optional\" fans come last, after at least one that is always there"_s);
+    }
+    // A board where the driver's automatic stops the fans: only read, whatever was tested
+    void unsafeBoard()
+    {
+        const QByteArray json = with(sharedFan, "\"pwmMax\": 255,", "\"pwmMax\": 255, \"unsafeBoards\": [\"8BBD\"],");
+        world();
+        load(json, u"Test/shared"_s);
+        QCOMPARE(p->trust(), FanPlugin::Trust::ReadOnly);
+        QVERIFY(fan()->unsafeHere());
+        spec->setTesting();
+        QVERIFY(!spec->fanSpec().mayWrite(host->p));
+        world("hp", "8A44");
+        load(json, u"Test/shared"_s);
+        QCOMPARE(p->trust(), FanPlugin::Trust::WriteTested);
+    }
     void boost()
     {
         world("alienware_wmi");
@@ -930,10 +1019,6 @@ private slots:
     }
     void newWaysRefusals()
     {
-        const auto with = [](QByteArray json, const char *a, const char *b) {
-            if (!json.contains(a)) qFatal("not in the file: %s", a);
-            return json.replace(a, b);
-        };
         const QString rpm = u"Test/rpm"_s, curve = u"Test/curve"_s;
         QCOMPARE(refused(with(rpmFan, "\"zeroIsAutomatic\": true,", ""), rpm), u"fan: \"mode\" is missing"_s);
         QCOMPARE(refused(with(rpmFan, "\"zeroIsAutomatic\": true,", R"("zeroIsAutomatic": true, "mode": { "file": "pwm1_enable", "manual": 1, "auto": 2 },)"), rpm),
@@ -957,7 +1042,7 @@ private slots:
         QCOMPARE(refused(with(curveFan, "\"pwm{n}_enable\"", "\"pwm1_enable\""), curve),
                  u"fan.mode: every curve has a switch of its own: \"pwm2_auto_point{p}_pwm\" needs pwm2_enable (\"file\": \"pwm{n}_enable\")"_s);
         QCOMPARE(refused(with(curveFan, "\"pwm1_auto_point{p}_pwm\"", "\"pwm1_auto_point1_pwm\""), curve),
-                 u"fan.fans: \"pwm1_auto_point1_pwm\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost or pwm<N>_auto_point{p}_pwm)"_s);
+                 u"fan.fans: \"pwm1_auto_point1_pwm\" is not a speed file (pwm<N>, fan<N>_target, fan<N>_boost, pwm<N>_auto_point{p}_pwm or cooler_boost)"_s);
     }
 
     // An untested plugin leaves a manual mode alone at start (it may be another program's)

@@ -125,6 +125,8 @@ void JsonFan::poll()
     const bool writable = m_helperSha.isEmpty() ? sysfs::allWritable(dir, m_drv.writeFiles()) : m_helper && m_helper->held();
     const bool up = m_drv.sameDriver();
     m_mode = up ? m_drv.modes() : QList<Mode>(m_pct.size(), Mode::Unknown);
+    // (msi-ec's switch turned on by its key isn't Solwind's to turn off)
+    if (m_spec.speed == JsonFanSpec::Speed::Full && m_pct.value(0) < 0 && m_mode.value(0) == Mode::Manual) m_mode[0] = Mode::Automatic;
     const bool modesRead = up && m_up && !m_mode.contains(Mode::Unknown);   // (just back: nothing is judged yet)
     m_temp = sysfs::readMilliCelsius(m_tempFile);
 
@@ -161,7 +163,7 @@ void JsonFan::nameFans()
     const QString &dir = m_drv.dir();
     if (dir.isEmpty() || !m_fans.value(0).id.isEmpty()) return;
     QString device = hwmonDevice(dir);
-    if (device.isEmpty()) device = u"name/"_s + m_spec.hwmonName;
+    if (device.isEmpty()) device = m_spec.platform.isEmpty() ? u"name/"_s + m_spec.hwmonName : u"platform/"_s + m_spec.platform;
     for (int i = 0; i < m_fans.size(); ++i) m_fans[i].id = FanId::json(m_id, FanId::escaped(device), m_spec.fans[i].pwm);
 }
 

@@ -41,6 +41,8 @@ WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, c
     }
     if (control.quitting()) return { u"quitting"_s, i18n.t(u"Solwind is quitting"_s), {}, {} };
     const auto *json = qobject_cast<const JsonFan *>(&plugin);
+    if (json && json->unsafeHere())
+        return { u"unsafe-board"_s, i18n.t(u"On this board the driver's automatic mode can stop the fans, so %1 only reads them (HARDWARE.md in Solwind-plugins)"_s).arg(pluginId), {}, {} };
     if (!control.trusted()) {
         if (plugin.trust() == FanPlugin::Trust::Untested) return untested(plugin, json, i18n, pluginId);
         return { u"read-only-plugin"_s, i18n.t(u"The fan plugin %1 only reads the fans"_s).arg(pluginId), {}, {} };

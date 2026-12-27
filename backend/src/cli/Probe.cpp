@@ -75,7 +75,8 @@ bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream
     const QString dir = FanDriver::find(s, paths);
     if (dir.isEmpty()) {
         QStringList named;
-        for (const QString &h : sysfs::hwmonDirs(paths))
+        if (!s.platform.isEmpty()) named << paths.sys(u"/devices/platform/"_s + s.platform);
+        else for (const QString &h : sysfs::hwmonDirs(paths))
             if (sysfs::readText(h + u"/name"_s) == s.hwmonName) named << h;
         if (named.isEmpty()) out << t(u"  No hwmon driver called \"%1\" here"_s).arg(s.hwmonName) << Qt::endl;
         for (const QString &h : named) {
