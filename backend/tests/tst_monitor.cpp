@@ -129,7 +129,7 @@ private slots:
     }
     void curvesLookupOrder()
     {
-        // /var/lib/nbfc/configs comes before /usr/share; the id as a path from "/" before both
+        // /var/lib/nbfc/configs comes before /usr/share; a name without "/" is never a path (NBFC 0.5.7 and later)
         FakeWorld::writeAt(w->nbfcRoot() + u"/var/lib/nbfc/configs/TestA"_s,   // without .json, in the first folder
                            "{\"FanConfigurations\": [{}, {}]}");
         startMonitor();
@@ -139,7 +139,8 @@ private slots:
         pollAndWait();
         w->state(true, false, u"TestA"_s, 50, { { u"Fan"_s } });
         pollAndWait();
-        QTRY_COMPARE(m->configCurves().size(), 3);
+        QTRY_COMPARE(m->configId(), u"TestA"_s);
+        QTRY_COMPARE(m->configCurves().size(), 2);
     }
 
     // ---------- which config the fans belong to ----------

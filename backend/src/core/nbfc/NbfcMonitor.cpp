@@ -235,9 +235,10 @@ void NbfcMonitor::loadConfigCurves()
     QList<std::optional<Nbfc::ConfigCurve>> curves;
     const QString id = m_configId;
     if (!id.isEmpty()) {
-        // The same lookup as NBFC (ModelConfig_FindAndLoad): the id as a path (NBFC runs in "/"), then each folder
-        // with and without ".json" - so the preview shows the file NBFC really uses. The file is only read.
-        QStringList candidates{ id.startsWith(u'/') ? m_paths.nbfc(id) : m_paths.nbfc(u"/"_s + id) };
+        // The same lookup as NBFC (model_config.c): an id with a "/" is a path (NBFC runs in "/"), then each folder with
+        // and without ".json" - so the preview shows the file NBFC really uses. The file is only read.
+        QStringList candidates;
+        if (id.contains(u'/')) candidates << m_paths.nbfc(id.startsWith(u'/') ? id : u'/' + id);
         for (const QString &d : m_paths.nbfcConfigDirs()) candidates << d + u'/' + id << d + u'/' + id + u".json"_s;
         for (const QString &c : candidates) {
             if (!QFileInfo(c).isFile()) continue;

@@ -53,6 +53,8 @@ Status parseStatus(const QString &txt)
         if (has(u"fan") && has(u"name")) { fan = fresh(v); continue; }
         if (fan < 0 && has(u"config") && has(u"name")) { res.config = v; continue; }   // "Selected Config Name"
         if (has(u"read") && has(u"only")) { res.readOnly = isTrue(v); continue; }
+        // (since 0.5.4 a fan also has its "Critical Temperature", where NBFC turns it up by itself: a setting, not a reading)
+        if (has(u"temp") && has(u"critical")) continue;
         if (has(u"temp")) {
             const double n = js::parseFloat(v);
             if (fan >= 0) fans[fan].temp = n; else res.temp = n;

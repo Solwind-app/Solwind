@@ -43,6 +43,17 @@ private slots:
         QCOMPARE(s.fans[1].critical, true);
         QCOMPARE(s.temp, 49.86);                              // no service temperature: the hottest fan's
     }
+    // NBFC 0.5.4 and later: each fan's critical temperature follows its temperature (nbfc-linux 1.3.0, client/cmd_status.c)
+    void statusWithCriticalTemperature()
+    {
+        QString text = realStatus;
+        text.replace(u"Temperature              : 49.86\n"_s, u"Temperature              : 49.86\nCritical Temperature     : 90.00\n"_s);
+        const Nbfc::Status s = Nbfc::parseStatus(text);
+        QCOMPARE(s.temp, 49.86);
+        QCOMPARE(s.fans[0].temp, 49.86);
+        QCOMPARE(s.fans[0].critical, false);
+        QCOMPARE(s.fans[1].critical, true);
+    }
     void statusVariants()
     {
         // No fan names (older output): a new fan at every "Current Fan Speed"; service temperature given

@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # Fake nbfc for Solwind's tests: state in $CCT/state.json, every call logged to $CCT/calls.log. Prints what nbfc-linux
-# 0.4.1 prints (status -a format checked against the real one). Optional: $CCT/configs.txt (config -l),
+# 1.3.0 prints (status -a: src/client/cmd_status.c; "Critical Temperature" came with 0.5.4). Optional: $CCT/configs.txt (config -l),
 # $CCT/recommend.txt (config -r).
 import sys, json, fcntl, time, os
 T = os.environ["CCT"]
@@ -31,6 +31,7 @@ if cmd == "status":
     for f in s["fans"]:
         print("\nFan Display Name         : %s" % f["name"])
         print("Temperature              : %.2f" % s["temp"])
+        print("Critical Temperature     : %.2f" % s.get("criticalTemp", 90))
         print("Auto Control Enabled     : %s" % ("true" if f["auto"] else "false"))
         print("Critical Mode Enabled    : %s" % ("true" if f["critical"] else "false"))
         print("Current Fan Speed        : %.2f" % (100 if f["critical"] else f["target"]))
