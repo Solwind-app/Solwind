@@ -268,7 +268,7 @@ private slots:
     }
     void readLikeTheQmlApp()
     {
-        // Measured with .dev/settingsdiff.sh: invalid UTF-8 is read (U+FFFD), a raw control character in a string isn't
+        // Measured against the QML app: invalid UTF-8 is read (U+FFFD), a raw control character in a string isn't
         QTemporaryDir tmp;
         Settings s(tmp.path());
         writeFile(s.path(), "{\"ui\": {\"note\": \"a\xff" "b\"}, \"safety\": 80}");

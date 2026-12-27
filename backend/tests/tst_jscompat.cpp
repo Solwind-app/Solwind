@@ -42,7 +42,7 @@ private slots:
         QTest::newRow("-Infinity") << QJsonValue(u"-Infinity"_s) << -inf;
         QTest::newRow("infinity lowercase") << QJsonValue(u"infinity"_s) << nan;
         QTest::newRow("comma decimal") << QJsonValue(u"1,5"_s) << nan;
-        // The QML engine's own white space (measured, .dev/settingsdiff.sh): U+0085 yes, U+FEFF no
+        // The QML engine's own white space (measured): U+0085 yes, U+FEFF no
         QTest::newRow("NEL is space") << QJsonValue(u"\u00859"_s) << 9.0;
         QTest::newRow("BOM is not") << QJsonValue(u"\ufeff8"_s) << nan;
         QTest::newRow("trailing junk") << QJsonValue(u"12px"_s) << nan;

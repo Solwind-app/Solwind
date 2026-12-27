@@ -19,7 +19,7 @@ constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 constexpr double Inf = std::numeric_limits<double>::infinity();
 
 // White space as the QML engine (QV4) sees it, which isn't quite the standard's StrWhiteSpaceChar. Measured against
-// Quickshell with .dev/settingsdiff.sh: Number() skips QChar::isSpace() characters (U+0085 yes, U+FEFF no), while
+// Quickshell: Number() skips QChar::isSpace() characters (U+0085 yes, U+FEFF no), while
 // String.prototype.trim also removes U+FEFF.
 bool numberSpace(QChar c) { return c.isSpace(); }
 bool trimSpace(QChar c) { return c.isSpace() || c.unicode() == 0xFEFF; }

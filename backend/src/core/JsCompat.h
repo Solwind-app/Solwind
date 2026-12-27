@@ -48,15 +48,15 @@ inline double min(double a, double b) { return a != a || b != b ? a + b : (a < b
 inline constexpr char16_t reSpace[] = u"[\\t\\n\\v\\f\\r \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}]";
 inline constexpr char16_t reDot[] = u"[^\\n\\r\\x{2028}\\x{2029}]";
 
-// JSON.parse of a file's text the way the QML app read files (FileView text() + JSON.parse; measured with
-// .dev/settingsdiff.sh): the bytes are decoded as UTF-8 (invalid bytes become U+FFFD instead of failing), and a raw
+// JSON.parse of a file's text the way the QML app read files (FileView text() + JSON.parse;
+// measured): the bytes are decoded as UTF-8 (invalid bytes become U+FFFD instead of failing), and a raw
 // control character inside a string fails (QJsonDocument alone would accept it), and a top-level scalar (5, "x",
 // null) is a value as in JS (QJsonDocument refuses it, measured). nullopt + why on failure.
 std::optional<QJsonValue> parseJson(const QByteArray &bytes, QString *why = nullptr);
 
 // Array.prototype.sort as the QML engine does it: Qt's quicksort from qv4arraydata_p.h (sortHelper, Qt 6.12,
 // GPL-2.0/GPL-3.0), copied unchanged. It isn't stable, and points with equal temperatures must come out in the same
-// order as in 0.5.x (checked with .dev/settingsdiff.sh).
+// order as in 0.5.x (checked against it).
 template <typename RandomAccessIterator, typename LessThan>
 void qv4Sort(RandomAccessIterator start, RandomAccessIterator end, LessThan lessThan)
 {

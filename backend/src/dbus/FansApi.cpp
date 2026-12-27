@@ -1,6 +1,5 @@
 #include "FansApi.h"
 
-
 #include "core/FanController.h"
 #include "core/FanState.h"
 #include "core/History.h"
