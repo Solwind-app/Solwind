@@ -222,6 +222,8 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
             r.fail(u"fan.fans: \"%1\" is given to two fans"_s.arg(one.pwm));
         s.fans << one;
     }
+    if (r.ok && s.driverKnowsBoards && !s.rpmHwmon.isEmpty())
+        r.fail(u"fan: \"driverKnowsBoards\" needs the RPM in the driver's own folder, not in \"rpmHwmon\""_s);
     if (r.ok && s.driverKnowsBoards && std::any_of(s.fans.cbegin(), s.fans.cend(), [](const JsonFanSpec::Fan &o) { return o.rpm.isEmpty(); }))
         r.fail(u"fan: \"driverKnowsBoards\" needs the \"rpm\" of every fan (what shows a fan that stands still)"_s);
     checkSpeedKind(r, f, s);

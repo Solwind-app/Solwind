@@ -198,7 +198,8 @@ void JsonFan::readFans(bool up)
         f.autoControl = !manual(i) || m_linked[i];
         // (a driver that doesn't tell how fast it runs: what was asked, 0 on automatic)
         f.current = up ? m_drv.speed(i).value_or(manual(i) ? std::max(run[i], 0) : 0) : 0;
-        f.target = f.autoControl ? f.current : m_pct[i];
+        // (on manual without a speed of ours: somebody else set it)
+        f.target = f.autoControl || m_pct[i] < 0 ? f.current : m_pct[i];
         m_lowest[i] = m_drv.lowestPercent(i);
     }
 }

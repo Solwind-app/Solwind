@@ -64,6 +64,8 @@ public:
     }
 
     bool fast = false;
+    bool speeds = true;          // false: full speed only
+    bool canSetSpeeds() const override { return speeds; }
 
     QString id() const override { return QStringLiteral("fake"); }
     Trust trust() const override { return trustLevel; }

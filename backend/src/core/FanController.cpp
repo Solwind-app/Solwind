@@ -298,9 +298,12 @@ double FanController::curveLevel(int i, const FanSt &st, double t) const
 
 // ---------- targets ----------
 
-void FanController::applyTarget(int idx, const FanSt &st)
+void FanController::applyTarget(int idx, const FanSt &asked)
 {
     refreshIds();
+    // Full speed only: a setting saved with a plugin that had speeds (a profile, the same laptop before) isn't one here
+    FanSt st = asked;
+    if (!m_plugin.canSetSpeeds()) st.mode = 0;
     QList<int> ids;
     if (idx < 0) for (int i = 0; i < m_plugin.fans().size(); ++i) ids << i;
     else ids << idx;

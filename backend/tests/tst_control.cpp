@@ -91,6 +91,18 @@ private slots:
         r.round();
         QVERIFY(r.p.pending().isEmpty());
     }
+    // A plugin with full speed only: a setting saved with another one (a profile, an older plugin) is no speed there
+    void noSpeedsToSet()
+    {
+        Rig r;
+        r.p.speeds = false;
+        r.c.applyTarget(0, fixedSt(0.4));
+        r.round();
+        QCOMPARE(r.p.log, QStringList{ u"auto 0"_s });
+        QVERIFY(!r.c.controlling());
+        QVERIFY(r.c.setBoost(5));
+        QVERIFY(r.p.log.contains(u"spd 0 100"_s));
+    }
     void applyAuto()
     {
         Rig r;

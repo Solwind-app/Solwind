@@ -97,7 +97,7 @@ the one that drives HP Victus / Omen fans:
 | `priority` | | lower is asked first (default 100); the first fan plugin that finds its hardware drives the fans. The fan helper's plugins are asked before all others, whatever their number |
 | `fan.trust` | required | `readOnly`, `untested` or `writeTested` (see *Trust* below) |
 | `fan.testedBoards` | with `writeTested` | the boards (`/sys/class/dmi/id/board_name`) it was tested on; on any other board it is `untested` (but for the next field) |
-| `fan.driverKnowsBoards` | | (Solwind 1.3.0) `true`, with `writeTested`: the kernel driver has these speed files only on the boards it supports, so the driver's own list decides and the plugin writes on all of them. Only after reading that in the driver's source (`hp-wmi`: a list of boards; a driver that shows the files on any laptop is none of these). Every fan needs `rpm`, and the plugin fits only where those files are too: they show a fan that stands still. A board that ignores the speeds while its firmware keeps the fans turning doesn't show |
+| `fan.driverKnowsBoards` | | (Solwind 1.3.0) `true`, with `writeTested`: the kernel driver has these speed files only on the boards it supports, so the driver's own list decides and the plugin writes on all of them. Only after reading that in the driver's source (`hp-wmi`: a list of boards; a driver that shows the files on any laptop is none of these). Every fan needs `rpm` (in the same folder, so no `rpmHwmon`), and the plugin fits only where those files are too: they show a fan that stands still. A board that ignores the speeds while its firmware keeps the fans turning doesn't show |
 | `fan.unsafeBoards` | | (1.3.0) boards it only reads on, tested or not: where the driver's own automatic is known to stop the fans, handing them back is not safe |
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only where `/sys/class/dmi/id/<field>` is one of the values; every field listed must match |
 | `fan.hwmon.name` | required (or `platform`) | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
@@ -129,7 +129,7 @@ The name of the speed file says which one it is; all fans of a plugin use the sa
 | `pwm<N>` | `manual` to the mode file, then 60 % of `pwmMax` | `auto` to the mode file | most: hp-wmi, acer-wmi, thinkpad_acpi, cros_ec, dell_smm |
 | `fan<N>_target` | 60 % of the driver's `fan<N>_max`, in RPM, never below its `fan<N>_min`, rounded up to a multiple of its `fan<N>_div` | 0 (`zeroIsAutomatic`), or a mode file | lenovo-wmi-other |
 | `fan<N>_boost` | 60 % of `pwmMax`, *added* to the speed the firmware chose: `minPercent` 0 is as slow as automatic, never slower | 0 (`zeroIsAutomatic`) | alienware-wmi |
-| `cooler_boost` | nothing: it only knows full speed (`on`). Fixed and Curve can't be set, max fan and the safety limit work | `off` (`zeroIsAutomatic`) | msi-ec, out of the kernel's tree |
+| `cooler_boost` | nothing: it only knows full speed (`on`). Only max fan works: Fixed and Curve can't be set, and as Solwind drives no fan otherwise, its safety limit has nothing to act on | `off` (`zeroIsAutomatic`) | msi-ec, out of the kernel's tree |
 | `pwm<N>_auto_point{p}_pwm` | 60 % of `pwmMax` to every point of the firmware's curve (`{p}` = 1, 2, ...; the temperatures stay), then `manual` | `reset`, `manual`, `reset`: the factory curve is read, applied, and left to the firmware | asus-wmi |
 
 Only the first one has run on a real laptop (HP). The others were written from the kernel's sources;

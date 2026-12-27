@@ -787,6 +787,17 @@ private slots:
                  u"fan: \"cooler_boost\" is one switch for all fans: \"platform\", \"zeroIsAutomatic\" and one fan"_s);
         QCOMPARE(refused(with(json, "cooler_boost", "fan1_boost"), u"Test/full"_s), u"fan: \"platform\" only goes with cooler_boost"_s);
     }
+    // A fan somebody else set (the fan helper at 100 %, another program): its speed is what it runs at, not "-1 %"
+    void setByAnother()
+    {
+        world();
+        load(sharedFan, u"Test/shared"_s);
+        put(hw + u"/pwm1"_s, "255");
+        put(hw + u"/pwm1_enable"_s, "1");
+        fan()->readNow();
+        QVERIFY(!p->fans()[0].autoControl);
+        QCOMPARE(p->fans()[0].target, 100.0);
+    }
     // Fans only some laptops have, and the RPM in another driver's folder
     void optionalFansAndTheirRpm()
     {
@@ -797,6 +808,7 @@ private slots:
         load(json, u"Test/curve"_s);
         QCOMPARE(p->fans().size(), 2);                             // (this one has no third)
         QCOMPARE(fan()->hwmonName(), u"asus"_s);                  // where a client finds the RPM
+        QCOMPARE(refused(with(json, "\"minPercent\": 20", "\"driverKnowsBoards\": true, \"minPercent\": 20"), u"Test/curve"_s), u"fan: \"driverKnowsBoards\" needs the RPM in the driver's own folder, not in \"rpmHwmon\""_s);
         asus();
         const QString other = root() + u"/sys/class/hwmon/hwmon9"_s;
         put(other + u"/name"_s, "asus");

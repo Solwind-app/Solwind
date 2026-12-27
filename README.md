@@ -182,7 +182,7 @@ Not tested on hardware. Solwind never writes the embedded controller itself.
 
 | Your kernel has | You get |
 |---|---|
-| the [msi-ec](https://github.com/MControlSuite/msi-ec) module, on a laptop it supports | max fan and the safety limit (`cooler_boost`: full speed or automatic, nothing in between), and the brightness of single-color keyboards |
+| the [msi-ec](https://github.com/MControlSuite/msi-ec) module, on a laptop it supports | max fan (`cooler_boost`: full speed or automatic, nothing in between; on automatic the firmware alone cares for the heat, Solwind's safety limit doesn't act), and the brightness of single-color keyboards |
 | only its own msi-ec (without the module) | nothing: it knows only the battery limits |
 
 ```sh
