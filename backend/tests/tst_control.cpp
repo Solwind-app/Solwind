@@ -586,7 +586,7 @@ private slots:
         auto code = [&](const QString &id = u"fake"_s) { return writeBlocked(r.p, r.c, r.i18n, id); };
         QCOMPARE(code().code, QString());                                       // it can write
         QCOMPARE(code(QString()).code, u"no-plugin"_s);
-        QCOMPARE(code(QString()).command, u"solwind plugin probe"_s);
+        QCOMPARE(code(QString()).command, u"solwind plugins"_s);      // (what there is for this laptop, before a draft of one's own)
         r.p.isRunning = false;
         QCOMPARE(code().code, u"service-stopped"_s);
         QCOMPARE(code().action, u"StartService"_s);

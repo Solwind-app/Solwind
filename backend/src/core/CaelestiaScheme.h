@@ -15,6 +15,7 @@ class CaelestiaScheme : public QObject
 public:
     explicit CaelestiaScheme(const QString &path, QObject *parent = nullptr);
 
+    bool found() const { return m_found; }      // a scheme was read (else the colours are only the defaults)
     QColor primary() const { return m_primary; }
     QColor secondary() const { return m_secondary; }
     QColor tertiary() const { return m_tertiary; }
@@ -28,6 +29,7 @@ private:
     void watch();
 
     QString m_path;
+    bool m_found = false;
     QFileSystemWatcher m_watcher;
     QColor m_primary{ QColor::fromString(u"#d0bcff") }, m_secondary{ QColor::fromString(u"#ccc2dc") },
         m_tertiary{ QColor::fromString(u"#efb8c8") };

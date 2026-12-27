@@ -31,6 +31,7 @@ void CaelestiaScheme::load()
     if (!doc || !doc->isObject()) return;
     const QJsonValue c = doc->toObject().value(u"colours"_s);
     if (!c.isObject()) return;
+    m_found = true;
     const QJsonObject o = c.toObject();
     // (a key that is there and set is "#" + its value; only real colours are taken here)
     auto colour = [&](const QString &key, QColor *out) {

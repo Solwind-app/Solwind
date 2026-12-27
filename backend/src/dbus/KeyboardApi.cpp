@@ -145,6 +145,8 @@ QString KeyboardApi::SetSource(const QString &name)
     if (changeRefused()) return QString();
     if (!QStringList{ u"single"_s, u"multi"_s, u"theme"_s }.contains(name))
         return usage(m_i18n.t(u"Color source: single | multi | theme"_s));
+    if (name == u"theme"_s && !m_kbd.themeFound())
+        return failed(m_i18n.t(u"There is no Caelestia theme here to take the colors from: single | multi"_s));
     if (!m_kbd.setSource(name)) return failed(m_i18n.t(u"A color cycle needs several colors: multi | theme"_s));
     return m_i18n.t(u"Color source: %1"_s).arg(name);
 }

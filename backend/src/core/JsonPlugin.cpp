@@ -480,7 +480,7 @@ QString JsonFan::helperReason() const
     const QString &c = m_helperCode;
     if (c == u"no-helper"_s)
         return m_host.t(u"Solwind's fan helper isn't running: sudo systemctl enable --now solwind-helper.socket"_s);
-    if (c == u"not-allowed"_s) return m_host.t(u"Solwind may not write fan speeds yet. Allow it once: sudo solwind helper allow"_s);
+    if (c == u"not-allowed"_s) return m_host.t(u"Solwind may not write fan speeds yet. Allow it once: solwind helper allow"_s);
     if (c == u"no-session"_s) return m_host.t(u"Fan speeds are written only from an active login session"_s);
     if (c == u"busy"_s)
         return m_holder.isEmpty() ? m_host.t(u"Another program writes the fans now"_s)

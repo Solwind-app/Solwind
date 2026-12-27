@@ -125,6 +125,8 @@ public:
         e.insert(QStringLiteral("CCT"), cct());
         e.insert(QStringLiteral("SOLWIND_SYS"), sysRoot());
         e.insert(QStringLiteral("SOLWIND_NBFC_ROOT"), nbfcRoot());
+        e.insert(QStringLiteral("HOME"), cct() + QStringLiteral("/home"));      // (Caelestia's theme, the plugin folder)
+        e.remove(QStringLiteral("XDG_DATA_HOME"));
         e.insert(QStringLiteral("XDG_CONFIG_HOME"), settingsHome());
         e.insert(QStringLiteral("SOLWIND_PLUGIN_PATH"), pluginPath);
         e.insert(QStringLiteral("XDG_RUNTIME_DIR"), runtime());

@@ -532,6 +532,18 @@ private slots:
         QCOMPARE(kprop(u"BrightnessPercent"_s).toInt(), 50);     // (what SetBrightness takes; Brightness is in the light's steps)
         QCOMPARE(kcall(u"SetEffect"_s, { u"x"_s }).errorMessage(), u"Effect: static | breathing | cycle"_s);
         QCOMPARE(kcall(u"SetSource"_s, { u"single"_s }).arguments().value(0).toString(), u"Color source: single"_s);
+        // The theme's colours are Caelestia's: without one there would be colours nobody chose
+        r = kcall(u"SetSource"_s, { u"theme"_s });
+        QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+        QVERIFY2(r.errorMessage().contains(u"Caelestia"_s), qPrintable(r.errorMessage()));
+        QCOMPARE(kprop(u"Source"_s).toString(), u"single"_s);
+        FakeWorld::writeAt(w->cct() + u"/home/.local/state/caelestia/scheme.json"_s, "{\"colours\": {\"primary\": \"ff0000\"}}");
+        p->kill();                                             // (read when it starts: the folder wasn't there to be watched)
+        QVERIFY(p->waitForFinished(5000));
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        QCOMPARE(kcall(u"SetSource"_s, { u"theme"_s }).arguments().value(0).toString(), u"Color source: theme"_s);
+        QCOMPARE(kcall(u"SetSource"_s, { u"single"_s }).type(), QDBusMessage::ReplyMessage);
         QCOMPARE(kcall(u"SetEffect"_s, { u"breathing"_s }).arguments().value(0).toString(), u"Effect: breathing"_s);
         QTRY_VERIFY(kprop(u"EffectActive"_s).toBool());
         QTRY_VERIFY(content(d + u"/multi_intensity"_s) != u"0 255 0"_s);   // frames

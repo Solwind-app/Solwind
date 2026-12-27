@@ -36,7 +36,7 @@ WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, c
 {
     if (pluginId.isEmpty()) {
         const auto *none = dynamic_cast<const NoFanPlugin *>(&plugin);
-        return { u"no-plugin"_s, plugin.blockedReason(), none && none->someInstalled() ? u"solwind restart"_s : u"solwind plugin probe"_s, {} };
+        return { u"no-plugin"_s, plugin.blockedReason(), none && none->someInstalled() ? u"solwind restart"_s : u"solwind plugins"_s, {} };
     }
     if (control.quitting()) return { u"quitting"_s, i18n.t(u"Solwind is quitting"_s), {}, {} };
     const auto *json = qobject_cast<const JsonFan *>(&plugin);

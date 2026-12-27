@@ -298,7 +298,8 @@ private slots:
         world();
         put(root() + u"/etc/helper.conf"_s, "{\"allow\": []}");
         load();
-        QVERIFY(settle([&] { return p->blockedReason().contains(u"sudo solwind helper allow"_s); }));
+        QVERIFY(settle([&] { return p->blockedReason().endsWith(u"solwind helper allow"_s); }));
+        QVERIFY(!p->blockedReason().contains(u"sudo"_s));             // (the command refuses to run as root)
         // the file changed since solwindd read it
         world();
         QByteArray changedJson = hpJson;

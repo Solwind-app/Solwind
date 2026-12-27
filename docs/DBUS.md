@@ -106,7 +106,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 
 | code | | `command` / `action` |
 |---|---|---|
-| `no-plugin` | no fan plugin installed, or the installed ones found no driver of theirs when solwindd started | `solwind plugin probe`; `solwind restart` (one is installed: its driver may have been loaded later) |
+| `no-plugin` | no fan plugin installed, or the installed ones found no driver of theirs when solwindd started | `solwind plugins`; `solwind restart` (one is installed: its driver may have been loaded later) |
 | `quitting` | Solwind is quitting | |
 | `untested` | the plugin isn't tested on hardware | `solwind helper test <id>` (a fan helper's plugin); in the user's plugin folder `solwind helper install <id>` (JSON), or `solwind plugin test <id>` if it can write the driver's files; none if a test wouldn't let it write |
 | `read-only-plugin` | the plugin only reads | |
@@ -194,7 +194,7 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `SetColor` | s → s | `#rrggbb`. The light shows it while `Effect` is `static`, and as the breath's color while `Source` is `single`; with `multi` or `theme` it is kept for later. A light that is off turns on |
 | `SetBrightness`, `SetSpeed` | i → s | Percent |
 | `SetRange` | i low, i high → s | Percent |
-| `SetEffect`, `SetSource` | s → s | |
+| `SetEffect`, `SetSource` | s → s | `theme` takes the colors of a [Caelestia](https://github.com/caelestia-dots) theme: refused where there is none (Solwind 1.3.0) |
 | `SetThemeCount` | i → s | 3–6 |
 | `SetColors` | as | 1–6 colors `#rrggbb` |
 | `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` | ddd, d, d, dd | The same for a UI's controls: unrounded, no answer text, refused as the others (API 2 took them also where the light can't show them) |

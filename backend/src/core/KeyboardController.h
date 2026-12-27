@@ -78,6 +78,7 @@ public:
     double minLevel() const { return m_minLevel; }
     double maxLevel() const { return m_maxLevel; }
     bool lostEffect() const { return m_lostEffect; }
+    bool themeFound() const { return m_scheme.found(); }   // there is a Caelestia theme to take colours from
     QList<QColor> themeColors() const;
     QList<QColor> cycle() const;                          // the colours the effect goes through
 
