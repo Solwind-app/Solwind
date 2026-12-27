@@ -14,6 +14,8 @@ nl='
 std=""; case "$prefix" in /usr|/usr/local) std=1 ;; esac
 app=$prefix/share/solwind
 unit=$prefix/lib/systemd/user/solwind.service
+sysunits=$prefix/lib/systemd/system
+sysenabled=/etc/systemd/system
 helperplugins=/etc/solwind/plugins
 
 user=""
@@ -104,6 +106,18 @@ service_on() {
     done
     return 1
 }
+# This install's fan helper runs, or its socket is on: its unit files are removed with the rest, and then nothing would
+# hand the fans back if it died, nor could it be turned off any more
+helper_on() {
+    for _l in "$sysenabled"/*.wants/solwind-helper.socket; do
+        [ -L "$_l" ] && [ "$(readlink "$_l")" = "$sysunits/solwind-helper.socket" ] && return 0
+    done
+    for _u in solwind-helper.socket solwind-helper.service; do
+        [ "$(systemctl show -p FragmentPath --value "$_u" 2>/dev/null)" = "$sysunits/$_u" ] \
+            && systemctl is-active --quiet "$_u" 2>/dev/null && return 0
+    done
+    return 1
+}
 
 case $mode in
 install)
@@ -154,6 +168,12 @@ uninstall)
     if service_on; then
         t "Your background service is on. Turn it off first: systemctl --user disable solwind.service, then run $again again." \
           "Arka plan servisin açık. Önce kapat: systemctl --user disable solwind.service, sonra $again komutunu yeniden çalıştır."
+        exit 1
+    fi
+    # (stopping the socket stops the helper too, which hands the fans back first)
+    if helper_on; then
+        t "The fan helper is on. Turn it off first: sudo systemctl disable --now solwind-helper.socket, then run $again again." \
+          "Fan yardımcısı açık. Önce kapat: sudo systemctl disable --now solwind-helper.socket, sonra $again komutunu yeniden çalıştır."
         exit 1
     fi
     ;;
