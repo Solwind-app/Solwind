@@ -318,9 +318,9 @@ QList<plugindraft::Draft> plugindraft::keyboard(const Paths &paths, QStringList 
     else if (c.single) { lights = { *c.single }; kind = u"single"_s; }
     if (lights.isEmpty()) {
         if (!c.rgbZones.isEmpty())
-            notes->append(t(u"Keyboard: hp-wmi's rgb_zones files are there; a JSON plugin can't describe them (the C++ HP/hp-wmi-rgb-zones does)"_s));
+            notes->append(t(u"Keyboard: hp-wmi's rgb_zones files are there; the plugin HP/hp-wmi-rgb-zones is for them"_s));
         else if (c.leds.isEmpty())
-            notes->append(t(u"Keyboard: no keyboard light in /sys/class/leds (*:kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB or a C++ plugin"_s));
+            notes->append(t(u"Keyboard: no keyboard light in /sys/class/leds (*:kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB and the plugin OpenRGB/openrgb"_s));
         return out;
     }
     const KbdLight &first = lights.first();
