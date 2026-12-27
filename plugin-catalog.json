@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "serial": 1798319749,
-  "date": "2026-12-26",
+  "serial": 1798390712,
+  "date": "2026-12-27",
   "repository": "https://github.com/Solwind-app/Solwind-plugins.git",
   "plugins": [
     {
@@ -13,8 +13,9 @@
           "asus_custom_fan_curve"
         ]
       },
-      "sha256": "95e0c51040c80b835d34508e03cb72879f228d56a22d62537832147acbfd9d49",
-      "commit": "a376822453953e238b4ab2317fa0b4c3892528a0"
+      "needs": "1.3.0",
+      "sha256": "2af72b0d79ee97e0b6d175959257aa3625984bdf63a26a59543722fef84ca25c",
+      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
     },
     {
       "id": "Alienware/alienware-fan-boost",
@@ -25,24 +26,35 @@
           "alienware_wmi"
         ]
       },
-      "sha256": "dc33f2641405450585361b7bf36f7c5ddc45bd3275f7bc68c4a07aa39f0525f1",
-      "commit": "a376822453953e238b4ab2317fa0b4c3892528a0"
+      "needs": "1.3.0",
+      "sha256": "a5b1bc137445bbca403e19306e2358f2a850c23266993aea1a85b0d365efdc1c",
+      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
     },
     {
       "id": "HP/hp-wmi-fan",
       "kind": "fan",
-      "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, without NBFC",
+      "description": "HP Victus and Omen fans through the hp-wmi driver's pwm1 and pwm2, on every board the driver has them for, without NBFC",
       "fits": {
-        "paths": [
-          "/sys/devices/platform/hp-wmi/hwmon"
+        "drivers": [
+          {
+            "hwmon": "hp",
+            "files": [
+              "pwm1_enable",
+              "pwm1",
+              "pwm2",
+              "fan1_input",
+              "fan2_input"
+            ]
+          }
         ],
         "vendors": [
           "HP"
         ]
       },
       "tested": "HP Victus 16-r0xxx (8BBD, driver patched for the board)",
-      "sha256": "a71b6da3c956ec89316b14799ba78fea87be067ba69e517c55946c5c7f79ce21",
-      "commit": "a376822453953e238b4ab2317fa0b4c3892528a0"
+      "needs": "1.3.0",
+      "sha256": "f7e48cfa9d2b78b61e0d4b48d3c853527ba27809672d9fe9973e5296fb7d02d8",
+      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
     },
     {
       "id": "HP/hp-wmi-keyboard",
@@ -57,23 +69,8 @@
         ]
       },
       "tested": "HP Victus 16-r0xxx",
-      "commit": "8b6a2eacc6294b4a7ad669769eae9d28d99a9a30"
-    },
-    {
-      "id": "HP/hp-wmi-keyboard-json",
-      "kind": "keyboard",
-      "description": "HP/hp-wmi-keyboard as a JSON plugin: the same light and effects, nothing to build. Install one of the two (with both, the C++ one takes the light)",
-      "fits": {
-        "leds": [
-          {
-            "name": "*::kbd_backlight",
-            "driver": "hp-wmi"
-          }
-        ]
-      },
-      "tested": "HP Victus 16-r0xxx",
-      "sha256": "c383ef50cfac925a0f22f70dd87c53b2ff7da51bef62fd10ac1cb6684482bd44",
-      "commit": "8b6a2eacc6294b4a7ad669769eae9d28d99a9a30"
+      "sha256": "a1b0d54542580925c61c800b998865984912484375487debc08636b88161412c",
+      "commit": "5456a3ce23f01725bf4309a99a4849f7dbdf2c4d"
     },
     {
       "id": "HP/hp-wmi-keyboard-zones",
@@ -91,30 +88,34 @@
           }
         ]
       },
-      "commit": "8b6a2eacc6294b4a7ad669769eae9d28d99a9a30"
+      "sha256": "abfc9e9e1f3a11442dbe4ef48776cc3dcfcaa2550d7ada8e9400a775a10a67a6",
+      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
     },
     {
       "id": "HP/hp-wmi-rgb-zones",
       "kind": "keyboard",
-      "description": "HP four-zone keyboard color through rgb_zones (older copies of that module), color only",
+      "description": "HP four-zone keyboard color through the rgb_zones files of other hp-wmi modules, color only",
       "fits": {
         "paths": [
           "/sys/devices/platform/hp-wmi/rgb_zones"
         ]
       },
-      "commit": "8b6a2eacc6294b4a7ad669769eae9d28d99a9a30"
+      "needs": "1.3.0",
+      "sha256": "63e30441eb5222282c3a1b2e6c8046346763ba0780d65a05cb8fbdce0158511b",
+      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
     },
     {
       "id": "Lenovo/lenovo-wmi-fan",
       "kind": "fan",
-      "description": "Lenovo Legion fans through the kernel's lenovo-wmi-other driver: a target in RPM. Never tried on a real laptop",
+      "description": "Lenovo Legion and other gaming laptops' fans through the kernel's lenovo-wmi-other driver: a target in RPM. Never tried on a real laptop",
       "fits": {
         "hwmon": [
           "lenovo_wmi_other"
         ]
       },
-      "sha256": "d3629827de1f08c1d1d6876c02386beb21ae6690e5fec57f0f3fb78c20c821b6",
-      "commit": "a376822453953e238b4ab2317fa0b4c3892528a0"
+      "needs": "1.3.0",
+      "sha256": "6ec4b3b92c6c12ae96111e9e4261a192e6c300a5d34ccb1f178f150f6e8c3dc1",
+      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
     },
     {
       "id": "MSI/msi-ec-keyboard",
@@ -127,18 +128,21 @@
           }
         ]
       },
-      "commit": "3639b5e9fcec66fcd959ef6cb80dc10caad1f3fe"
+      "sha256": "b138220a0d847b8c39a0c38e40a5722e28187bfd844f91809533a19683c364f5",
+      "commit": "672d7feada3e5c626ac1c5f4c4e2f549f0721937"
     },
     {
       "id": "MSI/msi-fan",
       "kind": "fan",
-      "description": "MSI fans: speeds through msi-wmi-platform's fan curves where the kernel has them, else readings and max fan through msi-ec",
+      "description": "MSI max fan through the msi-ec module's cooler_boost: full speed or automatic, no speeds in between. Never tried on a real laptop",
       "fits": {
-        "vendors": [
-          "Micro-Star"
+        "paths": [
+          "/sys/devices/platform/msi-ec/cooler_boost"
         ]
       },
-      "commit": "4f5aa8f380132731f0f8336c6cb7b9c780c802fc"
+      "needs": "1.3.0",
+      "sha256": "c4eab89eb4f30d5f46e6f8bfe0abf4145461c86275913e61c29ac5c4727ebf41",
+      "commit": "e4ab80411ecf6107ec53d956cd4f2912730d3605"
     },
     {
       "id": "NBFC/nbfc",
@@ -150,7 +154,8 @@
         ]
       },
       "tested": "HP Victus 16-r0xxx; Acer Aspire E5-573G (its E5-575G config)",
-      "commit": "4f5aa8f380132731f0f8336c6cb7b9c780c802fc"
+      "needs": "1.3.0",
+      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
     },
     {
       "id": "OpenRGB/openrgb",
@@ -161,7 +166,9 @@
           "openrgb"
         ]
       },
-      "commit": "d43fca552d8223af816bb2cd354553334f189284"
+      "needs": "1.3.0",
+      "sha256": "bccefc3571ff2f07099bcf04273dc264564d6931cc8aafc54d1cc997dfc1977c",
+      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
     }
   ]
 }
