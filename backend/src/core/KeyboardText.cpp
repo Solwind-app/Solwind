@@ -10,10 +10,8 @@ namespace kbdtext {
 
 QString kind(const KeyboardController &k, const I18n &i18n)
 {
-    const QString b = k.backend();
-    if (b == u"hp-zoned"_s || b == u"hp-rgbzones"_s) return i18n.t(u"RGB, %1 zones (same color on all)"_s).arg(k.zones().size());
-    if (b == u"asus-tuf"_s) return i18n.t(u"RGB, single zone, ASUS TUF"_s);
-    if (b == u"led-rgb"_s) return i18n.t(u"RGB, single zone"_s);
+    if (k.rgb() && k.zones().size() > 1) return i18n.t(u"RGB, %1 zones (same color on all)"_s).arg(k.zones().size());
+    if (k.backend() == u"led-rgb"_s) return i18n.t(u"RGB, single zone"_s);
     if (k.rgb()) return i18n.t(u"RGB, one color on the whole keyboard"_s);
     return i18n.t(u"single color, %1 brightness levels"_s).arg(k.maxBrightness());
 }
@@ -43,7 +41,7 @@ QString support(const KeyboardController &k, const I18n &i18n)
 {
     if (!k.available()) return i18n.t(u"not supported"_s);
     if (k.tested()) return i18n.t(u"full (tested)"_s);
-    if (k.backend() == u"hp-rgbzones"_s) return i18n.t(u"color only, same on all zones (not tested on this keyboard type)"_s);
+    if (k.rgb() && !k.hasBrightness()) return i18n.t(u"color only (not tested on this model)"_s);
     if (k.rgb()) return i18n.t(u"color and brightness (not tested on this model)"_s);
     return i18n.t(u"brightness only"_s);
 }

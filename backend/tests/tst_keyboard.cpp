@@ -306,6 +306,30 @@ private slots:
         for (const auto &f : frames) distinct << f[0].toString();
         QVERIFY(distinct.size() >= 4);
     }
+    // What the light is called goes by what it is, not by which plugin takes it
+    void describedByWhatItIs()
+    {
+        struct Zones : KeyboardPlugin {
+            bool dims = true;
+            QString id() const override { return u"some-zones"_s; }
+            bool rgb() const override { return true; }
+            bool hasBrightness() const override { return dims; }
+            QList<KbdLight> match(const KbdCandidates &c) const override { return c.zoned; }
+            bool writable(const QList<KbdLight> &) const override { return true; }
+        } zones;
+        for (const char *z : { "left", "middle", "right" })
+            light(u"x::kbd_zoned_backlight-"_s + QLatin1String(z), u"some-driver"_s, u"200"_s, u"10 20 30"_s);
+        make();
+        k->setPlugins({ &zones });
+        bool read = false;
+        k->refresh([&] { read = true; });
+        QTRY_VERIFY(read);
+        QCOMPARE(kbdtext::kind(*k, i18n), u"RGB, 3 zones (same color on all)"_s);
+        QCOMPARE(kbdtext::support(*k, i18n), u"color and brightness (not tested on this model)"_s);
+        zones.dims = false;
+        QCOMPARE(kbdtext::support(*k, i18n), u"color only (not tested on this model)"_s);
+        k.reset();                                                // (before the plugin it uses)
+    }
     void effectsOnlyWhereTested()
     {
         light(u"hp::kbd_zoned_backlight-left"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);

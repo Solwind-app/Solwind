@@ -119,7 +119,7 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
     const QString id = r.plugin ? r.plugin->id() : QString();
     if (vendor.contains(u"lenovo"_s) && std::any_of(usb.begin(), usb.end(), [](const Usb &u) { return u.vid == u"048d"_s && c9.match(u.pid).hasMatch(); }))
         r.notes << u"legion-usb"_s;
-    if (vendor.contains(u"asus"_s) && id != u"asus-tuf"_s
+    if (vendor.contains(u"asus"_s)
         && std::any_of(usb.begin(), usb.end(), [](const Usb &u) { return u.vid == u"0b05"_s && nkey.match(u.name).hasMatch(); }))
         r.notes << u"rog-usb"_s;
     // A light is there, but no installed plugin takes it (since 1.0: plugins are installed one by one). Otherwise, on an
