@@ -71,7 +71,7 @@ class Runner
 public:
     Runner(const Options &o, const I18n &i18n, QTextStream &out, QTextStream &err) : o(o), i18n(i18n), out(out), err(err) {}
 
-    int list(bool json);
+    int list(bool json, bool offline);
     int install(const QString &id, const QString &sourceDir);
     int update(const QStringList &ids);
     int remove(const QString &id);
@@ -92,8 +92,9 @@ private:
 
     QString t(const QString &s) const { return i18n.tIn(o.lang, s); }
     int fail(const QString &msg) { err << msg << Qt::endl; return 1; }
-    // Reads the catalog, after asking for a newer one if the last time was longer than maxAgeS ago
-    bool loadCatalog(qint64 maxAgeS);
+    // Reads the catalog, after asking for a newer one if the last time was longer than maxAgeS ago (nullopt: without
+    // asking, whenever that was)
+    bool loadCatalog(std::optional<qint64> maxAgeS);
     // The catalog's entry of a plugin somebody named; nullptr: said why, *code is the exit code
     const Entry *entry(const QString &id, int *code);
     // A command that changes plugins, asked with these names: 0 = go on, else its exit code (run as root, not a name; said)
@@ -128,10 +129,11 @@ private:
     int install(const QString &id, const QString &sourceDir, bool hint);
 };
 
-bool Runner::loadCatalog(qint64 maxAgeS)
+bool Runner::loadCatalog(std::optional<qint64> maxAgeS)
 {
     const CatalogStore store({ o.catalog, o.signers, o.keptCatalog });
-    const CatalogStore::Asked asked = store.refresh(maxAgeS, kAskMs);
+    CatalogStore::Asked asked{ CatalogStore::Refresh::Off };
+    if (maxAgeS) asked = store.refresh(*maxAgeS, kAskMs);
     QString why;
     const auto here = store.load(&why);
     if (!here) {
@@ -322,9 +324,9 @@ struct Row {
     bool behindHelper = false;            // a fan plugin in the user's folder while the fan helper has one, asked first
 };
 
-int Runner::list(bool json)
+int Runner::list(bool json, bool offline)
 {
-    if (!loadCatalog(kAskAgainS)) return 1;
+    if (!loadCatalog(offline ? std::nullopt : std::optional(kAskAgainS))) return 1;
     const QList<Installed> have = installed(o.pluginDir);
     const QList<HelperPlugin> helper = helperPlugins();
     QList<Row> rows;
@@ -639,10 +641,17 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
     const QString cmd = args.value(0);
     const QStringList rest = args.mid(1);
     auto usage = [&] {
-        err << i18n.tIn(options.lang, u"Usage: solwind plugin list | install <name> | install --source <folder> <name> | update [<name>...] | remove <name> | enable <name> | disable <name> | test <name> [off] | probe [--out <folder>] | check <file>"_s)
+        err << i18n.tIn(options.lang, u"Usage: solwind plugin list [--offline] | install <name> | install --source <folder> <name> | update [<name>...] | remove <name> | enable <name> | disable <name> | test <name> [off] | probe [--out <folder>] | check <file>"_s)
             << Qt::endl;
         return 2;
     };
+    // Only the list can be had without the server: said for the others, never taken for a name or dropped
+    QStringList listArgs = rest;
+    const bool offline = listArgs.removeOne(u"--offline"_s);
+    if (offline && cmd != u"list"_s) {
+        err << i18n.tIn(options.lang, u"--offline is only for solwind plugin list: installing and updating need to download"_s) << Qt::endl;
+        return 2;
+    }
     // (only reading /sys and the file: no catalog, nothing installed)
     Paths paths;
     paths.sysRoot = options.sysRoot;
@@ -656,8 +665,8 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
         Runner quiet(options, i18n, err, err);
         return quiet.fetchJson(rest[0], out);
     }
-    if (cmd == u"list"_s && rest.isEmpty()) return r.list(false);
-    if (cmd == u"list"_s && rest == QStringList{ u"--json"_s }) return r.list(true);
+    if (cmd == u"list"_s && listArgs.isEmpty()) return r.list(false, offline);
+    if (cmd == u"list"_s && listArgs == QStringList{ u"--json"_s }) return r.list(true, offline);
     if (cmd == u"install"_s && rest.size() == 1) return r.install(rest[0], QString());
     if (cmd == u"install"_s && rest.size() == 3 && rest[0] == u"--source"_s && !rest[1].isEmpty()) return r.install(rest[2], rest[1]);
     if (cmd == u"update"_s) return r.update(rest);

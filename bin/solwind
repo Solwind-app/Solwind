@@ -88,6 +88,8 @@ Kullanım: solwind [komut]
   lang [tr|en]       Arayüz dili; boşsa: şu anki dili göster
   plugins            Eklentiler: katalogdakiler, kurulu olanlar ve bu bilgisayara uyanlar. Son cevap bir
                      saatten eskiyse daha yeni katalog sorar; sadece imzalı olanı kullanır
+  plugin list [--offline]
+                     Aynı liste; --offline: sunucuya hiç sormadan, eldeki listeyle
   plugin install <ad>
                      Eklentiyi indir ve kur (ev klasörüne, sudo'suz); --source <klasör> <ad>: yerel kopyadan
   plugin update [ad] En yeni katalogu al, kurulu eklentileri ondaki hâline getir
@@ -150,6 +152,8 @@ Usage: solwind [command]
   lang [tr|en]       UI language; without one: show the current language
   plugins            Plugins: the catalog's, the installed ones and the ones that fit this computer. Asks for a
                      newer catalog if the last answer is older than an hour; only a signed one is used
+  plugin list [--offline]
+                     The same list; --offline: the one that is here, without ever asking the server
   plugin install <name>
                      Download and install a plugin (into your home folder, no sudo); --source <folder> <name>:
                      from a local copy

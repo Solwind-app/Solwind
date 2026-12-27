@@ -32,7 +32,8 @@ struct Options {
     QString sysRoot;                      // SOLWIND_SYS (tests)
     QString lang;                         // tr | en
 };
-// The command line: list | install [--source <dir>] <id> | update [<id>...] | remove <id> | enable <id> | disable <id>.
+// The command line: list [--offline] (never asks the server) | install [--source <dir>] <id> | update [<id>...] |
+// remove <id> | enable <id> | disable <id>.
 // Exit: 0 done, 1 failed,
 // 2 wrong usage.
 int run(const QStringList &args, const Options &options, const I18n &i18n, QTextStream &out, QTextStream &err);

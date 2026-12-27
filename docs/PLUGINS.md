@@ -246,8 +246,9 @@ there has the steps and what a review looks at. An untested plugin is welcome to
    with a key that isn't on GitHub, and pushed to the branch `catalog` of Solwind-plugins.
 3. Your Solwind asks for it: `solwind plugins` and the window's Plugins page when the last answer is older than an hour,
    `solwind plugin update` every time, `solwind plugin install` and `solwind helper install` also when they don't know the
-   name. solwindd itself never goes online. Then anyone installs the plugin by name: `solwind helper install <Brand>/<name>` for a fan
-   plugin, `solwind plugin install <Brand>/<name>` for the rest (NBFC's too).
+   name. `solwind plugin list --offline` never asks: it shows the list that is here. solwindd itself never goes online.
+   Then anyone installs the plugin by name: `solwind helper install <Brand>/<name>` for a fan plugin,
+   `solwind plugin install <Brand>/<name>` for the rest (NBFC's too).
 
 A fan plugin the fan helper has is root's, so an update isn't put in by itself: `solwind plugins` and `solwind plugin
 update` say when there is one, `solwind helper install <Brand>/<name>` installs it.

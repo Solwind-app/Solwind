@@ -109,6 +109,23 @@ class TstCatalogStore : public QObject
         return outText;
     }
 
+    // The same with a git that only notes that it ran (whatever goes online goes through git): did it?
+    bool asksTheServer(const QStringList &args, QString *outText = nullptr, int *code = nullptr, QString *said = nullptr) const
+    {
+        const QByteArray path = qgetenv("PATH");
+        const auto back = qScopeGuard([&] { qputenv("PATH", path); });
+        if (!QFileInfo::exists(root(u"bin/git"_s))) {
+            FakeWorld::writeAt(root(u"bin/git"_s), "#!/bin/sh\n: > '" + QFile::encodeName(root(u"git-ran"_s)) + "'\nexit 1\n");
+            QFile::setPermissions(root(u"bin/git"_s), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            QFile::link(QStandardPaths::findExecutable(u"ssh-keygen"_s), root(u"bin/ssh-keygen"_s));
+        }
+        QFile::remove(root(u"git-ran"_s));
+        qputenv("PATH", QFile::encodeName(root(u"bin"_s)));
+        const QString text = tool(args, code, said);
+        if (outText) *outText = text;
+        return QFileInfo::exists(root(u"git-ran"_s));
+    }
+
 private slots:
     void initTestCase()
     {
@@ -339,6 +356,85 @@ private slots:
         QVERIFY(QDir().rename(root(u"repo.git"_s), root(u"gone"_s)));
         QVERIFY(run({ u"list"_s }).contains(u"T/bundled"_s));
         QVERIFY2(said.contains(u"Couldn't get a newer plugin list"_s), qPrintable(said));
+    }
+    // `list --offline`, what a window asks before anyone agreed to going online: the list that is here, never the server
+    void listOffline()
+    {
+        const QStringList offline{ u"list"_s, u"--json"_s, u"--offline"_s };
+        const QString kept = root(u"home/catalog.signed"_s);
+        QString outText, said;
+        int code = -1;
+        auto first = [&] {
+            const QJsonObject j = QJsonDocument::fromJson(outText.toUtf8()).object();
+            return j.value(u"plugins"_s).toArray().at(0).toObject().value(u"id"_s).toString();
+        };
+        auto bytes = [&] { QFile f(kept); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+
+        // Nothing kept yet: the one that came with Solwind, and nothing is written
+        publish(4, "four");
+        QVERIFY(!asksTheServer(offline, &outText, &code, &said));
+        QCOMPARE(code, 0);
+        QCOMPARE(first(), u"T/bundled"_s);
+        QVERIFY2(said.isEmpty(), qPrintable(said));
+        QVERIFY(!QFileInfo::exists(root(u"home"_s)));
+        QVERIFY(asksTheServer({ u"list"_s, u"--json"_s }));        // (that git is the one a list asks with)
+
+        // A kept one, asked long ago, the server has a newer one: the kept one, and it still counts as asked long ago
+        QCOMPARE(ask().what, Refresh::New);
+        const QString online = tool({ u"list"_s, u"--json"_s });
+        publish(5, "five");
+        const QDateTime old = QDateTime::currentDateTime().addDays(-30);
+        {
+            QFile f(kept);
+            QVERIFY(f.open(QIODevice::ReadWrite) && f.setFileTime(old, QFileDevice::FileModificationTime));
+        }
+        const QDateTime before = QFileInfo(kept).lastModified();
+        QVERIFY(!asksTheServer(offline, &outText, &code, &said));
+        QCOMPARE(first(), u"T/four"_s);
+        QCOMPARE(outText, online);                                 // (the same answer as with the server)
+        QCOMPARE(QFileInfo(kept).lastModified(), before);
+        QVERIFY(!asksTheServer({ u"list"_s, u"--offline"_s }, &outText, &code, &said));
+        QVERIFY2(outText.contains(u"T/four  (fans)"_s) && said.isEmpty(), qPrintable(outText + said));
+        QVERIFY(!asksTheServer({ u"list"_s, u"--offline"_s, u"--json"_s }, &outText));
+        QCOMPARE(first(), u"T/four"_s);
+        QVERIFY(asksTheServer({ u"list"_s, u"--json"_s }));
+
+        // A newer Solwind came with a newer one than the kept one
+        FakeWorld::writeAt(root(u"bundled.json"_s), text(8, "bundled"));
+        QVERIFY(!asksTheServer(offline, &outText));
+        QCOMPARE(first(), u"T/bundled"_s);
+        FakeWorld::writeAt(root(u"bundled.json"_s), text(3, "bundled"));
+
+        // The kept one's signature doesn't fit (changed here, or its key taken back): not used, not touched
+        const QByteArray good = bytes();
+        QJsonObject o = QJsonDocument::fromJson(good).object();
+        o.insert(u"catalog.json"_s, QString::fromLatin1(text(9, "evil").toBase64()));
+        const QByteArray evil = QJsonDocument(o).toJson();
+        FakeWorld::writeAt(kept, evil);
+        QVERIFY(!asksTheServer(offline, &outText, &code));
+        QCOMPARE(code, 0);
+        QCOMPARE(first(), u"T/bundled"_s);
+        QCOMPARE(bytes(), evil);
+        FakeWorld::writeAt(kept, good);
+        QVERIFY(!asksTheServer(offline, &outText));
+        QCOMPARE(first(), u"T/four"_s);
+        signers({ u"next"_s });
+        QVERIFY(!asksTheServer(offline, &outText));
+        QCOMPARE(first(), u"T/bundled"_s);
+    }
+    // Only the list can be had without the server: the others say so and do nothing
+    void offlineOnlyForTheList()
+    {
+        publish(4, "four");
+        for (const QStringList &args : { QStringList{ u"install"_s, u"T/four"_s, u"--offline"_s }, { u"install"_s, u"--offline"_s, u"T/four"_s },
+                                         { u"update"_s, u"--offline"_s }, { u"fetch"_s, u"T/four"_s, u"--offline"_s },
+                                         { u"remove"_s, u"T/four"_s, u"--offline"_s } }) {
+            QString outText, said;
+            int code = -1;
+            QVERIFY(!asksTheServer(args, &outText, &code, &said));
+            QCOMPARE(code, 2);
+            QVERIFY2(outText.isEmpty() && said.startsWith(u"--offline is only for"_s), qPrintable(args.join(u' ') + u": "_s + said));
+        }
     }
     void changedInTheHomeFolder()
     {
