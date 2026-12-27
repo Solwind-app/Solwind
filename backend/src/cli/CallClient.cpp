@@ -100,8 +100,10 @@ int call(const QStringList &args)
     if (args.size() > 2) {
         const QString sig = args[2];
         const QStringList rest = args.mid(3);
-        if (sig.size() != rest.size()) { printErr(u"%1 arguments for the signature \"%2\""_s.arg(rest.size()).arg(sig)); return Usage; }
-        for (qsizetype i = 0; i < rest.size(); ++i) {
+        const bool list = sig == u"as"_s;
+        if (list) values << QVariant(rest);
+        else if (sig.size() != rest.size()) { printErr(u"%1 arguments for the signature \"%2\""_s.arg(rest.size()).arg(sig)); return Usage; }
+        for (qsizetype i = 0; !list && i < rest.size(); ++i) {
             QVariant v;
             if (!convert(QString(sig[i]), rest[i], &v)) { printErr(u"not a %1: %2"_s.arg(sig[i]).arg(rest[i])); return Usage; }
             values << v;

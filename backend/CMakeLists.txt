@@ -119,7 +119,6 @@ add_library(solwind_core STATIC
     src/core/WriteBlocked.cpp
     src/core/I18n.cpp
     src/core/JsonPlugin.cpp
-    src/core/CaelestiaScheme.cpp
     src/core/CoreHost.h
     src/core/KbdIo.cpp
     src/core/KeyboardColors.cpp

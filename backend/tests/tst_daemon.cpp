@@ -595,7 +595,7 @@ private slots:
                                                            | QFile::ReadOther | QFile::WriteOther | QFile::ExeOther));
         for (const QString &sub : { u"A"_s, u"B"_s }) {
             QDir().mkpath(root + u'/' + sub);
-            QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard.so"_s, root + u'/' + sub + u"/hp-wmi-keyboard.so"_s));
+            QVERIFY(QFile::copy(QStringLiteral(PLUGINS_DIR) + u"/MSI/msi-ec-keyboard.so"_s, root + u'/' + sub + u"/msi-ec-keyboard.so"_s));
         }
         // JSON plugins: one that is fine, one that says another id than its place, one with a typo, one others can change
         FakeWorld::writeAt(root + u"/Json/kbd.plugin.json"_s, R"({"solwind": 1, "id": "Json/kbd", "kind": "keyboard",
@@ -619,8 +619,8 @@ private slots:
         QCOMPARE(list[0].value(u"used"_s).toBool(), false);
         QCOMPARE(list[1].value(u"id"_s).toString(), u"Test/empty-fan"_s);       // (priority 1)
         QCOMPARE(list[1].value(u"used"_s).toBool(), false);
-        QCOMPARE(list[2].value(u"id"_s).toString(), u"HP/hp-wmi-keyboard"_s);
-        QCOMPARE(list[2].value(u"file"_s).toString(), root + u"/A/hp-wmi-keyboard.so"_s);
+        QCOMPARE(list[2].value(u"id"_s).toString(), u"MSI/msi-ec-keyboard"_s);
+        QCOMPARE(list[2].value(u"file"_s).toString(), root + u"/A/msi-ec-keyboard.so"_s);
         QCOMPARE(list[2].value(u"used"_s).toBool(), true);
         QMap<QString, QString> why;
         for (const QVariantMap &m : qvariant_cast<VariantMapList>(getProperty(path, service, u"PluginFailures"_s)))
@@ -630,7 +630,7 @@ private slots:
         QVERIFY(QStringLiteral(SOLWIND_SDK_ID).startsWith(QStringLiteral(SOLWIND_VERSION) + u'+'));
         QCOMPARE(why.value(u"Test/nokind.so"_s), u"no id or kind in its metadata"_s);
         QCOMPARE(why.value(u"Open/nbfc.so"_s), u"others can change its folder "_s + root + u"/Open"_s);
-        QCOMPARE(why.value(u"B/hp-wmi-keyboard.so"_s), u"HP/hp-wmi-keyboard is loaded already from another folder"_s);
+        QCOMPARE(why.value(u"B/msi-ec-keyboard.so"_s), u"MSI/msi-ec-keyboard is loaded already from another folder"_s);
         QCOMPARE(why.value(u"Shared/HP/hp-wmi-rgb-zones.so"_s), u"others can change its folder "_s + root + u"/Shared"_s);
         QCOMPARE(why.value(u"Links/zones.so"_s), u"a link (install the file itself)"_s);
         QCOMPARE(why.value(u"GW/zones.so"_s), u"others can change it"_s);

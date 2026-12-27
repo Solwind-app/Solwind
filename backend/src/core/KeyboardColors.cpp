@@ -25,15 +25,14 @@ QColor mix(const QColor &a, const QColor &b, double f)
 
 namespace kbdcolor {
 
-// Theme colours: the theme's primary colour first, then from secondary/tertiary and the theme's accent colours the
-// hues furthest from the ones already picked (count in total), so look-alikes come last. Grey/white (no hue, vivid()
-// makes it white) counts as far from every hue and the same as another white.
-QList<QColor> theme(const QColor &primary, const QColor &secondary, const QColor &tertiary,
-                    const QStringList &accents, int count)
+// The hues furthest from the ones already picked come next, so look-alikes come last. Grey/white (no hue, vivid() makes it
+// white) counts as far from every hue and the same as another white.
+QList<QColor> theme(const QStringList &colors, int count)
 {
-    QList<QColor> out{ vivid(primary) };
-    QList<QColor> pool{ vivid(secondary), vivid(tertiary) };
-    for (const QString &a : accents) pool << vivid(QColor::fromString(a));
+    QList<QColor> pool;
+    for (const QString &c : colors) pool << vivid(QColor::fromString(c));
+    if (pool.isEmpty()) return {};
+    QList<QColor> out{ pool.takeFirst() };
     auto grey = [](const QColor &c) { return c.hsvHueF() < 0 || c.hsvSaturationF() < 0.05; };
     auto dist = [&](const QColor &a, const QColor &b) -> double {
         if (grey(a) || grey(b)) return grey(a) && grey(b) ? 0 : 0.5;

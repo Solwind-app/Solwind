@@ -78,6 +78,10 @@
       <arg type="s" direction="out"/>
       <arg name="percent" type="i" direction="in"/>
     </method>
+    <method name="SetThemeColors">
+      <arg type="s" direction="out"/>
+      <arg name="colors" type="as" direction="in"/>
+    </method>
     <method name="SetThemeCount">
       <arg type="s" direction="out"/>
       <arg name="n" type="i" direction="in"/>

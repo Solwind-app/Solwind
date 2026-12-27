@@ -58,7 +58,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. "Tested" 
 
 | Laptop | Fans | Keyboard | Tested |
 |---|---|---|---|
-| HP Victus 16-r0xxx (board 8BBD) | `NBFC/nbfc`, or `HP/hp-wmi-fan` with a driver patched for this board ([the public ones don't know it yet](#hp-fans-without-nbfc)) | `HP/hp-wmi-keyboard` (or `HP/hp-wmi-keyboard-json`, nothing to build): color, brightness, effects | Tested |
+| HP Victus 16-r0xxx (board 8BBD) | `NBFC/nbfc`, or `HP/hp-wmi-fan` with a driver patched for this board ([the public ones don't know it yet](#hp-fans-without-nbfc)) | `HP/hp-wmi-keyboard`: color, brightness, effects | Tested |
 | Acer Aspire E5-573G | `NBFC/nbfc` with the `Acer Aspire E5-575G` config | | Tested |
 | Other laptops with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Driver only |
 | Other HP Victus / OMEN boards the [hp-wmi driver](#hp-fans-without-nbfc) controls fans on, single-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` | Driver only |
@@ -138,7 +138,7 @@ cd hp-wmi-fan-and-backlight-control
 make install-arch                 # other distros: make && sudo make install-dkms
 ```
 
-After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp-wmi-keyboard` (or its JSON form `HP/hp-wmi-keyboard-json`, which needs no build; not both), then run `solwind kbd allow` (or use **Grant permission** on the window's Keyboard page). It lets your user, and nobody else, set the light without root; `solwind kbd deny` takes that back.
+After a reboot, `ls /sys/class/leds | grep hp::` lists the light. Install `HP/hp-wmi-keyboard`, then run `solwind kbd allow` (or use **Grant permission** on the window's Keyboard page). It lets your user, and nobody else, set the light without root; `solwind kbd deny` takes that back.
 
 ### HP fans without NBFC
 
@@ -195,6 +195,10 @@ Install [OpenRGB](https://openrgb.org) and check that it sees the keyboard: `ope
 - OpenRGB's udev rules give your user wide hardware access.
 - Solwind sets one color on the whole keyboard.
 
+### Keyboard colors from your theme
+
+The light can follow your desktop's colors, whatever makes them: Caelestia, matugen, pywal or another one. It takes one command that runs when the theme changes: [docs/THEMES.md](docs/THEMES.md).
+
 ## Usage
 
 The service keeps controlling the fans until `solwind quit` stops it; then the fans go back to automatic.
@@ -245,7 +249,7 @@ solwind start
   - It never writes below a plugin's lowest speed, and runs the fans at 100% at 95 °C.
 - **The keyboard permission** is a udev rule for your user only. `solwind kbd deny` (or **Remove permission** in the window) undoes it.
 - **Passwords:** NBFC actions and `solwind helper` commands ask for your password every time. Solwind never sees it.
-- **Other projects' files:** Solwind never edits NBFC's config files or Caelestia's files.
+- **Other projects' files:** Solwind never edits NBFC's config files, and never reads or edits your desktop's.
 
 ## Reporting a problem
 

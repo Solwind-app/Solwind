@@ -51,7 +51,9 @@ struct KbdSettings {
     double speed = 0.5;            // 0..1
     double min = 0;                // lowest breathing level 0..1
     double max = 1;                // highest breathing level 0..1
-    int themeCount = 3;            // 3..6
+    static constexpr int maxTheme = 32;
+    QStringList theme;             // the desktop theme's colours as they were last given, "#rrggbb", the main one first
+    int themeCount = 3;            // 3..6 of them are used
     QString color;                 // "#rrggbb" or ""
 };
 

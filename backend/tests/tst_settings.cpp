@@ -192,7 +192,7 @@ private slots:
     void kbdValues()
     {
         QTemporaryDir tmp;
-        writeFile(tmp.path() + u"/settings.json"_s, "{\"kbd\": {\"effect\":\"cycle\",\"source\":\"theme\", \"colors\":[\"#AABBCC\",\"red\",\"#123\",\"#000001\",\"#000002\",\"#000003\",\"#000004\",\"#000005\",\"#000006\\n\"], \"speed\":2,\"min\":0.8,\"max\":0.3,\"themeCount\":4.5,\"color\":\"#b557ff\"}}");
+        writeFile(tmp.path() + u"/settings.json"_s, "{\"kbd\": {\"effect\":\"cycle\",\"source\":\"theme\", \"colors\":[\"#AABBCC\",\"red\",\"#123\",\"#000001\",\"#000002\",\"#000003\",\"#000004\",\"#000005\",\"#000006\\n\"], \"speed\":2,\"min\":0.8,\"max\":0.3,\"themeCount\":4.5,\"color\":\"#b557ff\",\"theme\":[\"#a0b0c0\",\"blue\",5,\"#102030\"]}}");
         Settings s(tmp.path());
         QVERIFY(s.load());
         const KbdSettings k = s.kbd();
@@ -205,6 +205,7 @@ private slots:
         QCOMPARE(k.max, 0.3);
         QCOMPARE(k.themeCount, 5);                            // Math.round(4.5)
         QCOMPARE(k.color, u"#b557ff"_s);
+        QCOMPARE(k.theme, (QStringList{ u"#a0b0c0"_s, u"#102030"_s }));
     }
 
     // ---------- saving and removing profiles ----------

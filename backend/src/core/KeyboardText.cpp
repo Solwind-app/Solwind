@@ -71,7 +71,8 @@ QString status(const KeyboardController &k, const I18n &i18n)
     if (!k.available()) return k.notes().contains(u"no-plugin"_s) ? note(k, u"no-plugin"_s, i18n) : i18n.t(u"No keyboard light found"_s);
     const QString src = k.source() == u"single"_s ? i18n.t(u"chosen color"_s)
                       : k.source() == u"multi"_s ? i18n.t(u"%1 colors"_s).arg(k.colors().size())
-                      : k.source() == u"theme"_s ? i18n.t(u"Caelestia theme, %1 colors"_s).arg(k.themeCount())
+                      : k.source() == u"theme"_s ? (k.themeColors().isEmpty() ? i18n.t(u"theme, no colors yet"_s)
+                                                                              : i18n.t(u"theme, %1 colors"_s).arg(k.themeColors().size()))
                                                : u"undefined"_s;   // (src[source] of an unknown source)
     const QString fx = !k.effectsAllowed() ? i18n.t(u"static"_s)
         : k.effect() == u"breathing"_s

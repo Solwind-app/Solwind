@@ -53,7 +53,7 @@ class KeyboardApi : public QObject, protected QDBusContext
     Q_PROPERTY(double MinLevel READ minLevel)
     Q_PROPERTY(double MaxLevel READ maxLevel)
     Q_PROPERTY(int ThemeCount READ themeCount)
-    Q_PROPERTY(QStringList ThemeColors READ themeColors)     // Caelestia's colours as the effect uses them
+    Q_PROPERTY(QStringList ThemeColors READ themeColors)     // the desktop theme's as an effect uses them; empty: none were given
     Q_PROPERTY(bool EffectActive READ effectActive)
     Q_PROPERTY(bool Paused READ paused)
     Q_PROPERTY(int CycleIndex READ cycleIndex)               // the colour the effect shows now (the UI highlights it)
@@ -119,7 +119,10 @@ public slots:
     Q_SCRIPTABLE QString SetEffect(const QString &name);     // static | breathing | cycle
     Q_SCRIPTABLE QString SetSource(const QString &name);     // single | multi | theme
     Q_SCRIPTABLE QString SetSpeed(int percent);              // 0..100 (clamped)
-    Q_SCRIPTABLE QString SetThemeCount(int n);               // 3..6 (clamped)
+    // (API 4) The desktop theme's colours, 1..32 "#rrggbb" or "rrggbb", the main one first: whoever has them gives them
+    // whenever they change. Kept; used while Source is "theme"
+    Q_SCRIPTABLE QString SetThemeColors(const QStringList &colors);
+    Q_SCRIPTABLE QString SetThemeCount(int n);               // 3..6 (clamped): how many of them an effect uses
     Q_SCRIPTABLE QString SetRange(int low, int high);        // breathing levels, percent
     Q_SCRIPTABLE void SetColors(const QStringList &colors);  // 1..6 colours "#rrggbb"
     // The same for a UI's colour wheel and sliders, without rounding to percent or 8 bits; no answer text

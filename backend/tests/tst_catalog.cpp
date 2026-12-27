@@ -318,8 +318,10 @@ private slots:
         I18n i18n;
         QString outText, errText;
         QTextStream out(&outText), err(&errText);
+        FakeWorld::writeAt(plugins + u"/Test/kbd.so"_s, "the C++ plugin it was before");
         QCOMPARE(run({ u"install"_s, u"--source"_s, src, u"Test/kbd"_s }, o, i18n, out, err), 0);
         QVERIFY2(QFileInfo::exists(plugins + u"/Test/kbd.plugin.json"_s), qPrintable(errText));
+        QVERIFY(!QFileInfo::exists(plugins + u"/Test/kbd.so"_s));     // (only one of them can be loaded)
         const QList<Installed> l = installed(plugins);
         QCOMPARE(l.size(), 1);
         QCOMPARE(l[0].id, u"Test/kbd"_s);

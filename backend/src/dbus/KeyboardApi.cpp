@@ -4,6 +4,7 @@
 #include "core/JsCompat.h"
 #include "core/KeyboardController.h"
 #include "core/KeyboardText.h"
+#include "core/Settings.h"
 #include "core/WriteBlocked.h"
 
 #include <QRegularExpression>
@@ -13,6 +14,12 @@ using namespace Qt::StringLiterals;
 namespace {
 const QString notRgb = u"This keyboard light is not RGB"_s;
 const QString noBrightness = u"This keyboard light has no brightness setting (color only)"_s;
+// "#rrggbb" of "#rrggbb" or "rrggbb" (a shell takes a bare # for a comment); "" if it is neither
+QString colorOf(const QString &hex)
+{
+    static const QRegularExpression re(u"\\A#?[0-9a-fA-F]{6}\\z"_s);
+    return !re.match(hex).hasMatch() ? QString() : hex.startsWith(u'#') ? hex : u'#' + hex;
+}
 QStringList hexes(const QList<QColor> &l)
 {
     QStringList out;
@@ -121,10 +128,10 @@ QString KeyboardApi::SetColor(const QString &hex)
 {
     if (changeRefused()) return QString();
     if (lacksLight(m_kbd.rgb(), notRgb)) return QString();
-    static const QRegularExpression re(u"\\A#?[0-9a-fA-F]{6}\\z"_s);
-    if (!re.match(hex).hasMatch()) return usage(m_i18n.t(u"The color must look like #rrggbb (e.g. #ff0000)"_s));
+    const QString color = colorOf(hex);
+    if (color.isEmpty()) return usage(m_i18n.t(u"The color must look like #rrggbb (e.g. #ff0000)"_s));
     if (lacksPermission()) return QString();
-    m_kbd.setColor(QColor::fromString(hex.startsWith(u'#') ? hex : u"#"_s + hex));
+    m_kbd.setColor(QColor::fromString(color));
     return m_i18n.t(u"Color: %1"_s).arg(Qml::hex(m_kbd.color()));
 }
 
@@ -144,8 +151,8 @@ QString KeyboardApi::SetSource(const QString &name)
     if (changeRefused()) return QString();
     if (!QStringList{ u"single"_s, u"multi"_s, u"theme"_s }.contains(name))
         return usage(m_i18n.t(u"Color source: single | multi | theme"_s));
-    if (name == u"theme"_s && !m_kbd.themeFound())
-        return failed(m_i18n.t(u"There is no Caelestia theme here to take the colors from: single | multi"_s));
+    if (name == u"theme"_s && m_kbd.themeColors().isEmpty())
+        return failed(m_i18n.t(u"There are no theme colors yet. Your desktop gives them with: solwind kbd theme <#rrggbb> ... (docs/THEMES.md)"_s));
     if (!m_kbd.setSource(name)) return failed(m_i18n.t(u"A color cycle needs several colors: multi | theme"_s));
     return m_i18n.t(u"Color source: %1"_s).arg(name);
 }
@@ -159,12 +166,25 @@ QString KeyboardApi::SetSpeed(int percent)
         .arg(Qml::number(js::round(m_kbd.speed() * 100)), m_i18n.num(m_kbd.period(), 1));
 }
 
+// Also without a light, or one that isn't RGB: a color system's hook runs whenever the theme changes, and the colours are
+// there when they are wanted
+QString KeyboardApi::SetThemeColors(const QStringList &colors)
+{
+    if (changeRefused()) return QString();
+    QStringList theme;
+    for (const QString &c : colors) theme << colorOf(c);
+    if (theme.isEmpty() || theme.size() > KbdSettings::maxTheme || theme.contains(QString()))
+        return usage(m_i18n.t(u"Theme colors: 1 to %1, like #rrggbb, the main one first"_s).arg(KbdSettings::maxTheme));
+    m_kbd.setTheme(theme);
+    return m_i18n.t(u"Theme colors: %1"_s).arg(hexes(m_kbd.themeColors()).join(u' '));
+}
+
 QString KeyboardApi::SetThemeCount(int n)
 {
     if (changeRefused()) return QString();
     if (lacksEffects()) return QString();
     m_kbd.setThemeCount(n);
-    return m_i18n.t(u"Caelestia colors: %1 (%2)"_s).arg(QString::number(m_kbd.themeCount()), hexes(m_kbd.themeColors()).join(u' '));
+    return m_i18n.t(u"Number of theme colors: %1 (%2)"_s).arg(QString::number(m_kbd.themeCount()), hexes(m_kbd.themeColors()).join(u' '));
 }
 
 QString KeyboardApi::SetRange(int low, int high)

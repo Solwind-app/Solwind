@@ -9,7 +9,7 @@ class KeyboardPlugin;
 class PluginHost;
 
 // A Solwind plugin file (SDK): a shared library solwindd loads at start from its plugin folders
-// (<solwindd's folder>/plugins and ~/.local/share/solwind/plugins, by brand: HP/hp-wmi-keyboard.so ...). Its class is a
+// (<solwindd's folder>/plugins and ~/.local/share/solwind/plugins, by brand: NBFC/nbfc.so ...). Its class is a
 // QObject implementing this interface:
 //
 //     class MyPlugin : public QObject, public SolwindPlugin {
@@ -19,7 +19,7 @@ class PluginHost;
 //     ...
 //
 // plugin.json (made by solwind_plugin() from the plugin's plugin.json.in, SDK's SolwindPlugin.cmake):
-//              { "id": "HP/hp-wmi-keyboard", "brand": "HP", "module": "<the kernel module / service it is for>",
+//              { "id": "HP/hp-wmi-rgb-zones", "brand": "HP", "module": "<the kernel module / service it is for>",
 //                "kind": "fan" | "keyboard", "version": "1.0.0", "priority": <lower = asked first>,
 //                "description": "<one line>", "sdk": "@SOLWIND_SDK_ID@" (solwindd loads only its own) }
 // The plugins are in the Solwind-plugins repository, one folder each (<Brand>/<name>); solwind-plugin builds them.

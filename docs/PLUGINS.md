@@ -262,19 +262,19 @@ your Solwind came with, if it had it. A package that shouldn't go online for thi
 A folder `<Brand>/<name>/` in Solwind-plugins, its own CMake project:
 
 ```
-HP/hp-wmi-keyboard/
-    CMakeLists.txt       solwind_plugin(HP/hp-wmi-keyboard SOURCES HpWmiKeyboard.h HpWmiKeyboard.cpp)
+HP/hp-wmi-rgb-zones/
+    CMakeLists.txt       solwind_plugin(HP/hp-wmi-rgb-zones SOURCES HpWmiRgbZones.h HpWmiRgbZones.cpp)
     plugin.json.in       { "id", "brand", "module", "kind", "version", "priority", "description", "sdk": "@SOLWIND_SDK_ID@" }
     Plugin.cpp           the class solwindd loads (QObject + SolwindPlugin, Q_PLUGIN_METADATA)
-    HpWmiKeyboard.h/.cpp the plugin itself
+    HpWmiRgbZones.h/.cpp the plugin itself
 ```
 
 The SDK comes with Solwind: headers in `<prefix>/include/solwind`, the CMake package `SolwindSdk` (gives
 `solwind_plugin()`), `libsolwind-sdk.so`.
 
 ```sh
-cmake -S HP/hp-wmi-keyboard -B build -DCMAKE_PREFIX_PATH=/usr/local && cmake --build build
-solwind plugin install --source . HP/hp-wmi-keyboard
+cmake -S HP/hp-wmi-rgb-zones -B build -DCMAKE_PREFIX_PATH=/usr/local && cmake --build build
+solwind plugin install --source . HP/hp-wmi-rgb-zones
 ```
 
 The interfaces (each header explains every function):
@@ -303,7 +303,7 @@ The rules:
 - **Don't throw.**
 - A comment at the top of the main file: what it writes and why that is safe.
 
-Start from `HP/hp-wmi-keyboard` (~20 lines) and `NBFC/nbfc`.
+Start from `HP/hp-wmi-rgb-zones` (a light with its own file format, ~30 lines) and `NBFC/nbfc`.
 
 ## Where plugins are loaded from
 

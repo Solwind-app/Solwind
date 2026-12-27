@@ -184,7 +184,8 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `MaxBrightness`, `Brightness` | i | In the light's own steps (`SetBrightnessRaw`) |
 | `Color`, `ColorF` | s, ad | The chosen color: `#RRGGBB`, and unrounded r, g, b (0–1) |
 | `Effect`, `Source` | s | `static` / `breathing` / `cycle`; `single` / `multi` / `theme` |
-| `Colors`, `ThemeColors`, `ThemeCount` | as, as, i | The color list; the Caelestia colors the effect uses; their number (3–6) |
+| `Colors` | as | The color list of `Source` `multi` |
+| `ThemeColors`, `ThemeCount` | as, i | The desktop theme's colors as an effect shows them (empty: nobody gave any yet); how many of them it takes (3–6) |
 | `Speed`, `Period`, `MinLevel`, `MaxLevel` | d | 0–1; seconds per breath or color; breathing levels 0–1 |
 | `EffectActive`, `Paused`, `CycleIndex` | b, b, i | |
 | `KindText`, `SupportText`, `NoPermissionText`, `NoteTexts` | s, s, s, as | Texts for a UI |
@@ -194,7 +195,8 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `SetColor` | s → s | `#rrggbb`. The light shows it while `Effect` is `static`, and as the breath's color while `Source` is `single`; with `multi` or `theme` it is kept for later. A light that is off turns on |
 | `SetBrightness`, `SetSpeed` | i → s | Percent |
 | `SetRange` | i low, i high → s | Percent |
-| `SetEffect`, `SetSource` | s → s | `theme` takes the colors of a [Caelestia](https://github.com/caelestia-dots) theme: refused where there is none (Solwind 1.3.0) |
+| `SetEffect`, `SetSource` | s → s | `theme` uses the colors `SetThemeColors` gave: refused (`solwind.Error.Failed`) before there are any |
+| `SetThemeColors` | as → s | (API 4) Your desktop theme's colors, 1–32 `#rrggbb` or `rrggbb`, the main one first. Whoever has them (a window, a color system's hook: [THEMES.md](THEMES.md)) calls it when solwindd appears and whenever they change. Kept over a restart; it doesn't change `Source`, and works without a light too |
 | `SetThemeCount` | i → s | 3–6 |
 | `SetColors` | as | 1–6 colors `#rrggbb` |
 | `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` | ddd, d, d, dd | The same for a UI's controls: unrounded, no answer text, refused as the others (API 2 took them also where the light can't show them) |
@@ -234,4 +236,5 @@ Dragging a colour wheel or a slider needs no throttling: solwindd writes the lig
 |---|---|---|
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
 | 2 | 1.1.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id`, `follows` and `linked` in `Fans`, and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
-| 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Fans.WriteBlocked` `starting`; `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when the light can't show them or there is none (they were taken, and saved, before). Since Solwind 1.3.0 `SetSource` `theme` is refused where there is no Caelestia theme (it took colors nobody chose) |
+| 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Fans.WriteBlocked` `starting`; `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when the light can't show them or there is none (they were taken, and saved, before) |
+| 4 | 1.3.0 | `Keyboard.SetThemeColors`. solwindd doesn't read Caelestia's scheme file any more: `ThemeColors` is empty and `SetSource` `theme` is refused until somebody gives colors (before, they were Caelestia's, or its default ones on every other desktop) |

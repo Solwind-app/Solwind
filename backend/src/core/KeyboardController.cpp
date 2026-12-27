@@ -19,8 +19,7 @@
 using namespace Qt::StringLiterals;
 
 KeyboardController::KeyboardController(const Paths &paths, Settings &settings, const I18n &i18n, bool control, QObject *parent)
-    : QObject(parent), m_paths(paths), m_settings(settings), m_i18n(i18n), m_control(control),
-      m_scheme(paths.caelestiaScheme())
+    : QObject(parent), m_paths(paths), m_settings(settings), m_i18n(i18n), m_control(control)
 {
     now = [] { return QDateTime::currentMSecsSinceEpoch(); };
     m_io = new KbdIo(paths);
@@ -67,7 +66,6 @@ KeyboardController::KeyboardController(const Paths &paths, Settings &settings, c
     m_wakeVerify.setSingleShot(true);
     m_wakeVerify.setInterval(3000);
     connect(&m_wakeVerify, &QTimer::timeout, this, &KeyboardController::verifyWake);
-    connect(&m_scheme, &CaelestiaScheme::changed, this, &KeyboardController::changed);
 }
 
 KeyboardController::~KeyboardController()
@@ -163,6 +161,7 @@ void KeyboardController::loadSaved()
     m_source = k.effect == u"cycle"_s && k.source == u"single"_s ? u"multi"_s : k.source;
     m_colors = k.colors;
     m_speed = k.speed;
+    m_theme = k.theme;
     m_themeCount = k.themeCount;
     m_minLevel = k.min;
     m_maxLevel = k.max;
@@ -369,6 +368,14 @@ void KeyboardController::restoreSavedEffect()
     updateTimers();
 }
 
+void KeyboardController::setTheme(const QStringList &colors)
+{
+    if (colors == m_theme) return;
+    m_theme = colors;
+    m_settings.setKbd({ { u"theme"_s, QJsonArray::fromStringList(colors) } });
+    emit changed();                                       // (a running effect takes them with its next frame)
+}
+
 void KeyboardController::setThemeCount(double n)
 {
     m_themeCount = int(js::max(3, js::min(6, js::round(n))));
@@ -415,7 +422,7 @@ void KeyboardController::flushSaves()
 
 QList<QColor> KeyboardController::themeColors() const
 {
-    return kbdcolor::theme(m_scheme.primary(), m_scheme.secondary(), m_scheme.tertiary(), m_scheme.accents(), m_themeCount);
+    return kbdcolor::theme(m_theme, m_themeCount);
 }
 
 QList<QColor> KeyboardController::cycle() const
@@ -425,7 +432,8 @@ QList<QColor> KeyboardController::cycle() const
         for (const QString &x : m_colors) l << Qml::lighter(QColor::fromString(x), 1);
         return l;
     }
-    if (m_source == u"theme"_s) return themeColors();
+    // (no colours of a theme yet, settings of an older Solwind: the chosen colour)
+    if (m_source == u"theme"_s && !m_theme.isEmpty()) return themeColors();
     return { m_color };
 }
 

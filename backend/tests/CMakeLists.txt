@@ -59,13 +59,16 @@ target_compile_definitions(tst_qml PRIVATE SOLWINDD_PATH="$<TARGET_FILE:solwindd
 add_dependencies(tst_qml solwindd solwindqml)
 add_test(NAME qml COMMAND ${DBUS_RUN_SESSION} -- env SOLWIND_TEST_PRIVATE_BUS=1 $<TARGET_FILE:tst_qml>)
 
-set(_needed NBFC-nbfc MSI-msi-fan MSI-msi-ec-keyboard OpenRGB-openrgb HP-hp-wmi-keyboard HP-hp-wmi-keyboard-zones HP-hp-wmi-rgb-zones)
+set(_needed NBFC-nbfc MSI-msi-fan MSI-msi-ec-keyboard OpenRGB-openrgb HP-hp-wmi-keyboard-zones HP-hp-wmi-rgb-zones)
 foreach(t IN LISTS _needed)
     if(NOT TARGET ${t})
         message(STATUS "Tests of the plugins and of solwindd with them skipped: no ${t} (-DSOLWIND_PLUGINS_DIR=<a checkout of Solwind-plugins>)")
         return()
     endif()
 endforeach()
+# (the HP single light's is a JSON file: next to the built ones, where the tests' solwindd looks)
+configure_file("${SOLWIND_PLUGINS_DIR}/HP/hp-wmi-keyboard/hp-wmi-keyboard.plugin.json"
+               "${CMAKE_BINARY_DIR}/plugins/HP/hp-wmi-keyboard.plugin.json" COPYONLY)
 foreach(t parse monitor nbfcplugin msifan openrgb keyboard)
     solwind_test(tst_${t})
     add_test(NAME ${t} COMMAND tst_${t})

@@ -77,10 +77,13 @@ Kullanım: solwind [komut]
   kbd color <#hex>   Klavye rengi (ör. kbd color "#ff0000")
   kbd brightness <%> Klavye parlaklığı 0-100
   kbd effect <ad>    Klavye efekti: static (sabit) | breathing (nefes) | cycle (renk geçişi)
-  kbd source <ad>    Efekt renkleri: single (seçilen) | multi (liste) | theme (Caelestia)
+  kbd source <ad>    Efekt renkleri: single (seçilen) | multi (liste) | theme (masaüstü teması)
+  kbd theme <#hex>...
+                     Masaüstü temasının renkleri, ana renk başta: tema değişince renk sistemin çalıştırır
+                     (matugen, pywal ...: docs/THEMES.md)
   kbd speed <%>      Efekt hızı 0-100
   kbd range <% %>    Nefesin en düşük ve en yüksek seviyesi (ör. kbd range 10 90)
-  kbd themecount <n> Caelestia kaynağında renk sayısı (3-6)
+  kbd themecount <n> Tema kaynağında renk sayısı (3-6)
   kbd allow | deny   Klavye ışığını yazma izni: kullanıcına ver / geri al (udev kuralı; yönetici şifresi ister)
   lang [tr|en]       Arayüz dili; boşsa: şu anki dili göster
   plugins            Eklentiler: katalogdakiler, kurulu olanlar ve bu bilgisayara uyanlar. Son cevap bir
@@ -135,10 +138,13 @@ Usage: solwind [command]
   kbd color <#hex>   Keyboard color (e.g. kbd color "#ff0000")
   kbd brightness <%> Keyboard brightness 0-100
   kbd effect <name>  Keyboard effect: static | breathing | cycle (color cycle)
-  kbd source <name>  Effect colors: single (chosen) | multi (list) | theme (Caelestia)
+  kbd source <name>  Effect colors: single (chosen) | multi (list) | theme (your desktop's)
+  kbd theme <#hex>...
+                     Your desktop theme's colors, the main one first: your color system runs this when the
+                     theme changes (matugen, pywal ...: docs/THEMES.md)
   kbd speed <%>      Effect speed 0-100
   kbd range <% %>    Lowest and highest breathing level (e.g. kbd range 10 90)
-  kbd themecount <n> Number of colors with the Caelestia source (3-6)
+  kbd themecount <n> Number of colors with the theme source (3-6)
   kbd allow | deny   Permission to write the keyboard light: give it to your user / take it back (a udev rule; asks
                      for the admin password)
   lang [tr|en]       UI language; without one: show the current language
@@ -405,6 +411,7 @@ case "${1:-}" in
             color) [ $# -ge 3 ] || usage_error "Usage: solwind kbd color <#rrggbb>" "Kullanım: solwind kbd color <#rrggbb>" ;;
             effect) [ $# -ge 3 ] || usage_error "Usage: solwind kbd effect <static|breathing|cycle>" "Kullanım: solwind kbd effect <static|breathing|cycle>" ;;
             source) [ $# -ge 3 ] || usage_error "Usage: solwind kbd source <single|multi|theme>" "Kullanım: solwind kbd source <single|multi|theme>" ;;
+            theme) [ $# -ge 3 ] || usage_error "Usage: solwind kbd theme <#rrggbb> ... (the main color first)" "Kullanım: solwind kbd theme <#rrggbb> ... (ana renk başta)" ;;
             brightness|speed|themecount)
                 [ $# -ge 3 ] && is_int "$3" || usage_error "Usage: solwind kbd $2 <number>" "Kullanım: solwind kbd $2 <sayı>" ;;
             range)
@@ -420,6 +427,7 @@ case "${1:-}" in
             effect) dcall keyboard SetEffect s "$3" ;;
             themecount) dcall keyboard SetThemeCount i "$3" ;;
             source) dcall keyboard SetSource s "$3" ;;
+            theme) shift 2; dcall keyboard SetThemeColors as "$@" ;;
             range) dcall keyboard SetRange ii "$3" "$4" ;;
             speed) dcall keyboard SetSpeed i "$3" ;;
             allow|deny) kbd_permission "$2" ;;

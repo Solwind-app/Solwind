@@ -2,12 +2,12 @@
 // brightness; turning a dark light on; the brightness read again after Fn; no permission), effects only where tested,
 // a write error stopping the effect and the recovery after it, the fix after waking up, quitting, a read-only
 // controller, the permission actions (never run: the fake pkexec only logs), one read at a time, the theme's colours
-// following Caelestia's scheme, a light no plugin takes.
-#include "HpWmiKeyboard.h"
+// given from outside, a light no plugin takes.
 #include "HpWmiKeyboardZones.h"
 #include "HpWmiRgbZones.h"
 #include "TestEnv.h"
 #include "core/I18n.h"
+#include "core/JsonPlugin.h"
 #include "core/KeyboardController.h"
 #include "core/KeyboardText.h"
 #include "core/Settings.h"
@@ -55,7 +55,7 @@ class TstKeyboard : public QObject
 {
     Q_OBJECT
 
-    const HpWmiKeyboard hpSingle;
+    std::unique_ptr<JsonPlugin> hpSingle;                       // HP/hp-wmi-keyboard, the file people install
     const HpWmiKeyboardZones hpZones;
     const HpWmiRgbZones hpRgbZones;
     const WriteOnlyColour writeOnly;
@@ -105,10 +105,9 @@ class TstKeyboard : public QObject
         Paths p;
         p.sysRoot = w->sysRoot();
         p.udevRoot = w->cct() + u"/udev"_s;
-        p.home = w->cct() + u"/home"_s;
         p.appDir = QStringLiteral(SOLWIND_SOURCE_APP_DIR);
         k = std::make_unique<KeyboardController>(p, *settings, i18n, control);
-        k->setPlugins({ &hpZones, &hpRgbZones, &hpSingle, &writeOnly });   // (their priorities' order)
+        k->setPlugins({ &hpZones, &hpRgbZones, hpSingle->keyboardPlugins().value(0), &writeOnly });   // (their priorities' order)
         k->start();
         QTRY_VERIFY(k->ready());
     }
@@ -158,7 +157,6 @@ private slots:
         Paths p;
         p.sysRoot = world.sysRoot() + u"/empty"_s;
         p.udevRoot = world.cct() + u"/udev"_s;
-        p.home = world.cct() + u"/home"_s;
         KeyboardController c(p, set, in, true);
         c.setPlugins({ &late });
         c.start();
@@ -169,6 +167,14 @@ private slots:
         const auto written = [&] { const std::lock_guard l(late.lock); return late.written; };
         QTRY_VERIFY(!written().isEmpty());
         QCOMPARE(written().value(0), u"late:0/multi_intensity=16 32 48"_s);
+    }
+    void initTestCase()
+    {
+        QString why;
+        const auto text = JsonPluginFile::read(QStringLiteral(PLUGINS_DIR) + u"/HP/hp-wmi-keyboard.plugin.json"_s, &why);
+        QVERIFY2(text, qPrintable(why));
+        hpSingle = JsonPlugin::parse(*text, u"HP/hp-wmi-keyboard"_s, &why);
+        QVERIFY2(hpSingle, qPrintable(why));
     }
     void init()
     {
@@ -597,19 +603,31 @@ private slots:
         QTRY_COMPARE(order.size(), 3);
         QCOMPARE(order, (QStringList{ u"a"_s, u"b"_s, u"c"_s }));
     }
-    void themeFollowsCaelestia()
+    // The desktop theme's colours come from outside, are kept, and a running effect takes them with its next frame
+    void themeColoursAreGiven()
     {
         light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
-        const QString scheme = w->cct() + u"/home/.local/state/caelestia/scheme.json"_s;
-        FakeWorld::writeAt(scheme, "{\"colours\": {\"primary\": \"ff0000\", \"secondary\": \"00ff00\", \"tertiary\": \"0000ff\"}}");
+        saved("{\"effect\": \"breathing\", \"source\": \"theme\", \"color\": \"#123456\"}");
         make();
-        QCOMPARE(Qml::hex(k->themeColors().value(0)), u"#FF0000"_s);
+        QVERIFY(k->themeColors().isEmpty());
+        QCOMPARE(Qml::hex(k->cycle().value(0)), u"#123456"_s);    // (none yet: the chosen colour, never one nobody chose)
+        QVERIFY(kbdtext::status(*k, i18n).contains(u"breathing (theme, no colors yet"_s));
         QSignalSpy changed(k.get(), &KeyboardController::changed);
-        FakeWorld::writeAt(scheme + u".new"_s, "{\"colours\": {\"primary\": \"00ffff\", \"secondary\": \"00ff00\", \"tertiary\": \"0000ff\"}}");
-        QFile::remove(scheme);
-        QFile::rename(scheme + u".new"_s, scheme);              // replaced, as an atomic write does
-        QTRY_COMPARE(Qml::hex(k->themeColors().value(0)), u"#00FFFF"_s);
-        QVERIFY(changed.count() >= 1);
+        const QStringList theme{ u"#800000"_s, u"#ff2000"_s, u"#00ff00"_s, u"#0000ff"_s };
+        k->setTheme(theme);
+        QCOMPARE(changed.count(), 1);
+        // The main one first and vivid, then the hues that differ most: the other red comes last
+        QCOMPARE(k->themeColors().size(), 3);
+        QCOMPARE(Qml::hex(k->cycle().value(0)), u"#FF0000"_s);
+        QCOMPARE(Qml::hex(k->cycle().value(1)), u"#00FF00"_s);
+        QCOMPARE(Qml::hex(k->cycle().value(2)), u"#0000FF"_s);
+        k->setThemeCount(6);
+        QCOMPARE(k->themeColors().size(), 4);                     // (no more than it has)
+        QVERIFY(kbdtext::status(*k, i18n).contains(u"breathing (theme, 4 colors"_s));
+        changed.clear();
+        k->setTheme(theme);
+        QCOMPARE(changed.count(), 0);                             // the same again: nothing to write or tell
+        QCOMPARE(settings->kbd().theme, theme);
     }
 };
 

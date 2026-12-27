@@ -1,6 +1,5 @@
 #pragma once
 
-#include "CaelestiaScheme.h"
 #include "Cmd.h"
 #include "KbdIo.h"
 #include "KeyboardParse.h"
@@ -81,8 +80,7 @@ public:
     double minLevel() const { return m_minLevel; }
     double maxLevel() const { return m_maxLevel; }
     bool lostEffect() const { return m_lostEffect; }
-    bool themeFound() const { return m_scheme.found(); }   // there is a Caelestia theme to take colours from
-    QList<QColor> themeColors() const;
+    QList<QColor> themeColors() const;                    // the theme's as an effect uses them; none given yet: empty
     QList<QColor> cycle() const;                          // the colours the effect goes through
 
     // ---------- actions ----------
@@ -91,6 +89,9 @@ public:
     void setColor(const QColor &c);                       // (also "#rrggbb" through QColor::fromString)
     void setEffect(const QString &e);
     bool setSource(const QString &s);
+    // The desktop theme's colours ("#rrggbb", the main one first), from whoever has them; kept for the next start.
+    // Solwind knows no desktop: a window or the color system's own hook gives them (docs/THEMES.md)
+    void setTheme(const QStringList &colors);
     void setThemeCount(double n);
     void setColors(const QStringList &list);
     void setSpeed(double v);
@@ -146,7 +147,6 @@ private:
     Settings &m_settings;
     const I18n &m_i18n;
     const bool m_control;
-    CaelestiaScheme m_scheme;
 
     QThread m_ioThread;
     KbdIo *m_io = nullptr;
@@ -170,6 +170,7 @@ private:
     // effect settings
     QString m_effect = QStringLiteral("static"), m_source = QStringLiteral("single");
     QStringList m_colors{ QStringLiteral("#ff0000"), QStringLiteral("#00ff00"), QStringLiteral("#0040ff") };
+    QStringList m_theme;
     double m_speed = 0.5, m_minLevel = 0, m_maxLevel = 1;
     bool m_paused = false;
     int m_cycleIndex = 0, m_themeCount = 3;

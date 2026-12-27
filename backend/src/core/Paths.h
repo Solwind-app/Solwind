@@ -12,7 +12,6 @@ struct Paths {
     // The app's own files the keyboard permission uses (dist/90-solwind.rules, scripts/kbd-rule-check.sh):
     // SOLWIND_APP_DIR, else the folder they were installed to or built from
     QString appDir;
-    QString home;          // $HOME: Caelestia's colour scheme is ~/.local/state/caelestia/scheme.json
 
     static Paths fromEnvironment();
     // sys("/class/leds") -> /sys/class/leds, or <root>/sys/class/leds
@@ -21,7 +20,6 @@ struct Paths {
     QString nbfc(const QString &path) const { return nbfcRoot + path; }
     // udev("/etc/udev/rules.d/90-solwind.rules"): a udev rule file, under udevRoot in tests
     QString udev(const QString &path) const { return udevRoot + path; }
-    QString caelestiaScheme() const { return home + QStringLiteral("/.local/state/caelestia/scheme.json"); }
     // The folders NBFC 0.4.1 loads configs from, in its order (src/nbfc.h: the mutable /var/lib one, then DATADIR
     // for /usr and /usr/local builds)
     QStringList nbfcConfigDirs() const

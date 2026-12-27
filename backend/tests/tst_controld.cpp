@@ -532,17 +532,41 @@ private slots:
         QCOMPARE(kprop(u"BrightnessPercent"_s).toInt(), 50);     // (what SetBrightness takes; Brightness is in the light's steps)
         QCOMPARE(kcall(u"SetEffect"_s, { u"x"_s }).errorMessage(), u"Effect: static | breathing | cycle"_s);
         QCOMPARE(kcall(u"SetSource"_s, { u"single"_s }).arguments().value(0).toString(), u"Color source: single"_s);
-        // The theme's colours are Caelestia's: without one there would be colours nobody chose
+        // The theme's colours are given by whoever has them; before that there would be colours nobody chose
+        QCOMPARE(kprop(u"ThemeColors"_s).toStringList(), QStringList());
         r = kcall(u"SetSource"_s, { u"theme"_s });
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
-        QVERIFY2(r.errorMessage().contains(u"Caelestia"_s), qPrintable(r.errorMessage()));
+        QVERIFY2(r.errorMessage().contains(u"solwind kbd theme"_s), qPrintable(r.errorMessage()));
         QCOMPARE(kprop(u"Source"_s).toString(), u"single"_s);
-        FakeWorld::writeAt(w->cct() + u"/home/.local/state/caelestia/scheme.json"_s, "{\"colours\": {\"primary\": \"ff0000\"}}");
-        p->kill();                                             // (read when it starts: the folder wasn't there to be watched)
+        for (const QStringList &bad : { QStringList(), QStringList{ u"red"_s }, QStringList{ u"#ff0000"_s, u"#ff00"_s } })
+            QCOMPARE(kcall(u"SetThemeColors"_s, { bad }).errorName(), u"solwind.Error.Usage"_s);
+        r = kcall(u"SetThemeColors"_s, { QStringList{ u"#ff0000"_s, u"00ff00"_s, u"#0000ff"_s, u"#ff1000"_s } });   // (with or without #)
+        QCOMPARE(r.arguments().value(0).toString(), u"Theme colors: #FF0000 #00FF00 #0000FF"_s);
+        QCOMPARE(kprop(u"ThemeColors"_s).toStringList(), (QStringList{ u"#FF0000"_s, u"#00FF00"_s, u"#0000FF"_s }));
+        QCOMPARE(kprop(u"Source"_s).toString(), u"single"_s);     // (giving colours chooses nothing)
+        QTest::qWait(700);                                     // (saved half a second later)
+        p->kill();                                             // they are kept: a theme changes rarely
         QVERIFY(p->waitForFinished(5000));
         startAndWait(p);
         QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        QCOMPARE(kprop(u"ThemeColors"_s).toStringList().value(0), u"#FF0000"_s);
         QCOMPARE(kcall(u"SetSource"_s, { u"theme"_s }).arguments().value(0).toString(), u"Color source: theme"_s);
+        // The same from a terminal (solwindd --call): one argument per letter of the signature, or one list
+        auto terminal = [&](const QStringList &args, int *code = nullptr) {
+            QProcess c;
+            QProcessEnvironment env = w->env();
+            env.insert(u"XDG_RUNTIME_DIR"_s, runtime);
+            c.setProcessEnvironment(env);
+            c.start(QStringLiteral(SOLWINDD_PATH), QStringList{ u"--call"_s, u"keyboard"_s } + args);
+            c.waitForFinished(10000);
+            if (code) *code = c.exitCode();
+            return QString::fromUtf8(c.readAllStandardOutput()).trimmed();
+        };
+        QCOMPARE(terminal({ u"SetRange"_s, u"ii"_s, u"10"_s, u"90"_s }), u"Breathing range: 10% – 90%"_s);
+        QCOMPARE(terminal({ u"SetThemeColors"_s, u"as"_s, u"#00ff00"_s, u"ff0000"_s }), u"Theme colors: #00FF00 #FF0000"_s);
+        int code = 0;
+        terminal({ u"SetRange"_s, u"ii"_s, u"10"_s }, &code);
+        QCOMPARE(code, 2);
         QCOMPARE(kcall(u"SetSource"_s, { u"single"_s }).type(), QDBusMessage::ReplyMessage);
         QCOMPARE(kcall(u"SetEffect"_s, { u"breathing"_s }).arguments().value(0).toString(), u"Effect: breathing"_s);
         QTRY_VERIFY(kprop(u"EffectActive"_s).toBool());

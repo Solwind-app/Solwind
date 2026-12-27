@@ -356,6 +356,9 @@ KbdSettings Settings::kbd() const
         for (const QJsonValue &c : colors.toArray())
             if (isHexColor(c) && r.colors.size() < 6) r.colors << c.toString();
     if (r.colors.isEmpty()) r.colors = { u"#ff0000"_s, u"#00ff00"_s, u"#0040ff"_s };
+    if (const QJsonValue theme = k.value(u"theme"_s); theme.isArray())
+        for (const QJsonValue &c : theme.toArray())
+            if (isHexColor(c) && r.theme.size() < KbdSettings::maxTheme) r.theme << c.toString();
     const double sp = js::num(k.value(u"speed"_s), 0, 1);
     double lo = js::num(k.value(u"min"_s), 0, 1), hi = js::num(k.value(u"max"_s), 0, 1);
     if (!std::isfinite(lo)) lo = 0;

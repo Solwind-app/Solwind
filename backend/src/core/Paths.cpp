@@ -14,6 +14,5 @@ Paths Paths::fromEnvironment()
     p.udevRoot = qEnvironmentVariable("SOLWIND_UDEV_ROOT");
     const QString app = qEnvironmentVariable("SOLWIND_APP_DIR");
     p.appDir = app.isEmpty() ? QStringLiteral(SOLWIND_SOURCE_APP_DIR) : app;
-    p.home = qEnvironmentVariable("HOME");
     return p;
 }

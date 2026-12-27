@@ -224,6 +224,7 @@ them to Auto and told the user; there is nothing to do.
 | colour | `Color`; `SetColor("#rrggbb")`, or `SetColorF(r, g, b)` (0–1) for a colour wheel. While `Effect` is `cycle`, or `Source` isn't `single`, the light doesn't show it (it is kept): offer `SetEffect("static")` next to it |
 | brightness | `BrightnessPercent`; `SetBrightness(percent)` |
 | effects | `Effect`, `Speed`, `Source`, `Colors`; `SetEffect("static" / "breathing" / "cycle")`, `SetSpeed`, `SetSource`, `SetColors` |
+| colors of the desktop's theme | give them with `SetThemeColors` when they change ([THEMES.md](THEMES.md)); `SetSource("theme")` uses them, `ThemeColors` shows them |
 | allow it (`no-permission`) | the action `GrantPermission`; `PermBusy` while the password is asked, `Error` if it failed |
 
 ### Settings and plugins
