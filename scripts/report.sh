@@ -7,7 +7,7 @@
 # Read only: nothing on the system is changed, nothing is sent anywhere. You read the file and decide what to share.
 # Privacy: no serial numbers, MAC/IP addresses or passwords are collected; your home folder, user name and computer
 # name are replaced with ~, <user> and <host> at the end.
-# Usage: report.sh [app folder]   (solwind report / the app's "Create report" button call it)
+# Usage: report.sh [Solwind's folder]   (solwind report calls it)
 set +e
 self=$(readlink -f "$0")
 app=${1:-${self%/scripts/report.sh}}
@@ -18,13 +18,8 @@ rtdir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 # The fan helper (solwind-helper, root): its plugins and its config
 hetc=/etc/solwind
 
-# Message language, same rules as bin/solwind (SOLWIND_LANG > app setting > system locale)
-lang=${SOLWIND_LANG:-}
-if [ -z "$lang" ]; then
-    grep -q '"lang": *"tr"' "$cfg" 2>/dev/null && lang=tr
-    grep -q '"lang": *"en"' "$cfg" 2>/dev/null && lang=en
-fi
-[ -n "$lang" ] || case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in tr*) lang=tr ;; *) lang=en ;; esac
+# Message language (solwind report gives it)
+lang=${SOLWIND_LANG:-en}
 t() { if [ "$lang" = tr ]; then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
@@ -272,7 +267,7 @@ section "Settings ($cfg)"
 
 section "Services"
 if have systemctl; then
-    for u in solwind.service solwind-tray.service solwind-dev.service; do
+    for u in solwind.service solwind-dev.service; do
         s=$(systemctl --user show -p LoadState,ActiveState,SubState,Result,NRestarts,ExecMainStatus,ActiveEnterTimestamp,UnitFileState "$u" 2>/dev/null | tr '\n' ' ')
         case "$s" in *LoadState=not-found*|"") continue ;; esac
         printf '%s: %s\n' "$u" "$s"
@@ -285,31 +280,22 @@ if have systemctl; then
     have journalctl && run "The fan helper's log since this boot (last 40 lines)" \
         journalctl -b -u solwind-helper.service -n 40 --no-pager -o short-monotonic
     have journalctl && run "solwindd's log since this boot (last 80 lines)" \
-        journalctl --user -b -u solwind.service -u solwind-dev.service -u solwind-tray.service -n 80 --no-pager -o short-monotonic
+        journalctl --user -b -u solwind.service -u solwind-dev.service -n 80 --no-pager -o short-monotonic
 fi
 
+# The window is a program of its own: it tells its part itself (SOLWIND_SELF: the one that asked for this report)
 section "Window app"
-have qs && printf 'Quickshell: %s\n' "$(qs --version 2>&1 | head -1)"
-have pacman && printf 'Packages: %s\n' "$(pacman -Q quickshell quickshell-git caelestia-shell python-gobject 2>/dev/null | tr '\n' ' ')"
-[ -d /usr/lib/qt6/qml/Caelestia ] && echo 'Caelestia QML plugin: found' || echo 'Caelestia QML plugin: NOT FOUND (/usr/lib/qt6/qml/Caelestia)'
-have python3 && { python3 -I -c 'import gi; gi.require_version("Gio", "2.0")' 2>/dev/null && echo 'PyGObject: ok' || echo 'PyGObject: missing (no tray icon)'; }
-# The newest log of the window app (an instance whose lock file names .../solwind/shell.qml); kept until reboot
-rt=$rtdir/quickshell/by-id
-found=""
-if have qs && [ -d "$rt" ]; then
-    for d in $(ls -dt "$rt"/* 2>/dev/null); do
-        [ -f "$d/log.qslog" ] || continue
-        tr -d '\000' < "$d/instance.lock" 2>/dev/null | grep -qiE 'solwind(-quickshell)?/shell\.qml' || continue
-        found=1
-        run "Window log ($(date -r "$d/log.qslog" '+%Y-%m-%d %H:%M'), last 80 lines)" qs log -t 80 "$d/log.qslog"
-        break
-    done
+window=${SOLWIND_SELF:-$(command -v solwind-quickshell 2>/dev/null)}
+if [ -z "$window" ]; then echo '(Solwind-quickshell is not installed)'
+elif part=$("$window" report 2>/dev/null); then printf '%s
+' "$part"
+else printf '%s is older than 1.3.0: it has no details to give
+' "$("$window" --version 2>&1 | head -1)"
 fi
-[ -n "$found" ] || echo '(no window log found; they are cleared on reboot)'
 echo; echo '(end of the report)'
 } > "$out" 2>&1 || failed
 
-# Terminal colour codes (qs log) out
+# Terminal colour codes (the window's log) out
 sed -i 's/\x1b\[[0-9;]*m//g' "$out" || failed
 # Privacy: home folder, user name and computer name out
 host=$(cat /proc/sys/kernel/hostname 2>/dev/null)

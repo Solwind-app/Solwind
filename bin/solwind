@@ -510,7 +510,7 @@ case "${1:-}" in
         esac ;;
     report)
         # Diagnostic report (works without Solwind running): one text file in your home folder
-        exec sh "$dir/scripts/report.sh" "$dir" ;;
+        SOLWIND_LANG=$lang exec sh "$dir/scripts/report.sh" "$dir" ;;
     plugins|plugin)
         # The plugin catalog, downloading and building plugins: solwind-plugin, as you (solwindd never does it)
         [ -x "$lib/solwind-plugin" ] || { err "solwind: solwind-plugin not found ($lib)" "solwind: solwind-plugin bulunamadı ($lib)"; exit 1; }
