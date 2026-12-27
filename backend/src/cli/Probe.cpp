@@ -74,7 +74,7 @@ bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream
     const QString dir = FanDriver::find(s, paths);
     if (dir.isEmpty()) {
         QStringList named;
-        for (const QString &h : plugindraft::hwmonDirs(paths))
+        for (const QString &h : sysfs::hwmonDirs(paths))
             if (sysfs::readText(h + u"/name"_s) == s.hwmonName) named << h;
         if (named.isEmpty()) out << t(u"  No hwmon driver called \"%1\" here"_s).arg(s.hwmonName) << Qt::endl;
         for (const QString &h : named) {
@@ -89,9 +89,7 @@ bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream
     const FanDriver d(s, paths);
     out << t(u"  driver: %1"_s).arg(dir) << Qt::endl;
     checkFiles(d, t, out);
-    const auto trust = s.trustHere(paths);
-    out << t(u"  trust here: %1"_s).arg(trust == JsonFanSpec::Trust::WriteTested ? u"writeTested"_s
-                                        : trust == JsonFanSpec::Trust::Untested ? u"untested"_s : u"readOnly"_s) << Qt::endl;
+    out << t(u"  trust here: %1"_s).arg(JsonFanSpec::trustName(s.trustHere(paths))) << Qt::endl;
     if (s.driverKnowsBoards && !s.testedHere(paths))
         out << t(u"  (the driver supports this board; it was tested on: %1)"_s).arg(s.testedBoards.join(u", "_s)) << Qt::endl;
     return true;

@@ -46,17 +46,10 @@ std::unique_ptr<JsonPlugin> JsonPlugin::parse(const QByteArray &json, const QStr
     const std::optional<JsonPluginFile> file = JsonPluginFile::parse(json, id, error);
     if (!file) return nullptr;
     auto p = std::make_unique<JsonPlugin>();
-    Meta &m = p->m_meta;
-    m.id = file->id;
-    m.brand = file->brand;
-    m.kind = file->kind;
-    m.version = file->version;
-    m.description = file->description;
-    m.module = file->module;
-    m.priority = file->priority;
+    p->m_meta = *file;
     Reader r{ error };
 
-    if (m.kind == u"keyboard"_s) {
+    if (file->kind == u"keyboard"_s) {
         const QString w = u"keyboard"_s;
         const QJsonObject &k = file->part;
         r.only(k, { u"backend"_s, u"lights"_s, u"name"_s, u"driver"_s, u"rgb"_s, u"brightness"_s, u"tested"_s,
@@ -85,7 +78,7 @@ std::unique_ptr<JsonPlugin> JsonPlugin::parse(const QByteArray &json, const QStr
         return p;
     }
 
-    std::optional<JsonFanSpec> fan = JsonFanSpec::parse(file->part, m.id, error);
+    std::optional<JsonFanSpec> fan = JsonFanSpec::parse(file->part, file->id, error);
     if (!fan) return nullptr;
     p->m_fan = std::move(*fan);
     return p;

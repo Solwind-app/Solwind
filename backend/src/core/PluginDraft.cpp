@@ -39,16 +39,6 @@ QString clean(const QString &s, int max)
 bool exists(const QString &dir, const QString &f) { return QFileInfo::exists(dir + u'/' + f); }
 } // namespace
 
-QStringList plugindraft::hwmonDirs(const Paths &paths)
-{
-    const QString base = paths.sys(u"/class/hwmon"_s);
-    QStringList names = QDir(base).entryList({ u"hwmon*"_s }, QDir::Dirs | QDir::NoDotAndDotDot | QDir::System);
-    std::sort(names.begin(), names.end(), [](const QString &a, const QString &b) { return a.mid(5).toInt() < b.mid(5).toInt(); });
-    QStringList out;
-    for (const QString &n : names) out << base + u'/' + n;
-    return out;
-}
-
 namespace {
 using Tr = std::function<QString(const QString &)>;
 
@@ -231,7 +221,7 @@ std::optional<Way> wayOf(const QString &dir, const QString &name, const QString 
 QStringList plugindraft::fanDrivers(const Paths &paths)
 {
     QStringList out;
-    for (const QString &dir : hwmonDirs(paths)) if (!controlFiles(dir).isEmpty()) out << sysfs::readText(dir + u"/name"_s);
+    for (const QString &dir : sysfs::hwmonDirs(paths)) if (!controlFiles(dir).isEmpty()) out << sysfs::readText(dir + u"/name"_s);
     return out;
 }
 
@@ -244,7 +234,7 @@ QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *not
     QString brand = clean(vendor.section(u' ', 0, 0), 32);
     if (brand.isEmpty()) brand = u"Laptop"_s;
     const bool cpuTemp = !sysfs::cpuTempFile(paths).isEmpty();
-    for (const QString &dir : hwmonDirs(paths)) {
+    for (const QString &dir : sysfs::hwmonDirs(paths)) {
         const QString name = sysfs::readText(dir + u"/name"_s);
         const QString where = u"%1 (%2)"_s.arg(QFileInfo(dir).fileName(), name);
         const auto way = wayOf(dir, name, where, notes, t);

@@ -40,9 +40,7 @@ bool write(const QString &path, const QByteArray &value, QString *error)
     return false;
 }
 
-namespace {
-// hwmon<n> folders, by n (hwmon2 before hwmon10)
-QStringList hwmons(const Paths &paths)
+QStringList hwmonDirs(const Paths &paths)
 {
     const QDir d(paths.sys(u"/class/hwmon"_s));
     QStringList l = d.entryList({ u"hwmon*"_s }, QDir::Dirs | QDir::NoDotAndDotDot);
@@ -50,11 +48,10 @@ QStringList hwmons(const Paths &paths)
     for (QString &e : l) e = d.filePath(e);
     return l;
 }
-}
 
 QString findHwmon(const Paths &paths, const QString &name, const QStringList &files)
 {
-    for (const QString &h : hwmons(paths)) {
+    for (const QString &h : hwmonDirs(paths)) {
         if (readText(h + u"/name"_s) != name) continue;
         if (std::all_of(files.begin(), files.end(), [&](const QString &f) { return QFileInfo::exists(h + u'/' + f); }))
             return h;
@@ -64,7 +61,7 @@ QString findHwmon(const Paths &paths, const QString &name, const QStringList &fi
 
 QString cpuTempFile(const Paths &paths)
 {
-    for (const QString &h : hwmons(paths)) {
+    for (const QString &h : hwmonDirs(paths)) {
         const QString n = readText(h + u"/name"_s);
         // (zenpower: an out-of-tree k10temp for Zen, temp1 is Tdie. Sensors.cpp shows the same drivers as the CPU)
         if ((n == u"coretemp"_s || n == u"k10temp"_s || n == u"zenpower"_s) && QFileInfo::exists(h + u"/temp1_input"_s))

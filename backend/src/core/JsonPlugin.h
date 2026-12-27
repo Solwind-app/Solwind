@@ -41,10 +41,9 @@ struct JsonKeyboardSpec {
 class JsonPlugin : public SolwindPlugin
 {
 public:
-    struct Meta { QString id, brand, module, kind, version, description; int priority = 100; };
     // path: the file; id: what its place in the plugin folder says it must be (<Brand>/<name>)
     static std::unique_ptr<JsonPlugin> parse(const QByteArray &json, const QString &id, QString *error);
-    const Meta &meta() const { return m_meta; }
+    const JsonPluginFile &meta() const { return m_meta; }
     const JsonFanSpec &fanSpec() const { return m_fan; }
     void setTesting() { m_fan.testing = true; }
     // Installed for solwind-helper (/etc/solwind/plugins): it writes through the helper, which checks the same file
@@ -55,7 +54,7 @@ public:
     QList<const KeyboardPlugin *> keyboardPlugins() const override;
 
 private:
-    Meta m_meta;
+    JsonPluginFile m_meta;
     JsonFanSpec m_fan;
     std::unique_ptr<KeyboardPlugin> m_keyboard;
     bool m_viaHelper = false;

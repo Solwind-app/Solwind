@@ -619,26 +619,23 @@ int Runner::setTesting(const QString &id, bool on, bool yes)
         return 0;
     }
     // Only an untested fan plugin: a keyboard one has no such level, a tested one writes anyway, a read-only one never
-    QString kind, trust;
+    QString kind;
+    std::optional<JsonFanSpec::Trust> trust;                  // (nullopt: a C++ plugin, it is in its code)
     if (file.endsWith(u".plugin.json"_s)) {
         QString why;
         const auto text = JsonPluginFile::read(file, &why);
         const auto j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
         if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why));
         kind = j->meta().kind;
-        if (kind == u"fan"_s) {
-            // (on this laptop: writeTested only on the boards it was tested on)
-            const auto tr = j->fanSpec().trustHere(Paths::fromEnvironment());
-            trust = tr == JsonFanSpec::Trust::WriteTested ? u"writeTested"_s : tr == JsonFanSpec::Trust::Untested ? u"untested"_s : u"readOnly"_s;
-        }
+        if (kind == u"fan"_s) trust = j->fanSpec().trustHere(Paths::fromEnvironment());
     } else {
         kind = QPluginLoader(file).metaData().value(u"MetaData"_s).toObject().value(u"kind"_s).toString();
-        // (a C++ plugin's trust is in its code: only an untested one writes because of this; solwindd says so)
+        // (only an untested one writes because of this; solwindd says so)
         if (kind == u"fan"_s) out << t(u"Only if %1 says it is untested does this change anything: solwindd's log says whether it is being tested."_s).arg(id) << Qt::endl;
     }
     if (kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins are tested this way"_s).arg(id));
-    if (trust == u"writeTested"_s) return fail(t(u"%1 is tested already: it writes without this"_s).arg(id));
-    if (trust == u"readOnly"_s) return fail(t(u"%1 only reads the fans: there is nothing to test"_s).arg(id));
+    if (trust == JsonFanSpec::Trust::WriteTested) return fail(t(u"%1 is tested already: it writes without this"_s).arg(id));
+    if (trust == JsonFanSpec::Trust::ReadOnly) return fail(t(u"%1 only reads the fans: there is nothing to test"_s).arg(id));
     out << t(u"Nobody has tested %1 on hardware yet. While you test it, Solwind writes fan speeds through it. The safety limit and handing the fans back still work, but a wrong plugin can leave a fan too slow."_s).arg(id) << Qt::endl
         << t(u"Test it plugged in, watching the temperatures and the fan speeds (RPM). Stop it with: solwind plugin test %1 off"_s).arg(id) << Qt::endl;
     if (!yes) {

@@ -184,7 +184,7 @@ void PluginLoader::loadJson(const QString &file, const QString &id, QStringList 
     const auto text = JsonPluginFile::read(file, &why);
     std::unique_ptr<JsonPlugin> j = text ? JsonPlugin::parse(*text, id, &why) : nullptr;
     if (!j) { m_failures.append({ file, why }); return; }
-    const JsonPlugin::Meta &m = j->meta();
+    const JsonPluginFile &m = j->meta();
     if (viaHelper) {
         if (m.kind != u"fan"_s) { m_failures.append({ file, u"the fan helper uses fan plugins only"_s }); return; }
         // (the helper compares it with the file it reads: both must see the same fans and limits)

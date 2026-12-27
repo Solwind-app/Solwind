@@ -52,6 +52,7 @@ struct JsonPluginFile {
 //     they are left to it, see FanPlugin::handedBack; false: written again) }
 struct JsonFanSpec {
     enum class Trust { ReadOnly, Untested, WriteTested };
+    static QString trustName(Trust t);     // as the file says it
     // What the speed files are, told by their name; every fan of a plugin has the same kind
     enum class Speed {
         Pwm,                               // pwm<N>: 0 to pwmMax

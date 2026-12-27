@@ -145,10 +145,10 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
                 u"configId"_s, u"conflicts"_s, u"firmwareTakesOver"_s, u"testedBoards"_s, u"driverKnowsBoards"_s }, w);
     JsonFanSpec s;
     const QString trust = r.str(f, u"trust"_s, w, true);
-    if (trust == u"readOnly"_s) s.trust = Trust::ReadOnly;
-    else if (trust == u"untested"_s) s.trust = Trust::Untested;
-    else if (trust == u"writeTested"_s) s.trust = Trust::WriteTested;
-    else r.fail(u"fan: \"trust\" must be readOnly, untested or writeTested"_s);
+    bool known = false;
+    for (const Trust t : { Trust::ReadOnly, Trust::Untested, Trust::WriteTested })
+        if (trust == trustName(t)) { s.trust = t; known = true; }
+    if (!known) r.fail(u"fan: \"trust\" must be readOnly, untested or writeTested"_s);
     s.testedBoards = r.strings(f, u"testedBoards"_s, w);
     if (r.ok && s.trust == Trust::WriteTested && s.testedBoards.isEmpty())
         r.fail(u"fan: \"writeTested\" needs \"testedBoards\", the boards (board_name) it was tested on"_s);
@@ -217,6 +217,16 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     s.firmwareTakesOver = r.boolean(f, u"firmwareTakesOver"_s, w, false);
     if (!r.ok) return std::nullopt;
     return s;
+}
+
+QString JsonFanSpec::trustName(Trust t)
+{
+    switch (t) {
+    case Trust::WriteTested: return u"writeTested"_s;
+    case Trust::Untested: return u"untested"_s;
+    case Trust::ReadOnly: break;
+    }
+    return u"readOnly"_s;
 }
 
 JsonFanSpec::Trust JsonFanSpec::trustHere(const Paths &paths) const

@@ -18,6 +18,8 @@ QString readText(const QString &path, int maxBytes = 256);
 std::optional<qint64> readInt(const QString &path);
 // Writes value to an existing driver file (never creates one). false and *error (the system's message) if it failed.
 bool write(const QString &path, const QByteArray &value, QString *error = nullptr);
+// The /sys/class/hwmon/hwmon<n> folders, by n (hwmon2 before hwmon10)
+QStringList hwmonDirs(const Paths &paths);
 // The first /sys/class/hwmon/hwmon<n> (lowest n) whose name file is `name` and that has every file in `files`; ""
 QString findHwmon(const Paths &paths, const QString &name, const QStringList &files = {});
 // The CPU package temperature file (coretemp, k10temp or zenpower temp1_input), "" if there is none
