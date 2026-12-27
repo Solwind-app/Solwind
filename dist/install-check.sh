@@ -234,8 +234,8 @@ removed)
         [ -d "$_d" ] && _left="$_left$_d$nl"
     done
     if [ -n "$_left" ]; then
-        t "These stay in your home folder (settings, plugins, plugin build cache):" \
-          "Bunlar ev klasöründe duruyor (ayarlar, eklentiler, eklenti derleme önbelleği):"
+        t "These stay in your home folder (settings, plugins, downloaded plugins):" \
+          "Bunlar ev klasöründe duruyor (ayarlar, eklentiler, indirilen eklentiler):"
         printf '%s' "$_left"
         if [ -t 0 ] && [ ! -f /usr/share/solwind/plugin-catalog.json ] && [ ! -f /usr/local/share/solwind/plugin-catalog.json ]; then
             t "Delete them too? This can't be undone. [y/N]" "Bunlar da silinsin mi? Geri alınamaz. [e/H]"

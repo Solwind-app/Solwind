@@ -6,9 +6,9 @@
 #   sudo make udev             keyboard light permission for you (optional; a window's "Grant permission" does the same)
 #   sudo make uninstall-udev   removes that permission
 #                              No plugin comes with Solwind (without one it only reads the sensors): solwind plugins
-#                              lists them, solwind plugin install <name> downloads, builds and installs one (no sudo)
-# Updating: git pull, make, solwind quit, sudo make install, solwind plugin update (a plugin is loaded only by the
-# Solwind it was built for), then start it again (make install says how).
+#                              lists them, solwind plugin install <name> installs one (no sudo)
+# Updating: git pull, make, solwind quit, sudo make install, solwind plugin update, then start it again (make
+# install says how).
 # Packaging: make DESTDIR=/package/root PREFIX=/usr install   (the checks against the running system are skipped)
 # The window (menu entry, tray icon) is a separate app: https://github.com/Solwind-app/Solwind-quickshell
 
@@ -50,7 +50,7 @@ LICDIR  = $(DESTDIR)$(PREFIX)/share/licenses/solwind
 UDEVDIR = $(DESTDIR)/etc/udev/rules.d
 # Keyboard lights (their files go back to root when the permission is removed)
 KBD_LEDS = /sys/class/leds/*:kbd_backlight /sys/class/leds/*:kbd_backlight_* /sys/class/leds/*:kbd_zoned_backlight-*
-# HP four-zone colour files (older copies of the hp-wmi-fan-and-backlight-control module)
+# HP four-zone colour files (of other hp-wmi modules: HP/hp-wmi-rgb-zones)
 KBD_ZONES = /sys/devices/platform/hp-wmi/rgb_zones/zone*
 # The rule gives access to one user: the one running "sudo make udev" (SUDO_UID), or UDEV_UID=<id>
 UDEV_UID ?= $(SUDO_UID)

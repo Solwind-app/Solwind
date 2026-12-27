@@ -89,20 +89,20 @@ Kullanım: solwind [komut]
   plugins            Eklentiler: katalogdakiler, kurulu olanlar ve bu bilgisayara uyanlar. Son cevap bir
                      saatten eskiyse daha yeni katalog sorar; sadece imzalı olanı kullanır
   plugin install <ad>
-                     Eklentiyi indir, derle, kur (ev klasörüne, sudo'suz); --source <klasör> <ad>: yerel kopyadan
-  plugin update [ad] En yeni katalogu al, kurulu eklentileri ondaki commit'e ve bu Solwind'e göre yeniden kur
+                     Eklentiyi indir ve kur (ev klasörüne, sudo'suz); --source <klasör> <ad>: yerel kopyadan
+  plugin update [ad] En yeni katalogu al, kurulu eklentileri ondaki hâline getir
   plugin remove <ad> Eklentiyi kaldır
   plugin disable <ad> Eklentiyi kapat (silinmez; solwindd yeniden başlayınca yüklemez), enable ile açılır
   plugin test <ad> [off]
                      Henüz test edilmemiş bir fan eklentisini bu laptopta dene: sen denerken fanlara yazar; off bitirir
   plugin probe [--out <klasör>]
-                     Bu laptopun fan sürücülerinden JSON fan eklentisi taslağı çıkar (sadece okur); neyin okunduğunu,
+                     Bu laptopun fan sürücülerinden ve klavye ışığından eklenti taslağı çıkar (sadece okur); neyin okunduğunu,
                      neyin kontrol edilmesi gerektiğini söyler
   plugin check <dosya>
-                     JSON eklentisini Solwind'in okuduğu gibi kontrol et ve bu laptopta ne bulduğunu göster
+                     Bir eklenti dosyasını Solwind'in okuduğu gibi kontrol et ve bu laptopta ne bulduğunu göster
   helper allow | deny Fan yardımcısı (solwind-helper, root): kullanıcının fan hızı yazmasına izin ver / izni kaldır
   helper install <dosya | Marka/ad>
-                     JSON fan eklentisini fan yardımcısı için kur (/etc/solwind/plugins; kontrol edilir, derlenmez);
+                     Fan eklentisini fan yardımcısı için kur (/etc/solwind/plugins; önce kontrol edilir);
                      ad: katalogdaki (senin olarak indirilir)
   helper remove <ad> Fan yardımcısının eklentisini kaldır
   helper test <ad> [off]
@@ -151,10 +151,10 @@ Usage: solwind [command]
   plugins            Plugins: the catalog's, the installed ones and the ones that fit this computer. Asks for a
                      newer catalog if the last answer is older than an hour; only a signed one is used
   plugin install <name>
-                     Download, build and install a plugin (into your home folder, no sudo); --source <folder> <name>:
+                     Download and install a plugin (into your home folder, no sudo); --source <folder> <name>:
                      from a local copy
   plugin update [name]
-                     Get the newest catalog, then install the installed plugins again for its commits and this Solwind
+                     Get the newest catalog, then bring the installed plugins to its versions
   plugin remove <name>
                      Remove a plugin
   plugin disable <name>
@@ -162,13 +162,13 @@ Usage: solwind [command]
   plugin test <name> [off]
                      Try an untested fan plugin on this laptop: it writes to the fans while you test it; off ends it
   plugin probe [--out <folder>]
-                     A JSON fan plugin draft from this laptop's fan drivers (only reads); says what it read and what
+                     Plugin drafts from this laptop's fan drivers and keyboard light (only reads); says what it read and what
                      has to be checked
   plugin check <file>
-                     Check a JSON plugin the way Solwind reads it, and show what it finds on this laptop
+                     Check a plugin file the way Solwind reads it, and show what it finds on this laptop
   helper allow | deny The fan helper (solwind-helper, root): let your user write fan speeds / take that back
   helper install <file | Brand/name>
-                     Install a JSON fan plugin for the fan helper (/etc/solwind/plugins; checked, nothing is built);
+                     Install a fan plugin for the fan helper (/etc/solwind/plugins; checked first);
                      a name: one of the catalog (downloaded as you)
   helper remove <name>
                      Remove a plugin of the fan helper
@@ -473,8 +473,8 @@ case "${1:-}" in
                     f=$tmp ;;
                 esac
                 [ -f "$f" ] || { err "solwind: no such file or plugin: $3" "solwind: böyle bir dosya ya da eklenti yok: $3"; exit 1; }
-                t "Checks the JSON fan plugin $3 and copies it for the fan helper into /etc/solwind/plugins (nothing is built)." \
-                  "JSON fan eklentisi $3 kontrol edilip fan yardımcısı için /etc/solwind/plugins içine kopyalanır (hiçbir şey derlenmez)."
+                t "Checks the fan plugin $3 and copies it for the fan helper into /etc/solwind/plugins." \
+                  "Fan eklentisi $3 kontrol edilip fan yardımcısı için /etc/solwind/plugins içine kopyalanır."
                 # (its text on stdin: root never opens a path you chose; not exec: the downloaded copy is removed after)
                 pkexec "$h" --install < "$f" ;;
             remove)

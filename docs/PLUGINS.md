@@ -223,7 +223,6 @@ f=/tmp/fake; h=$f/sys/sys/class/hwmon/hwmon3
 mkdir -p $h $f/plugins/HP $f/config $f/run $f/nbfc
 echo hp > $h/name; echo 2 > $h/pwm1_enable; echo 0 > $h/pwm1; echo 0 > $h/pwm2
 cp HP/hp-wmi-fan/hp-wmi-fan.plugin.json $f/plugins/HP/
-touch $f/plugins/HP/hp-wmi-fan.testing         # what `solwind plugin test` makes: the plugin may write
 dbus-run-session -- sh -c "env SOLWIND_SYS=$f/sys SOLWIND_PLUGIN_PATH=$f/plugins XDG_CONFIG_HOME=$f/config \
     SOLWIND_RUNTIME_DIR=$f/run SOLWIND_NBFC_ROOT=$f/nbfc /usr/local/lib/solwind/solwindd 2>/dev/null & sleep 2;
     busctl --user call solwind.Daemon /solwind/Fans solwind.Fans SetFan 'ia{sv}' 0 2 mode i 1 fixed d 0.6; sleep 1;
@@ -231,7 +230,7 @@ dbus-run-session -- sh -c "env SOLWIND_SYS=$f/sys SOLWIND_PLUGIN_PATH=$f/plugins
     paste $h/pwm1_enable"
 ```
 
-It prints `1 153` (manual, 60 % of 255) and, after quitting, `2` (automatic). The fake `/sys` has no CPU
+(An untested plugin also needs `touch $f/plugins/<Brand>/<name>.testing`, what `solwind plugin test` makes.) It prints `1 153` (manual, 60 % of 255) and, after quitting, `2` (automatic). The fake `/sys` has no CPU
 temperature, so after 15 s the safety rule would run the fan at full speed.
 
 ## 4. Send it
