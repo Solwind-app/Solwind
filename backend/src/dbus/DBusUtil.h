@@ -11,6 +11,10 @@ using DoubleList = QList<double>;            // D-Bus ad
 
 namespace DBusUtil {
 
+// The names of the errors every object answers with (docs/DBUS.md): a wrong argument; refused now
+inline constexpr char16_t errUsage[] = u"solwind.Error.Usage";
+inline constexpr char16_t errFailed[] = u"solwind.Error.Failed";
+
 // Registers the D-Bus types above (before any object is registered)
 void registerTypes();
 

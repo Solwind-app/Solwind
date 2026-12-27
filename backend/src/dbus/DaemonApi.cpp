@@ -85,7 +85,7 @@ void DaemonApi::SetNotify(const QString &key, bool on)
 {
     if (!calledFromDBus()) return;
     if (key != u"enabled"_s && key != u"profile"_s) {
-        sendErrorReply(u"solwind.Error.Usage"_s, u"notify: enabled | profile"_s);
+        sendErrorReply(QString(DBusUtil::errUsage), u"notify: enabled | profile"_s);
         return;
     }
     m_settings.setNotify(key, on);
@@ -95,7 +95,7 @@ void DaemonApi::SetLanguage(const QString &lang)
 {
     if (!calledFromDBus()) return;
     if (!lang.isEmpty() && lang != u"tr"_s && lang != u"en"_s) {
-        sendErrorReply(u"solwind.Error.Usage"_s, u"tr | en"_s);
+        sendErrorReply(QString(DBusUtil::errUsage), u"tr | en"_s);
         return;
     }
     m_settings.setUiLang(lang);
@@ -105,7 +105,7 @@ void DaemonApi::SetUi(const QString &key, bool on)
 {
     if (!calledFromDBus()) return;
     if (key != u"tray"_s) {
-        sendErrorReply(u"solwind.Error.Usage"_s, u"ui: tray"_s);
+        sendErrorReply(QString(DBusUtil::errUsage), u"ui: tray"_s);
         return;
     }
     m_settings.setUi(key, on);

@@ -16,7 +16,6 @@ Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Noti
     : QObject(parent), m_plugin(plugin), m_control(control), m_i18n(i18n), m_notifier(notifier)
 {
     now = [] { return QDateTime::currentMSecsSinceEpoch(); };
-    sensorCpu = sensorGpu = [] { return std::numeric_limits<double>::quiet_NaN(); };
 
     m_critical.setSingleShot(true);
     m_critical.setInterval(300);
@@ -67,9 +66,8 @@ Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Noti
 
 void Alerts::update()
 {
-    // CPU: the fan driver's sensor, or the kernel's while it reports none
-    const double cpu = std::isfinite(m_plugin.temp()) ? m_plugin.temp() : sensorCpu();
-    const double g = sensorGpu();
+    const double cpu = m_control.cpuNow();
+    const double g = m_control.gpuTemp();
     const double hot = std::isfinite(g) ? (std::isfinite(cpu) ? std::max(cpu, g) : g) : cpu;
     const bool changed = !(hot == m_hot || (std::isnan(hot) && std::isnan(m_hot)));
     m_hot = hot;
@@ -83,7 +81,7 @@ void Alerts::hotChanged(double hot, double cpu)
     if (m_armed && hot >= safety) {
         m_armed = false;
         // The temperature and where it came from are the ones that crossed the limit
-        const double g = sensorGpu();
+        const double g = m_control.gpuTemp();
         m_critTemp = hot;
         m_critWho = std::isfinite(g) && !(g < cpu) ? u"GPU"_s : u"CPU"_s;
         m_critical.start();

@@ -58,19 +58,20 @@ private slots:
     void statusText()
     {
         Rig r;
+        r.c.cpuTemp = [] { return 61.0; };
         r.p.driverTemp = std::numeric_limits<double>::quiet_NaN();     // (NBFC stopped: no temperature of its own)
-        QString t = r.s.statusText(std::numeric_limits<double>::quiet_NaN(), 61.0);
+        QString t = r.s.statusText();
         QVERIFY2(t.startsWith(u"NBFC service: running"_s) && t.contains(u"CPU: 61.0°C"_s), qPrintable(t));
         r.p.driverTemp = 55;
-        t = r.s.statusText(std::numeric_limits<double>::quiet_NaN(), 61.0);
+        t = r.s.statusText();
         QVERIFY2(t.contains(u"CPU: 55.0°C"_s), qPrintable(t));          // (the driver's, when it has one)
         r.p.hasService = false;
         r.p.isRunning = false;
-        t = r.s.statusText(std::numeric_limits<double>::quiet_NaN());
+        t = r.s.statusText();
         QVERIFY2(t.startsWith(u"Fan driver: not found"_s), qPrintable(t));
         r.p.isRunning = true;
         QVERIFY(r.c.setBoost(-1));
-        t = r.s.statusText(std::numeric_limits<double>::quiet_NaN());
+        t = r.s.statusText();
         QVERIFY2(t.contains(u"Fan 1 (Fan 1): Max fan"_s) && t.contains(u"Fan 2 (Fan 2): Max fan"_s), qPrintable(t));
     }
     void initTestCase() { qputenv("LANG", "en_US.UTF-8"); }

@@ -10,8 +10,6 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-const QString errUsage = u"solwind.Error.Usage"_s;
-const QString errFailed = u"solwind.Error.Failed"_s;
 const QString notRgb = u"This keyboard light is not RGB"_s;
 const QString noBrightness = u"This keyboard light has no brightness setting (color only)"_s;
 QStringList hexes(const QList<QColor> &l)
@@ -86,7 +84,7 @@ QStringList KeyboardApi::noteTexts() const
 bool KeyboardApi::changeRefused()
 {
     if (m_kbd.quitting()) {
-        if (calledFromDBus()) sendErrorReply(errFailed, m_i18n.t(u"Solwind is quitting"_s));
+        if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), m_i18n.t(u"Solwind is quitting"_s));
         return true;
     }
     return false;
@@ -110,8 +108,8 @@ bool KeyboardApi::lacksPermission()
     failed(m_kbd.noPermissionText());
     return true;
 }
-QString KeyboardApi::usage(const QString &msg) { if (calledFromDBus()) sendErrorReply(errUsage, msg); return QString(); }
-QString KeyboardApi::failed(const QString &msg) { if (calledFromDBus()) sendErrorReply(errFailed, msg); return QString(); }
+QString KeyboardApi::usage(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errUsage), msg); return QString(); }
+QString KeyboardApi::failed(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), msg); return QString(); }
 
 void KeyboardApi::Refresh() { m_kbd.refresh(); }
 QString KeyboardApi::StatusText() const { return m_kbd.statusText(); }

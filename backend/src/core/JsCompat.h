@@ -32,6 +32,9 @@ QJsonValue andGet(const QJsonValue &p, const QString &key);
 // String.prototype.trim as the QML engine does it (QChar::isSpace() characters and U+FEFF)
 QString trim(const QString &s);
 
+// String.prototype.toLocaleLowerCase in the system's locale: how profile names are compared
+QString lower(const QString &s);
+
 // parseInt(s) (radix 10, or 16 after a 0x prefix): the leading integer, NaN if there is none
 double parseInt(const QString &s);
 // parseFloat(s): the longest decimal number (or Infinity) at the start, NaN if there is none

@@ -31,8 +31,7 @@ struct Rig {
     Rig()
     {
         a.now = [this] { return t; };
-        a.sensorCpu = [this] { return cpu; };
-        a.sensorGpu = [this] { return gpu; };
+        c.cpuTemp = [this] { return cpu; };
         c.gpuTemp = [this] { return gpu; };
     }
     void temp(double v) { p.driverTemp = v; a.update(); }

@@ -6,7 +6,6 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QLocale>
 #include <QRegularExpression>
 #include <QSaveFile>
 
@@ -28,8 +27,6 @@ bool isDigits(const QString &s)
     static const QRegularExpression re(QRegularExpression::anchoredPattern(u"[0-9]+"_s));
     return re.match(s).hasMatch();
 }
-// toLocaleLowerCase(): the profile names are compared in the system locale's case rules, as in the QML engine
-QString lower(const QString &s) { return QLocale().toLower(s); }
 
 bool oneOf(const QJsonValue &v, std::initializer_list<const char16_t *> list)
 {
@@ -210,17 +207,19 @@ void Settings::edit(const std::function<void(QJsonObject &)> &fn)
     emit changed();
 }
 
-// The settings of one NBFC config ("default" when no config is known); an entry that isn't an object counts as none
+// Where a config's settings are ("default" when no config is known)
+static QString slotOf(const QString &configId) { return configId.isEmpty() ? u"default"_s : configId; }
+
+// The settings of one config; an entry that isn't an object counts as none
 QJsonObject Settings::cfg(const QString &configId) const
 {
-    const QString k = configId.isEmpty() ? u"default"_s : configId;
-    return objectOr(objectOr(m_data.value(u"configs"_s)).value(k));
+    return objectOr(objectOr(m_data.value(u"configs"_s)).value(slotOf(configId)));
 }
 
-// Runs fn on the config's entry inside d and stores it back 
+// Runs fn on the config's entry inside d and stores it back
 static void editSlot(QJsonObject &d, const QString &configId, const std::function<void(QJsonObject &)> &fn)
 {
-    const QString k = configId.isEmpty() ? u"default"_s : configId;
+    const QString k = slotOf(configId);
     QJsonObject configs = d.value(u"configs"_s).toObject();
     QJsonObject c = objectOr(configs.value(k));
     fn(c);
@@ -405,14 +404,14 @@ void Settings::saveProfile(const QString &configId, const Profile &p)
     edit([&](QJsonObject &d) {
         editSlot(d, configId, [&](QJsonObject &c) {
             // Names are matched case-insensitively (FanState.applyByName): "gece" replaces "Gece"
-            const QString key = lower(p.name);
+            const QString key = js::lower(p.name);
             const QJsonValue active = c.value(u"active"_s);
-            if (active.isString() && lower(active.toString()) == key) c.insert(u"active"_s, p.name);
+            if (active.isString() && js::lower(active.toString()) == key) c.insert(u"active"_s, p.name);
             QJsonArray list;
             if (c.value(u"profiles"_s).isArray())
                 for (const QJsonValue &x : c.value(u"profiles"_s).toArray()) {
                     const QJsonValue n = x.isObject() ? x.toObject().value(u"name"_s) : QJsonValue();
-                    const bool same = n.isString() && lower(n.toString()) == key;
+                    const bool same = n.isString() && js::lower(n.toString()) == key;
                     if (js::truthy(x) && !same) list.append(x);
                 }
             list.append(p.toJson());

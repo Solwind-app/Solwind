@@ -39,7 +39,9 @@ public:
     FanController(FanPlugin &plugin, const I18n &i18n, QObject *parent = nullptr);
 
     std::function<double()> gpuTemp;      // the discrete GPU's temperature (NaN while asleep / absent)
-    std::function<double()> cpuTemp;      // the kernel's CPU temperature, when the plugin reports none (NaN if unknown)
+    std::function<double()> cpuTemp;      // the kernel's CPU temperature (NaN if unknown)
+    // The CPU temperature everything goes by: the fan driver's, else the kernel's while it reports none (NBFC stopped)
+    double cpuNow() const;
     std::function<qint64()> now;          // the clock (tests)
 
     // ---------- settings ----------

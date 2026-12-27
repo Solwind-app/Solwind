@@ -7,7 +7,6 @@
 #include "plugins/FanPlugin.h"
 
 #include <QJsonValue>
-#include <QLocale>
 
 #include <algorithm>
 #include <cmath>
@@ -16,8 +15,6 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-QString lower(const QString &s) { return QLocale().toLower(s); }     // toLocaleLowerCase()
-
 FanSt curveSt(QList<CurvePoint> pts, int hyst)
 {
     FanSt s;
@@ -280,25 +277,25 @@ QString FanState::activeName() const
 // Every name a profile answers to: id, English label and its translations (case-insensitive)
 QStringList FanState::namesOf(const ProfileEntry &p) const
 {
-    if (!p.builtin) return { lower(p.name) };
+    if (!p.builtin) return { js::lower(p.name) };
     QStringList n{ p.name, p.label };
     for (const QString &l : I18n::languages()) n << m_i18n.tIn(l, p.label);
     if (p.name == u"auto"_s)              // (its name without NBFC: displayName)
         for (const QString &l : I18n::languages()) n << m_i18n.tIn(l, u"Auto"_s);
-    for (QString &x : n) x = lower(x);
+    for (QString &x : n) x = js::lower(x);
     return n;
 }
 
 bool FanState::reservedName(const QString &name) const
 {
-    const QString k = lower(js::trim(name));
+    const QString k = js::lower(js::trim(name));
     for (const ProfileEntry &p : builtins()) if (namesOf(p).contains(k)) return true;
     return false;
 }
 
 bool FanState::isAutoProfile(const QString &name) const
 {
-    const QString k = lower(name);
+    const QString k = js::lower(name);
     for (const ProfileEntry &p : builtins()) if (p.name == u"auto"_s) return namesOf(p).contains(k);
     return false;
 }
@@ -345,7 +342,7 @@ void FanState::applyProfile(const ProfileEntry &p)
 
 FanState::Result FanState::applyByName(const QString &name, bool fromClient)
 {
-    const QString key = lower(js::trim(name));
+    const QString key = js::lower(js::trim(name));
     const QList<ProfileEntry> all = allProfiles();
     // The exact name of a user profile first (older settings may hold two names that only differ in case), then any
     // case. Not for a name a built-in answers to: older versions let a user profile be called "quiet" too
@@ -373,14 +370,13 @@ QString FanState::profileList() const
 
 // The fan lines are formatted in one pass: a chained .arg() would make the Turkish "%%5" a placeholder again
 // when a value before it is 0 or 1, and the speeds would come out wrong
-QString FanState::statusText(double gpu, double cpu) const
+QString FanState::statusText() const
 {
     const QStringList modes{ m_i18n.t(u"Auto"_s), m_i18n.t(u"Fixed"_s), m_i18n.t(u"Curve"_s) };
     const auto mode = [&](int m) { return m >= 0 && m < modes.size() ? modes[m] : u"undefined"_s; };   // (modes[m])
     if (m_plugin.id().isEmpty()) return m_plugin.blockedReason();   // (no fan plugin installed: NoFanPlugin says so)
     const QString active = activeName();
-    // (the fan driver's temperature; with none - NBFC stopped - Solwind's own CPU reading)
-    const double t = std::isfinite(m_plugin.temp()) ? m_plugin.temp() : cpu;
+    const double t = m_control.cpuNow(), gpu = m_control.gpuTemp();
     // Whose state: the service by its name (NBFC), else the fan driver; never mistaken for Solwind's own
     const QString driver = m_plugin.driverName();
     const QString state = driver.isEmpty()

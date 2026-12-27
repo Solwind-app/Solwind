@@ -20,8 +20,6 @@
 using namespace Qt::StringLiterals;
 
 namespace {
-const QString errUsage = u"solwind.Error.Usage"_s;
-const QString errFailed = u"solwind.Error.Failed"_s;
 
 // A number from a client (any D-Bus integer or double type; not a bool, not a string)
 std::optional<double> number(const QVariant &v)
@@ -112,7 +110,7 @@ bool FansApi::speedsRefused(int mode)
 bool FansApi::noService()
 {
     if (svc()) return false;
-    if (calledFromDBus()) sendErrorReply(u"solwind.Error.Failed"_s, m_i18n.t(u"This fan plugin has no service to control"_s));
+    failed(m_i18n.t(u"This fan plugin has no service to control"_s));
     return true;
 }
 
@@ -304,13 +302,13 @@ std::optional<FanSt> FansApi::stFromClient(const QVariantMap &m, QString *why, c
 bool FansApi::changeRefused()
 {
     if (m_control.quitting()) {
-        if (calledFromDBus()) sendErrorReply(errFailed, m_i18n.t(u"Solwind is quitting"_s));
+        if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), m_i18n.t(u"Solwind is quitting"_s));
         return true;
     }
     return false;
 }
-void FansApi::usage(const QString &msg) { if (calledFromDBus()) sendErrorReply(errUsage, msg); }
-void FansApi::failed(const QString &msg) { if (calledFromDBus()) sendErrorReply(errFailed, msg); }
+void FansApi::usage(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errUsage), msg); }
+void FansApi::failed(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), msg); }
 
 // ---------- methods ----------
 
@@ -336,7 +334,7 @@ VariantMapList FansApi::History() const
     return out;
 }
 
-QString FansApi::StatusText() const { return m_state.statusText(m_sensors.state().gpu(), m_sensors.state().cpu()); }
+QString FansApi::StatusText() const { return m_state.statusText(); }
 QString FansApi::ProfileList() const { return m_state.profileList(); }
 
 // (the terminal's texts: solwind profile, solwind boost)

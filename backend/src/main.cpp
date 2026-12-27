@@ -141,8 +141,6 @@ int main(int argc, char **argv)
     }
     FanState fanState(fan, fans, settings, i18n, notifier);
     Alerts alerts(fan, fans, i18n, notifier);
-    alerts.sensorCpu = [&] { return sensors.state().cpu(); };
-    alerts.sensorGpu = [&] { return sensors.state().gpu(); };
     SampleHistory history;
     KeyboardController keyboard(paths, settings, i18n);
     keyboard.setPlugins(plugins.keyboardPlugins());

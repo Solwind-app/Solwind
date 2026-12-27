@@ -20,7 +20,7 @@ FanController::FanController(FanPlugin &plugin, const I18n &i18n, QObject *paren
     : QObject(parent), m_plugin(plugin), m_i18n(i18n)
 {
     now = [] { return QDateTime::currentMSecsSinceEpoch(); };
-    gpuTemp = [] { return NaN; };
+    cpuTemp = gpuTemp = [] { return NaN; };
     // The firmware, or the plugin, gave fans back on purpose (a power profile change, a fan that doesn't turn): max
     // fan ends, or the next round would write 100 % to them again and again. After the read that said so (not inside
     // it), each fan back to its own setting.
@@ -208,15 +208,19 @@ QList<int> FanController::targetFans() const
 }
 
 // ---------- temperatures ----------
-// A fan's own temperature (the driver's for it), else the driver's, else the kernel's CPU temperature
 
+double FanController::cpuNow() const
+{
+    const double p = m_plugin.temp();
+    return std::isfinite(p) ? p : cpuTemp();
+}
+
+// A fan's own temperature (the driver's for it), else the CPU's
 double FanController::tempOf(int i) const
 {
     const auto &f = m_plugin.fans();
     const double t = i >= 0 && i < f.size() ? f[i].temp : NaN;
-    if (std::isfinite(t)) return t;
-    const double p = m_plugin.temp();
-    return std::isfinite(p) || !cpuTemp ? p : cpuTemp();
+    return std::isfinite(t) ? t : cpuNow();
 }
 
 double FanController::sourceTemp(int i, const QString &src) const
@@ -231,7 +235,7 @@ QString FanController::follows(int i) const
 {
     const auto it = m_fans.constFind(keyOf(i));
     if (it == m_fans.cend() || !it->target || it->target->mode != 2) return QString();
-    const bool c = std::isfinite(tempOf(i)), g = gpuTemp && std::isfinite(gpuTemp());
+    const bool c = std::isfinite(tempOf(i)), g = std::isfinite(gpuTemp());
     const QString &src = it->target->src;
     if (src == u"gpu"_s) return g ? u"gpu"_s : c ? u"cpu"_s : u"none"_s;
     if (src == u"max"_s) return c && g ? u"max"_s : g ? u"gpu"_s : c ? u"cpu"_s : u"none"_s;

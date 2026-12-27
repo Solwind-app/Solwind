@@ -18,12 +18,10 @@ class Alerts : public QObject
 public:
     Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Notifier &notifier, QObject *parent = nullptr);
 
-    std::function<double()> sensorCpu;    // the kernel's CPU temperature (used while NBFC reports none)
-    std::function<double()> sensorGpu;
     std::function<qint64()> now;
 
-    // After every NBFC status read and every sensor round: the hottest temperature may have changed (the critical warning runs only
-    // when it did)
+    // After every fan driver read and every sensor round: the hottest temperature may have changed (the critical
+    // warning runs only when it did)
     void update();
 
 private:

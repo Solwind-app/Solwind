@@ -15,8 +15,8 @@ class FanService;
 class Sensors;
 class SampleHistory;
 
-// D-Bus: /solwind/Fans, interface solwind.Fans - NBFC's state, the configs, the graph's history, and (control mode)
-// the fans' settings, profiles, max fan, the safety limit and the NBFC service actions. Changes come as
+// D-Bus: /solwind/Fans, interface solwind.Fans - the fan plugin's state, its service and configs, the graph's history, and (control mode)
+// the fans' settings, profiles, max fan, the safety limit and the service actions. Changes come as
 // PropertiesChanged; every new graph sample also as Sampled.
 // Errors: solwind.Error.Usage (a wrong argument: exit 2 in the terminal), solwind.Error.Failed (refused now: exit 1).
 // Messages are in the UI language.
@@ -34,7 +34,7 @@ class FansApi : public QObject, protected QDBusContext
     Q_PROPERTY(bool ReadOnly READ readOnly)
     // (API 2) Why it can't write now and what fixes it: code, reason, command, action (docs/DBUS.md)
     Q_PROPERTY(QVariantMap WriteBlocked READ writeBlocked)
-    Q_PROPERTY(double Temp READ temp)                        // NBFC's temperature (°C, NaN while it isn't running)
+    Q_PROPERTY(double Temp READ temp)                        // the fan driver's temperature (°C, NaN if it gives none now)
     // [{ id, name, temp, auto, critical, current, target (%), rpm (NaN: none known), follows,
     //    linked; (API 3) state: what Solwind does with it now (auto | fixed | curve | boost | safety | linked), setting:
     //    what it runs by (as Global / FanSettings, whichever rules it; {} before Restored), followsTemp: the
@@ -42,8 +42,8 @@ class FansApi : public QObject, protected QDBusContext
     Q_PROPERTY(VariantMapList Fans READ fans)
     Q_PROPERTY(QString ConfigId READ configId)               // the config these fans belong to
     Q_PROPERTY(QString FileConfigId READ fileConfigId)       // selected in /etc/nbfc/nbfc.json
-    Q_PROPERTY(bool NoConfig READ noConfig)                  // none selected yet: NBFC can't start
-    Q_PROPERTY(bool ConfigPending READ configPending)        // selected, used after NBFC's next restart
+    Q_PROPERTY(bool NoConfig READ noConfig)                  // none selected yet: the service can't start
+    Q_PROPERTY(bool ConfigPending READ configPending)        // selected, used after the service's next restart
     Q_PROPERTY(bool BootEnabled READ bootEnabled)
     Q_PROPERTY(QStringList Configs READ configs)
     // { dirs: folders that had configs, fromDirs, fromCli: counts, cliCode: nbfc config -l's exit code (-1 = not run
@@ -68,7 +68,7 @@ class FansApi : public QObject, protected QDBusContext
     Q_PROPERTY(double Safety READ safety)                    // Fixed/Curve fans go to 100% at this temperature
     Q_PROPERTY(QList<int> SafetyHeld READ safetyHeld)        // fans held at 100% by the safety limit now
     Q_PROPERTY(bool Controlling READ controlling)            // Solwind drives fans (Fixed/Curve/max fan)
-    Q_PROPERTY(bool Holding READ holding)                    // an NBFC action that handed the fans back is running
+    Q_PROPERTY(bool Holding READ holding)                    // a service action that handed the fans back is running
     Q_PROPERTY(bool AdminBusy READ adminBusy)                // an action waits for the password dialog / runs
     Q_PROPERTY(QString Message READ message)                 // what that action waits for, or why it failed
     Q_PROPERTY(bool MessageError READ messageError)
@@ -152,7 +152,7 @@ public slots:
     Q_SCRIPTABLE void SetBoost(qlonglong minutes);
     Q_SCRIPTABLE void SetSafety(int celsius);                // 70..95
 
-    // NBFC service actions: they ask for the admin password (pkexec) and run in the background; Message / AdminBusy
+    // Service actions: they ask for the admin password (pkexec) and run in the background; Message / AdminBusy
     // follow them
     Q_SCRIPTABLE void StartService();
     Q_SCRIPTABLE void StopService();

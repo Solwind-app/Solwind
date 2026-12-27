@@ -150,6 +150,7 @@ QJsonValue andGet(const QJsonValue &p, const QString &key)
 }
 
 QString trim(const QString &s) { return trimWith(s, trimSpace); }
+QString lower(const QString &s) { return QLocale().toLower(s); }
 
 double parseFloat(const QString &raw)
 {
