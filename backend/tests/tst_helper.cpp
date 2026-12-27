@@ -732,6 +732,32 @@ private slots:
         QVERIFY(automatic());
     }
 
+    // NBFC is started while they are at 100 % for that: they still go back as soon as it is cooler, held or not. Not before:
+    // on automatic they stood still
+    void standingStillAndNbfcStarts()
+    {
+        const QByteArray json = hpPlugin().replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"");
+        const QJsonObject ping{ { u"op"_s, u"ping"_s } };
+        for (bool held : { false, true }) {
+            world();
+            put(hw + u"/fan1_input"_s, "0");
+            plugin(json);
+            auto c = holder();
+            QVERIFY(c);
+            QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+            QCOMPARE(code(c->call({ { u"op"_s, held ? u"auto"_s : u"release"_s }, { u"fan"_s, -1 } })), u"ok"_s);
+            temp(90);
+            advance(12000);
+            QCOMPARE(file(u"pwm1"_s), 255);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+            for (int i = 0; i < 20; ++i) { advance(1000); if (held) c->call(ping); }
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            temp(65);
+            for (int i = 0; i < 3; ++i) { advance(1000); if (held) c->call(ping); }
+            QCOMPARE(file(u"pwm1_enable"_s), 2);
+        }
+    }
     // The driver loaded again comes back as another hwmon<n>: watched there, held or not
     void standingStillAfterAReload()
     {
