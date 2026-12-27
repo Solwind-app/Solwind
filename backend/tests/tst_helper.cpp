@@ -674,17 +674,17 @@ private slots:
         temp(88);
         QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
         QVERIFY(automatic());
-        advance(9000);
+        advance(4000);
         QVERIFY(automatic());                                     // (fans need a moment to start)
-        advance(3000);
+        advance(2000);
         QVERIFY(full());
-        temp(75);
+        temp(65);
         advance(5000);
         QVERIFY(full());                                          // (it would only get hot again)
-        temp(69);
+        temp(59);
         advance(1100);
         QVERIFY(automatic());
-        temp(60);
+        temp(50);
         advance(181000);
         QVERIFY(automatic());
         QVERIFY(!h->hasLease());
@@ -692,7 +692,7 @@ private slots:
         advance(20000);
         QVERIFY(automatic());
         // They turn, or it isn't hot: nothing
-        for (const auto &[rpm, celsius] : { std::pair{ "1800", 95.0 }, std::pair{ "0", 80.0 } }) {
+        for (const auto &[rpm, celsius] : { std::pair{ "1800", 95.0 }, std::pair{ "0", 72.0 } }) {
             c = start(rpm);
             QVERIFY(c);
             QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
@@ -717,7 +717,7 @@ private slots:
         QVERIFY(next);
         advance(1000);
         QVERIFY(full());
-        temp(65);
+        temp(55);
         advance(1100);
         QVERIFY(automatic());
         QCOMPARE(code(next->call(toAuto)), u"ok"_s);
@@ -732,6 +732,29 @@ private slots:
         QVERIFY(automatic());
     }
 
+    // What a real laptop did (8BBD, 2026-12-27): solwindd quit, a load that grew, the fans at 0 RPM on automatic. CPU each
+    // second. Without this they stood still until 93 °C, where the trial was cut off
+    void standingStillAsMeasured()
+    {
+        const QByteArray json = hpPlugin().replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"");
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        plugin(json);
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        double hottest = 0;
+        for (double cpu : { 54, 64, 63, 63, 64, 66, 66, 66, 68, 71, 68, 68, 68, 74, 71, 72, 77, 78, 75, 79, 79, 81, 76, 80, 81, 82, 79, 87, 82, 85, 87, 87, 84, 87, 87, 83, 88, 85, 89, 89, 90, 90, 93 }) {
+            temp(cpu);
+            advance(1000);
+            if (file(u"pwm1_enable"_s) == 1) break;
+            hottest = std::max(hottest, cpu);
+        }
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QVERIFY2(hottest <= 82, qPrintable(QString::number(hottest)));
+    }
     // NBFC is started while they are at 100 % for that: they still go back as soon as it is cooler, held or not. Not before:
     // on automatic they stood still
     void standingStillAndNbfcStarts()
@@ -753,7 +776,7 @@ private slots:
             put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
             for (int i = 0; i < 20; ++i) { advance(1000); if (held) c->call(ping); }
             QCOMPARE(file(u"pwm1_enable"_s), 1);
-            temp(65);
+            temp(55);
             for (int i = 0; i < 3; ++i) { advance(1000); if (held) c->call(ping); }
             QCOMPARE(file(u"pwm1_enable"_s), 2);
         }

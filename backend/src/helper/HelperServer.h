@@ -53,9 +53,10 @@ constexpr qint64 noTempMs = 15000;         // a fan Solwind set, no temperature 
 constexpr qint64 applyEveryMs = 1000;      // speeds written at most this often (newer ones wait and replace)
 constexpr double maxLimit = 95, hyst = 3;
 // Fans given back to the firmware are watched this long: on some HP boards the driver's "automatic" stops them for up to
-// two minutes (Solwind-plugins' HARDWARE.md). Standing still at stillHot °C for stillMs: 100 % until below cooled °C
-constexpr qint64 watchMs = 180000, stillMs = 10000;
-constexpr double stillHot = 85, cooled = 70;
+// two minutes (Solwind-plugins' HARDWARE.md; measured on 8BBD: 124 s, and a growing load takes the CPU from 75 to 93 °C
+// in under half a minute). Standing still at stillHot °C for stillMs: 100 % until below cooled °C
+constexpr qint64 watchMs = 180000, stillMs = 5000;
+constexpr double stillHot = 75, cooled = 60;
 constexpr int maxLine = 4096, maxClients = 64, maxPerUid = 4;
 constexpr qint64 maxOutput = 64 * 1024;   // replies a client doesn't read: closed beyond this
 constexpr qint64 idleMs = 60000;           // a connection without the lease that says nothing for this long is closed

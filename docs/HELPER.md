@@ -24,7 +24,7 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
 5. **Who may write:** a user listed in `helper.conf`, with an active login session (`sd_uid_get_state`) to claim.
    The lease ends when that user logs out (neither `active` nor `online`) or is removed from the list.
 6. **It looks after the fans it gave back.** For three minutes after a hand-back it reads their RPM and the temperature. If
-   all of them stand still at 85 °C or more for 10 s, they run at 100 % until it is below 70 °C, whoever is or isn't
+   all of them stand still at 75 °C or more for 5 s, they run at 100 % until it is below 60 °C, whoever is or isn't
    connected; meanwhile `auto` and lower speeds get `hot`. It does the same for three minutes after it starts, unless `helper.conf` allows nobody. Some HP boards' driver leaves the fans at 0 RPM on automatic
    for up to two minutes. Only for a plugin whose fans have `rpm`.
 7. **Trust:** a `writeTested` plugin writes only on a board in its `testedBoards`, or on every board its driver supports if

@@ -160,7 +160,7 @@ solwind start
 About HP:
 
 - It uses the `pwm1` and `pwm2` of the hp-wmi driver: the official kernel's, from Linux 7.3 on, or the module above. Each has them only on the boards in its own list, so another kernel or the module can know a board the other doesn't.
-- **On the boards 8A3D, 8C2F, 8D2F and 8DD0 it only reads:** there the driver's own automatic mode can leave the fans standing still under load ([more](https://github.com/Solwind-app/Solwind-plugins/blob/main/HARDWARE.md#hp-fans)). In case another board does that too, the helper watches the fans it gave back and runs them at 100% if they stand still in the heat.
+- **On the boards 8A3D, 8C2F, 8D2F and 8DD0 it only reads:** there the driver's own automatic mode can leave the fans standing still under load ([more](https://github.com/Solwind-app/Solwind-plugins/blob/main/HARDWARE.md#hp-fans)). My own board does it too, for about two minutes after Solwind gives the fans back (`solwind quit`, all fans on Auto). So the helper watches them for three minutes and runs them at 100% if they stand still at 75 °C, until it is below 60 °C.
 - I tested it on one board, my 8BBD, and with a patched module: neither public list has that board yet. The official driver works the same way in its source, but nobody told me of trying it. On your board, watch the temperatures and the fans at first, and please send a [hardware report](https://github.com/Solwind-app/Solwind/issues/new?template=hardware-report.yml).
 - A fan that stands still although Solwind asks for half its speed or more goes back to automatic after 15 seconds, and Solwind tells you.
 - Both fans share one mode, so a fan on Auto next to a driven one runs at that one's speed.
