@@ -242,6 +242,13 @@ private slots:
         p->recommend([&](bool ok, const QStringList &f) { QVERIFY(ok); QVERIFY(f.isEmpty()); done = true; });
         QTRY_VERIFY(done);
         QCOMPARE(p->message(), u"No recommendation found"_s);
+        // NBFC goes by the laptop's name only: said with the answer
+        w->write(u"recommend.txt"_s, "TestB\n");
+        QTRY_VERIFY(p->configs().contains(u"TestB"_s));
+        done = false;
+        p->recommend([&](bool ok, const QStringList &f) { QVERIFY(ok); QCOMPARE(f, QStringList{ u"TestB"_s }); done = true; });
+        QTRY_VERIFY(done);
+        QVERIFY2(p->message().contains(u"only have a name like"_s), qPrintable(p->message()));
         QVERIFY(!p->messageError());
     }
 };

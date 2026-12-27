@@ -186,6 +186,9 @@ void NbfcPlugin::recommend(std::function<void(bool, const QStringList &)> done)
 {
     m_mon.recommend([this, done](bool ok, const QStringList &found) {
         if (ok && found.isEmpty()) setMessage(m_host.t(u"No recommendation found"_s), false);
+        // (nbfc config -r warns in a terminal only: names compared loosely, and a wrong config can write to the battery's
+        // registers)
+        else if (ok) setMessage(m_host.t(u"These configs only have a name like your laptop's. One for another laptop can do damage: try it in read-only mode first."_s), false);
         if (done) done(ok, found);
     });
 }

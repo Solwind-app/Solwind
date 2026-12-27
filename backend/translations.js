@@ -138,6 +138,7 @@ var dict = {
         "RGB, single zone": "RGB, tek bölge",
         "code %1": "kod %1",
         "Waiting for admin permission…": "Yönetici izni bekleniyor…",
+        "These configs only have a name like your laptop's. One for another laptop can do damage: try it in read-only mode first.": "Bu config'lerin sadece adı laptopunkine benziyor. Başka bir laptopunki zarar verebilir: önce salt okunur modda dene.",
         "No recommendation found": "Öneri bulunamadı",
         "Could not set the speed of fan %1: %2": "Fan %1 hızı yazılamadı: %2",
         "Fans may stay at a fixed speed": "Fanlar sabit hızda kalabilir",
