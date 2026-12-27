@@ -732,6 +732,43 @@ private slots:
         QVERIFY(automatic());
     }
 
+    // The driver loaded again comes back as another hwmon<n>: watched there, held or not
+    void standingStillAfterAReload()
+    {
+        const QByteArray json = hpPlugin().replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"");
+        for (bool held : { false, true }) {
+            world();
+            put(hw + u"/fan1_input"_s, "0");
+            plugin(json);
+            auto c = holder();
+            QVERIFY(c);
+            QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+            QCOMPARE(code(c->call({ { u"op"_s, held ? u"auto"_s : u"release"_s }, { u"fan"_s, -1 } })), u"ok"_s);
+            const QString other = root() + u"/sys/class/hwmon/hwmon8"_s;
+            QVERIFY(QDir().rename(hw, other));
+            hw = other;
+            temp(90);
+            advance(12000);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            QCOMPARE(file(u"pwm1"_s), 255);
+        }
+    }
+    // Started, it watches the fans a helper that died may have given back a moment ago; where nobody may write, none did
+    void watchedFromTheStart()
+    {
+        const QByteArray json = hpPlugin().replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"");
+        for (const auto &[conf, watched] : { std::pair{ "", true }, std::pair{ "{\"allow\": []}", false }, std::pair{ "{broken", false } }) {
+            world();
+            put(hw + u"/fan1_input"_s, "0");
+            plugin(json);
+            if (*conf) config(conf);
+            h->handBackLeftManual();
+            temp(90);
+            advance(12000);
+            QCOMPARE(file(u"pwm1_enable"_s), watched ? 1 : 2);
+        }
+    }
+
     // Fans without a pwm<N>, through the helper: an RPM target (0 = automatic) and a firmware curve
     void rpmTarget()
     {

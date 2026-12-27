@@ -1,7 +1,8 @@
 // SAFETY: this runs as root. It writes only through FanDriver (the plugin's plain file names in its hwmon folder,
 // whole numbers by the plugin's rules), only for a client whose uid the root-owned config allows, only from plugin files
 // root owns and nobody else can change. Anything it can't check (a broken config, a changed or unsafe plugin file) means
-// no writing and the fans back to automatic, never "go on with the defaults".
+// no writing and the fans back to automatic, never "go on with the defaults". One exception, towards the safe side: fans it
+// gave back that stand still in the heat get 100 % for a while, without a client (rest(), watchResting()).
 #include "HelperServer.h"
 
 #include "fan/JsonFanSpec.h"
@@ -531,6 +532,9 @@ QStringList HelperServer::handBackLeftManual()
 {
     QStringList done;
     if (!QFileInfo(m_opt.pluginDir).isDir()) return done;
+    QString why;
+    const auto conf = config(&why);
+    const bool someoneMayWrite = conf && !conf->allow.isEmpty();
     for (const PluginPath &p : pluginFiles(m_opt.pluginDir)) {
         if (!p.json) continue;
         QString code, error;
@@ -542,9 +546,10 @@ QStringList HelperServer::handBackLeftManual()
         const FanDriver::LeftManual left = d->handBackLeftManual();
         for (const QString &m : left.done) done << d->dir() + u'/' + m;
         for (const QString &f : left.failed) log(u"handing back failed, tried again every second: %1/%2"_s.arg(d->dir(), f));
-        // (watched whatever they read: a helper that died may have given them back a moment ago, by ExecStopPost)
+        // (watched whatever they read: a helper that died may have given them back a moment ago, by ExecStopPost. Where
+        // nobody may write, it had set none)
         if (!left.failed.isEmpty()) m_handBacks.push_back(std::move(d));
-        else if (d->sameDriver()) rest(std::move(d));
+        else if (someoneMayWrite && d->sameDriver()) rest(std::move(d));
     }
     for (const QString &f : done) log(u"left on manual, back to automatic: "_s + f);
     schedule();
@@ -582,6 +587,7 @@ void HelperServer::watchResting()
     const qint64 at = now();
     std::erase_if(m_resting, [&](Resting &r) {
         FanDriver &d = *r.drv;
+        d.relocate();
         const double t = temperature(d);
         if (r.full) {
             if (!(t < helper::cooled) || !handBackAll(d)) return false;
@@ -593,7 +599,6 @@ void HelperServer::watchResting()
         if (d.spec().conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return true;   // (NBFC has them now)
         if (!r.still.seen(d, t, at)) return !r.still.until;
         log(u"the fans stand still on automatic at %1 °C: 100 % until it is cooler"_s.arg(t));
-        d.relocate();
         QList<FanDriver::Mode> modes = d.modes();
         QString error;
         // (failed: seen again in a second)
@@ -608,7 +613,8 @@ void HelperServer::watchResting()
 void HelperServer::hotRule()
 {
     Lease &l = *m_lease;
-    const FanDriver &d = *l.drv;
+    FanDriver &d = *l.drv;
+    d.relocate();                                         // (loaded again, the driver can be another hwmon<n>)
     const double t = temperature(d);
     const qint64 at = now();
     const bool any = std::any_of(l.pct.begin(), l.pct.end(), [](int p) { return p >= 0; });
