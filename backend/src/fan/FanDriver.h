@@ -45,6 +45,7 @@ public:
     // the driver's top one then. nullopt: the driver doesn't tell
     std::optional<double> speed(int fan) const;
     std::optional<qint64> rpm(int fan) const;     // nullopt: no "rpm" file, or it couldn't be read
+    bool standsStill() const;              // no fan turns: every "rpm" file that can be read says 0, and one can
     // What each fan runs at for these speeds (-1: automatic). With one mode file for all of them a fan asked to be
     // automatic next to one with a speed runs at the highest speed asked
     QList<int> runsAt(const QList<int> &pct) const;
@@ -77,6 +78,8 @@ public:
 
 private:
     std::optional<double> written(int fan) const; // %, what the speed file says; nullopt: it couldn't be read
+    std::optional<qint64> value(const QString &file) const;
+    QByteArray text(int value) const;             // a value as the file takes it
     bool put(const QString &file, int value, QString *error) const;
     bool putAutomatic(const QString &modeFile, QString *error) const;
     // What a mode file reads proves that the firmware drives the fan
@@ -90,5 +93,6 @@ private:
     JsonFanSpec m_spec;
     Paths m_paths;
     QString m_dir;
+    mutable QString m_rpmDir;              // rpmHwmon's folder, as last found
     bool m_failed = false;                 // (unsure())
 };

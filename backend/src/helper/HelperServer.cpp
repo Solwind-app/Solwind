@@ -135,6 +135,8 @@ struct HelperServer::Lease {
     bool dirty = false;            // speeds asked that wait for the next write
     bool hot = false;
     std::optional<qint64> noTempSince;
+    Standstill still;              // while every fan is on automatic
+    bool rescue = false;           // hot because they stood still there: until it is cool, not only below the limit
 };
 
 HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(parent), m_opt(std::move(options))
@@ -165,6 +167,7 @@ HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(par
 HelperServer::~HelperServer()
 {
     if (m_lease) endLease(u"the helper stops"_s);
+    for (const Resting &r : m_resting) if (r.full) handBackAll(*r.drv);
     // (the sockets go with the server, their children; their signals must not reach this half-destroyed object)
     for (Client *c : std::as_const(m_clients)) {
         c->socket->disconnect(this);
@@ -375,7 +378,7 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     l->client = c;
     l->plugin = id;
     l->sha256 = sha;
-    const int n = int(spec->fans.size());
+    const int n = int(drv->spec().fans.size());
     l->pct = QList<int>(n, -1);
     l->asked = QList<int>(n, -1);
     l->written = QList<int>(n, -1);
@@ -388,6 +391,13 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
         return b->dir() == drv->dir() && std::all_of(theirs.begin(), theirs.end(), [&](const QString &f) { return files.contains(f); });
     };
     if (std::erase_if(m_handBacks, ours) > 0) l->handBack = !handBackAll(*drv);
+    // Fans still being watched, or at 100 % because they stood still: that goes on under this lease
+    std::erase_if(m_resting, [&](const Resting &r) {
+        if (!ours(r.drv)) return false;
+        l->still = r.still;
+        if (r.full) { l->hot = l->rescue = true; l->pct.fill(100); }
+        return true;
+    });
     l->drv = std::move(drv);
     l->lastPing = now();
     m_lease = std::move(l);
@@ -419,6 +429,7 @@ QJsonObject HelperServer::set(Client *c, const QJsonObject &req, bool toAuto)
         return fail(u"not-trusted"_s, u"the plugin isn't tested on this laptop any more"_s);
     }
     if (toAuto) {
+        if (l.rescue) return fail(u"hot"_s, u"the fans stood still on automatic in the heat: 100 % until it is cooler"_s);
         if (fan < 0) { l.pct.fill(-1); l.asked.fill(-1); }
         else l.pct[fan] = l.asked[fan] = -1;
         // (automatic goes at once: never held back)
@@ -466,7 +477,10 @@ QString HelperServer::apply()
     const QList<int> run = d.runsAt(l.pct);
     for (int i = 0; i < run.size(); ++i) l.written[i] = error.isEmpty() && run[i] >= 0 ? d.valueOf(i, run[i]).value_or(-1) : -1;
     if (!error.isEmpty()) log(u"writing %1 failed: %2"_s.arg(l.plugin, error));
-    else l.handBack = false;                              // (every fan is where this lease wants it, the automatic ones too)
+    else {
+        l.handBack = false;                               // (every fan is where this lease wants it, the automatic ones too)
+        if (std::all_of(run.begin(), run.end(), [](int p) { return p < 0; })) l.still.watch(now());
+    }
     l.lastError = error;
     return error;
 }
@@ -485,8 +499,14 @@ void HelperServer::endLease(const QString &why)
 {
     if (!m_lease) return;
     std::unique_ptr<Lease> l = std::move(m_lease);
+    if (l->rescue) {
+        log(u"the fans of %1 stay at 100 % until it is cooler: %2"_s.arg(l->plugin, why));
+        m_resting.push_back({ std::move(l->drv), {}, true });
+        return;
+    }
     if (handBackAll(*l->drv)) {
         log(u"the fans of %1 are back to automatic: %2"_s.arg(l->plugin, why));
+        rest(std::move(l->drv));
         return;
     }
     // Not given back: nothing else would ever try again (the helper doesn't stop, so ExecStopPost doesn't run)
@@ -499,6 +519,7 @@ void HelperServer::retryHandBacks()
     for (auto it = m_handBacks.begin(); it != m_handBacks.end();) {
         if (handBackAll(**it)) {
             log(u"the fans of %1 are back to automatic now"_s.arg((*it)->spec().hwmonName));
+            rest(std::move(*it));
             it = m_handBacks.erase(it);
         } else {
             ++it;
@@ -521,11 +542,65 @@ QStringList HelperServer::handBackLeftManual()
         const FanDriver::LeftManual left = d->handBackLeftManual();
         for (const QString &m : left.done) done << d->dir() + u'/' + m;
         for (const QString &f : left.failed) log(u"handing back failed, tried again every second: %1/%2"_s.arg(d->dir(), f));
+        // (watched whatever they read: a helper that died may have given them back a moment ago, by ExecStopPost)
         if (!left.failed.isEmpty()) m_handBacks.push_back(std::move(d));
+        else if (d->sameDriver()) rest(std::move(d));
     }
     for (const QString &f : done) log(u"left on manual, back to automatic: "_s + f);
     schedule();
     return done;
+}
+
+// ---------- fans that are the firmware's again ----------
+
+double HelperServer::temperature(const FanDriver &d) const
+{
+    if (d.spec().temperature == u"cpu"_s) return sysfs::readMilliCelsius(sysfs::cpuTempFile(m_opt.paths));
+    return sysfs::readMilliCelsius(d.dir().isEmpty() ? QString() : d.dir() + u'/' + d.spec().temperature);
+}
+
+bool HelperServer::Standstill::seen(const FanDriver &d, double temp, qint64 at)
+{
+    if (!until) return false;
+    if (at >= *until) { until.reset(); return false; }
+    if (!(temp >= helper::stillHot) || !d.standsStill()) { since.reset(); return false; }
+    if (!since) since = at;
+    return at - *since >= helper::stillMs;
+}
+
+void HelperServer::rest(std::unique_ptr<FanDriver> d)
+{
+    const auto &fans = d->spec().fans;
+    if (std::none_of(fans.begin(), fans.end(), [](const JsonFanSpec::Fan &f) { return !f.rpm.isEmpty(); })) return;   // (nothing would show it)
+    Resting r{ std::move(d), {}, false };
+    r.still.watch(now());
+    m_resting.push_back(std::move(r));
+}
+
+void HelperServer::watchResting()
+{
+    const qint64 at = now();
+    std::erase_if(m_resting, [&](Resting &r) {
+        FanDriver &d = *r.drv;
+        const double t = temperature(d);
+        if (r.full) {
+            if (!(t < helper::cooled) || !handBackAll(d)) return false;
+            log(u"it is cooler (%1 °C): the fans are back to automatic"_s.arg(t));
+            r.full = false;
+            r.still.watch(at);
+            return false;
+        }
+        if (d.spec().conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return true;   // (NBFC has them now)
+        if (!r.still.seen(d, t, at)) return !r.still.until;
+        log(u"the fans stand still on automatic at %1 °C: 100 % until it is cooler"_s.arg(t));
+        d.relocate();
+        QList<FanDriver::Mode> modes = d.modes();
+        QString error;
+        // (failed: seen again in a second)
+        r.full = d.apply(QList<int>(d.spec().fans.size(), 100), modes, true, false, &error) == FanDriver::Problem::None;
+        if (!r.full) log(u"writing 100 % failed: "_s + error);
+        return false;
+    });
 }
 
 // ---------- the timers ----------
@@ -534,20 +609,26 @@ void HelperServer::hotRule()
 {
     Lease &l = *m_lease;
     const FanDriver &d = *l.drv;
+    const double t = temperature(d);
+    const qint64 at = now();
     const bool any = std::any_of(l.pct.begin(), l.pct.end(), [](int p) { return p >= 0; });
-    if (!any) { l.hot = false; l.noTempSince.reset(); return; }
+    if (!any) {
+        l.hot = l.rescue = l.still.seen(d, t, at);
+        l.noTempSince.reset();
+        if (!l.rescue) return;
+        log(u"%1: the fans stand still on automatic at %2 °C: 100 % until it is cooler"_s.arg(l.plugin).arg(t));
+        l.pct.fill(100);
+        apply();
+        return;
+    }
     const bool wasHot = l.hot;
     QString error;
     const auto conf = config(&error);
     if (!conf) { endLease(u"the config can't be used: "_s + error); return; }
-    const QString file = d.spec().temperature == u"cpu"_s ? sysfs::cpuTempFile(m_opt.paths)
-                                                           : (d.dir().isEmpty() ? QString() : d.dir() + u'/' + d.spec().temperature);
-    const double t = sysfs::readMilliCelsius(file);
-    const qint64 at = now();
     if (std::isfinite(t)) {
         l.noTempSince.reset();
         if (t >= conf->limit) l.hot = true;
-        else if (t < conf->limit - helper::hyst) l.hot = false;
+        else if (t < (l.rescue ? helper::cooled : conf->limit - helper::hyst)) l.hot = l.rescue = false;
     } else {
         if (!l.noTempSince) l.noTempSince = at;
         if (at - *l.noTempSince >= helper::noTempMs) l.hot = true;
@@ -580,7 +661,7 @@ std::optional<qint64> HelperServer::dueIn() const
     const auto by = [&](qint64 when) { due = std::min(due.value_or(when), when); };
     for (const Client *c : m_clients)
         if (!m_lease || m_lease->client != c) by(c->lastSeen + helper::idleMs);
-    if (m_lease || !m_handBacks.empty()) by(m_lastCheck < 0 ? at : m_lastCheck + 1000);
+    if (m_lease || !m_handBacks.empty() || !m_resting.empty()) by(m_lastCheck < 0 ? at : m_lastCheck + 1000);
     if (m_lease) {
         by(m_lease->lastPing + helper::leaseMs);
         if (m_lease->dirty) by(m_lease->lastApply + helper::applyEveryMs);
@@ -607,9 +688,10 @@ void HelperServer::tick()
         if ((!m_lease || m_lease->client != c) && at - c->lastSeen >= helper::idleMs) idle << c->socket;
     for (QLocalSocket *s : idle) s->abort();
     if (!m_lease) {
-        if (!m_handBacks.empty() && (m_lastCheck < 0 || at - m_lastCheck >= 1000 || at < m_lastCheck)) {
+        if ((!m_handBacks.empty() || !m_resting.empty()) && (m_lastCheck < 0 || at - m_lastCheck >= 1000 || at < m_lastCheck)) {
             m_lastCheck = at;
             retryHandBacks();
+            watchResting();
         }
         return;
     }
@@ -618,6 +700,7 @@ void HelperServer::tick()
     if (m_lastCheck < 0 || at - m_lastCheck >= 1000 || at < m_lastCheck) {
         m_lastCheck = at;
         retryHandBacks();
+        watchResting();
         if (!m_lease) return;
         if (!mayWriteNow()) { endLease(u"the plugin may not write any more (its test mode ended)"_s); return; }
         // The holder still allowed (solwind helper deny) and still logged in

@@ -652,6 +652,86 @@ private slots:
         QCOMPARE(now(), 2);
     }
 
+    // Some HP boards' "automatic" stops the fans for up to two minutes, however hot it gets: seen, and 100 % until it is cool
+    void standingStillOnAutomatic()
+    {
+        const QByteArray json = hpPlugin().replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"")
+                                          .replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\"");
+        const auto start = [&](const char *rpm) {
+            world();
+            put(hw + u"/fan1_input"_s, rpm);
+            put(hw + u"/fan2_input"_s, rpm);
+            plugin(json);
+            auto c = holder();
+            if (c && code(setFan(*c, 0, 60)) != u"ok"_s) c.reset();
+            return c;
+        };
+        const auto full = [&] { return file(u"pwm1_enable"_s) == 1 && file(u"pwm1"_s) == 255 && file(u"pwm2"_s) == 255; };
+        const auto automatic = [&] { return file(u"pwm1_enable"_s) == 2; };
+        // Nobody holds the fans any more (quit, crash)
+        auto c = start("0");
+        QVERIFY(c);
+        temp(88);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QVERIFY(automatic());
+        advance(9000);
+        QVERIFY(automatic());                                     // (fans need a moment to start)
+        advance(3000);
+        QVERIFY(full());
+        temp(75);
+        advance(5000);
+        QVERIFY(full());                                          // (it would only get hot again)
+        temp(69);
+        advance(1100);
+        QVERIFY(automatic());
+        temp(60);
+        advance(181000);
+        QVERIFY(automatic());
+        QVERIFY(!h->hasLease());
+        temp(95);                                                 // three minutes later the fans are the firmware's alone
+        advance(20000);
+        QVERIFY(automatic());
+        // They turn, or it isn't hot: nothing
+        for (const auto &[rpm, celsius] : { std::pair{ "1800", 95.0 }, std::pair{ "0", 80.0 } }) {
+            c = start(rpm);
+            QVERIFY(c);
+            QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+            temp(celsius);
+            advance(30000);
+            QVERIFY(automatic());
+        }
+        // Held, all on automatic (the Auto profile chosen under load): the same, and automatic is refused until it is cool
+        c = start("0");
+        QVERIFY(c);
+        const QJsonObject toAuto{ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } }, ping{ { u"op"_s, u"ping"_s } };
+        QCOMPARE(code(c->call(toAuto)), u"ok"_s);
+        temp(90);
+        for (int i = 0; i < 12; ++i) { advance(1000); QCOMPARE(code(c->call(ping)), u"ok"_s); }
+        QVERIFY(full());
+        QCOMPARE(code(c->call(toAuto)), u"hot"_s);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"hot"_s);
+        // Its client goes meanwhile: they stay at 100 %, and the next one takes that over
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QVERIFY(full());
+        auto next = holder();
+        QVERIFY(next);
+        advance(1000);
+        QVERIFY(full());
+        temp(65);
+        advance(1100);
+        QVERIFY(automatic());
+        QCOMPARE(code(next->call(toAuto)), u"ok"_s);
+        // The helper stops while they are at 100 %: back to the firmware, nobody could do it later
+        c = start("0");
+        QVERIFY(c);
+        temp(90);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        advance(12000);
+        QVERIFY(full());
+        h.reset();
+        QVERIFY(automatic());
+    }
+
     // Fans without a pwm<N>, through the helper: an RPM target (0 = automatic) and a firmware curve
     void rpmTarget()
     {

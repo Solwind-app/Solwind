@@ -3,7 +3,8 @@
 // solwind-helper (docs/HELPER.md): the only process that writes fan files. It runs as root, listens on a unix socket,
 // lets one allowed client at a time hold a lease and write through root-owned JSON fan plugins, and applies four rules
 // itself: only the plugin's files and values, the fans back to automatic when the client goes (closed connection or
-// 15 s without a ping), 100 % at the hard temperature limit, one writer.
+// 15 s without a ping), 100 % at the hard temperature limit, one writer. And it looks after fans it gave back: some
+// firmwares leave them standing still for a while, however hot it gets.
 
 #include "core/Paths.h"
 #include "fan/FanDriver.h"
@@ -51,6 +52,10 @@ constexpr qint64 leaseMs = 15000;          // without a ping for this long: ever
 constexpr qint64 noTempMs = 15000;         // a fan Solwind set, no temperature for this long: 100 %
 constexpr qint64 applyEveryMs = 1000;      // speeds written at most this often (newer ones wait and replace)
 constexpr double maxLimit = 95, hyst = 3;
+// Fans given back to the firmware are watched this long: on some HP boards the driver's "automatic" stops them for up to
+// two minutes (Solwind-plugins' HARDWARE.md). Standing still at stillHot °C for stillMs: 100 % until below cooled °C
+constexpr qint64 watchMs = 180000, stillMs = 10000;
+constexpr double stillHot = 85, cooled = 70;
 constexpr int maxLine = 4096, maxClients = 64, maxPerUid = 4;
 constexpr qint64 maxOutput = 64 * 1024;   // replies a client doesn't read: closed beyond this
 constexpr qint64 idleMs = 60000;           // a connection without the lease that says nothing for this long is closed
@@ -106,6 +111,16 @@ private:
     bool handBackAll(FanDriver &d);            // every mode file to automatic; false: one write failed
     void retryHandBacks();                     // the ones that failed, again (each second, until they took)
     void hotRule();
+    double temperature(const FanDriver &d) const;   // what the plugin goes by, °C; NaN if it can't be read
+    // Watches fans that are the firmware's again (helper::watchMs)
+    struct Standstill {
+        std::optional<qint64> until, since;
+        void watch(qint64 at) { until = at + helper::watchMs; since.reset(); }
+        bool seen(const FanDriver &d, double temp, qint64 at);   // they stand still in the heat, long enough to act
+    };
+    struct Resting { std::unique_ptr<FanDriver> drv; Standstill still; bool full = false; };   // full: at 100 % again
+    void rest(std::unique_ptr<FanDriver> d);   // given back, nobody holds them: watched
+    void watchResting();
 
     HelperOptions m_opt;
     QLocalServer *m_server = nullptr;
@@ -118,4 +133,5 @@ private:
     QTimer m_timer;
     qint64 m_lastCheck = -1;                   // when the files were checked last (tick)
     std::vector<std::unique_ptr<FanDriver>> m_handBacks;   // hand-backs that failed: tried again
+    std::vector<Resting> m_resting;
 };

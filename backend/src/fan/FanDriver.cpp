@@ -1,4 +1,5 @@
-// SAFETY: only plain file names from the spec, inside the folder of the hwmon driver it names; only whole numbers:
+// SAFETY: only plain file names from the spec, inside the folder of the hwmon driver it names (or msi-ec's platform
+// folder, where only cooler_boost is ever written, "on" or "off"); else only whole numbers:
 // the spec's manual/auto/reset values and speeds clamped to range(), which has no value that means automatic.
 #include "FanDriver.h"
 
@@ -25,19 +26,28 @@ int stepUp(int value, int step) { return (value + step - 1) / step * step; }
 FanDriver::FanDriver(JsonFanSpec spec, Paths paths) : m_spec(std::move(spec)), m_paths(std::move(paths))
 {
     m_dir = find(m_spec, m_paths);
+    if (m_dir.isEmpty()) return;
+    const auto missing = std::find_if(m_spec.fans.begin(), m_spec.fans.end(), [this](const JsonFanSpec::Fan &f) {
+        return f.optional && !QFileInfo::exists(m_dir + u'/' + point(f.pwm, 1));
+    });
+    m_spec.fans.erase(missing, m_spec.fans.end());
 }
 
 QString FanDriver::find(const JsonFanSpec &spec, const Paths &paths)
 {
     for (auto it = spec.dmi.begin(); it != spec.dmi.end(); ++it)
         if (!it.value().contains(sysfs::dmi(paths, it.key()))) return QString();
-    return sysfs::findHwmon(paths, spec.hwmonName, needs(spec));
+    const QStringList files = needs(spec);
+    if (spec.platform.isEmpty()) return sysfs::findHwmon(paths, spec.hwmonName, files);
+    const QString dir = paths.sys(u"/devices/platform/"_s + spec.platform);
+    return std::all_of(files.begin(), files.end(), [&](const QString &f) { return QFileInfo::exists(dir + u'/' + f); }) ? dir : QString();
 }
 
 QStringList FanDriver::needs(const JsonFanSpec &spec)
 {
     QStringList files = spec.hwmonFiles;
     for (int i = 0; i < spec.fans.size(); ++i) {
+        if (spec.fans[i].optional) break;
         const QString &f = spec.fans[i].pwm;
         files << point(f, 1) << spec.modeOf(i);
         // (the driver's own board list is trusted only while a fan that stands still would show)
@@ -59,16 +69,29 @@ bool FanDriver::relocate()
 
 bool FanDriver::sameDriver() const
 {
-    return !m_dir.isEmpty() && sysfs::readText(m_dir + u"/name"_s) == m_spec.hwmonName
+    return !m_dir.isEmpty() && (!m_spec.platform.isEmpty() || sysfs::readText(m_dir + u"/name"_s) == m_spec.hwmonName)
         && QFileInfo::exists(m_dir + u'/' + modeFiles().first());
 }
 
 // ---------- what the files say ----------
 
+// A mode file's or a speed file's number (msi-ec's switch: "on" is 1, "off" 0)
+std::optional<qint64> FanDriver::value(const QString &file) const
+{
+    if (m_spec.speed != Speed::Full) return sysfs::readInt(m_dir + u'/' + file);
+    const QString text = sysfs::readText(m_dir + u'/' + file);
+    return text == u"on"_s ? std::optional<qint64>(1) : text == u"off"_s ? std::optional<qint64>(0) : std::nullopt;
+}
+
+QByteArray FanDriver::text(int value) const
+{
+    return m_spec.speed == Speed::Full ? QByteArray(value ? "on" : "off") : QByteArray::number(value);
+}
+
 QList<FanDriver::Mode> FanDriver::modes() const
 {
     const auto read = [&](const QString &file) {
-        const auto v = sysfs::readInt(m_dir + u'/' + file);
+        const auto v = value(file);
         // (no read permission for anyone is how sysfs shows a write-only file: root can't read it either)
         if (!v) return QFile::permissions(m_dir + u'/' + file) & (QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther)
                        ? Mode::Unknown : Mode::Untold;
@@ -91,6 +114,7 @@ std::optional<double> FanDriver::written(int fan) const
 std::optional<double> FanDriver::speed(int fan) const
 {
     if (m_spec.speed == Speed::Pwm) return written(fan);
+    if (m_spec.speed == Speed::Full) return std::nullopt;
     const auto now = rpm(fan);
     const auto top = now ? sysfs::readInt(m_dir + u'/' + limitFile(m_spec.fans[fan].rpm, u"_max"_s)) : std::nullopt;
     return top && *top > 0 ? std::optional(std::clamp(double(*now) * 100.0 / double(*top), 0.0, 100.0)) : std::nullopt;
@@ -99,7 +123,22 @@ std::optional<double> FanDriver::speed(int fan) const
 std::optional<qint64> FanDriver::rpm(int fan) const
 {
     const QString &file = m_spec.fans[fan].rpm;
-    return file.isEmpty() ? std::nullopt : sysfs::readInt(m_dir + u'/' + file);
+    if (file.isEmpty()) return std::nullopt;
+    if (m_spec.rpmHwmon.isEmpty()) return sysfs::readInt(m_dir + u'/' + file);
+    // (looked up again when it isn't there any more: a reload can give it another number)
+    if (m_rpmDir.isEmpty() || !QFileInfo::exists(m_rpmDir + u'/' + file)) m_rpmDir = sysfs::findHwmon(m_paths, m_spec.rpmHwmon, { file });
+    return m_rpmDir.isEmpty() ? std::nullopt : sysfs::readInt(m_rpmDir + u'/' + file);
+}
+
+bool FanDriver::standsStill() const
+{
+    bool known = false;
+    for (int i = 0; i < m_spec.fans.size(); ++i) {
+        const auto now = rpm(i);
+        if (now.value_or(0) != 0) return false;
+        known = known || now;
+    }
+    return known;
 }
 
 QList<int> FanDriver::runsAt(const QList<int> &pct) const
@@ -171,7 +210,7 @@ QStringList FanDriver::writeFiles() const
 
 bool FanDriver::put(const QString &file, int value, QString *error) const
 {
-    return sysfs::write(m_dir + u'/' + file, QByteArray::number(value), error);
+    return sysfs::write(m_dir + u'/' + file, text(value), error);
 }
 
 FanDriver::Problem FanDriver::apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error)
@@ -267,7 +306,7 @@ QStringList FanDriver::handBack()
     QStringList failed;
     for (const QString &f : modeFiles()) {
         QString why;
-        if (!provesAutomatic(sysfs::readInt(m_dir + u'/' + f)) && !putAutomatic(f, &why)) failed << f + u": "_s + why;
+        if (!provesAutomatic(value(f)) && !putAutomatic(f, &why)) failed << f + u": "_s + why;
     }
     m_failed = !failed.isEmpty();
     return failed;
@@ -278,7 +317,7 @@ FanDriver::LeftManual FanDriver::handBackLeftManual() const
     LeftManual out;
     if (!sameDriver()) return out;
     for (const QString &f : modeFiles()) {
-        const auto v = sysfs::readInt(m_dir + u'/' + f);
+        const auto v = value(f);
         // (a mode of neither kind isn't Solwind's: another program's, or the driver's full speed)
         const bool other = v && !m_spec.zeroIsAutomatic && m_spec.speed != Speed::Curve && *v != m_spec.manual;
         if (provesAutomatic(v) || other) continue;
@@ -292,8 +331,8 @@ FanDriver::LeftManual FanDriver::handBackLeftManual() const
 QStringList FanDriver::handBackCommand() const
 {
     if (m_dir.isEmpty()) return {};
-    // (the values are whole numbers 0-9 checked when the file was read; the files are plain names in the folder)
-    const QString one = !m_spec.reset ? u"echo %1 > \"$f\" || r=1"_s.arg(m_spec.autoValue)
+    // (the values are whole numbers 0-9 checked when the file was read, or "off"; the files are plain names in the folder)
+    const QString one = !m_spec.reset ? u"echo %1 > \"$f\" || r=1"_s.arg(QString::fromLatin1(text(m_spec.autoValue)))
         // (putAutomatic(), step by step)
         : u"{ echo %1 > \"$f\" && echo %2 > \"$f\" && echo %1 > \"$f\"; } || { echo %3 > \"$f\"; r=1; }"_s
               .arg(*m_spec.reset).arg(m_spec.manual).arg(m_spec.autoValue);
