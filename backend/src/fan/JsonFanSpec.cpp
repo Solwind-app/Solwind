@@ -132,7 +132,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     const QJsonObject &f = part;
     Reader r{ error };
     r.only(f, { u"trust"_s, u"match"_s, u"hwmon"_s, u"mode"_s, u"zeroIsAutomatic"_s, u"fans"_s, u"pwmMax"_s, u"minPercent"_s, u"temperature"_s,
-                u"configId"_s, u"conflicts"_s, u"firmwareTakesOver"_s, u"testedBoards"_s }, w);
+                u"configId"_s, u"conflicts"_s, u"firmwareTakesOver"_s, u"testedBoards"_s, u"driverKnowsBoards"_s }, w);
     JsonFanSpec s;
     const QString trust = r.str(f, u"trust"_s, w, true);
     if (trust == u"readOnly"_s) s.trust = Trust::ReadOnly;
@@ -144,6 +144,9 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
         r.fail(u"fan: \"writeTested\" needs \"testedBoards\", the boards (board_name) it was tested on"_s);
     if (r.ok && s.trust != Trust::WriteTested && !s.testedBoards.isEmpty())
         r.fail(u"fan: \"testedBoards\" only goes with \"writeTested\""_s);
+    s.driverKnowsBoards = r.boolean(f, u"driverKnowsBoards"_s, w, false);
+    if (r.ok && s.driverKnowsBoards && s.trust != Trust::WriteTested)
+        r.fail(u"fan: \"driverKnowsBoards\" only goes with \"writeTested\""_s);
     const QJsonObject match = r.object(f, u"match"_s, w, false);
     r.only(match, { u"dmi"_s }, u"fan.match"_s);
     const QJsonObject dmi = r.object(match, u"dmi"_s, u"fan.match"_s, false);
@@ -188,6 +191,8 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
             r.fail(u"fan.fans: \"%1\" is given to two fans"_s.arg(one.pwm));
         s.fans << one;
     }
+    if (r.ok && s.driverKnowsBoards && std::any_of(s.fans.cbegin(), s.fans.cend(), [](const JsonFanSpec::Fan &o) { return o.rpm.isEmpty(); }))
+        r.fail(u"fan: \"driverKnowsBoards\" needs the \"rpm\" of every fan (what shows that a board doesn't take the speeds)"_s);
     checkSpeedKind(r, f, s);
     checkSwitches(r, s);
     s.pwmMax = r.integer(f, u"pwmMax"_s, w, 1, 65535, 255);
@@ -207,5 +212,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
 JsonFanSpec::Trust JsonFanSpec::trustHere(const Paths &paths) const
 {
     if (trust != Trust::WriteTested) return trust;
-    return testedBoards.contains(sysfs::dmi(paths, u"board_name"_s)) ? Trust::WriteTested : Trust::Untested;
+    return driverKnowsBoards || testedHere(paths) ? Trust::WriteTested : Trust::Untested;
 }
+
+bool JsonFanSpec::testedHere(const Paths &paths) const { return testedBoards.contains(sysfs::dmi(paths, u"board_name"_s)); }

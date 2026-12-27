@@ -169,6 +169,10 @@ FanPlugin::Trust JsonFan::trust() const
 
 void JsonFan::start()
 {
+    if (m_spec.driverKnowsBoards && !m_spec.testedHere(m_host.paths()))
+        std::fprintf(stderr, "solwindd: %s writes here because the driver supports this board (%s); nobody told of trying it on one yet. "
+                             "Watch the temperatures and the fan speeds at first\n", qPrintable(m_id),
+                     qPrintable(sysfs::dmi(m_host.paths(), u"board_name"_s)));
     m_nbfc = m_spec.conflictsNbfc && sysfs::nbfcRuns(m_host.paths());
     if (!m_helperSha.isEmpty()) {
         // (the helper hands back what a helper that died left on manual)

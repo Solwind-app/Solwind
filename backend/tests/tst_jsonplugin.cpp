@@ -228,6 +228,12 @@ private slots:
         QByteArray boardsUntested = sharedFan;
         boardsUntested.replace("\"writeTested\"", "\"untested\"");
         QCOMPARE(refused(boardsUntested, u"Test/shared"_s), u"fan: \"testedBoards\" only goes with \"writeTested\""_s);
+        // The driver's own board list only counts for a plugin somebody ran, and only while a fan that doesn't turn shows
+        QByteArray driverList = sharedFan;
+        driverList.replace("\"pwmMax\": 255,", "\"pwmMax\": 255, \"driverKnowsBoards\": true,");
+        QCOMPARE(refused(driverList, u"Test/shared"_s), u"fan: \"driverKnowsBoards\" needs the \"rpm\" of every fan (what shows that a board doesn't take the speeds)"_s);
+        driverList.replace("\"writeTested\", \"testedBoards\": [\"8BBD\", \"8A44\"]", "\"untested\"");
+        QCOMPARE(refused(driverList, u"Test/shared"_s), u"fan: \"driverKnowsBoards\" only goes with \"writeTested\""_s);
         QByteArray same = sharedFan;
         same.replace("\"auto\": 2", "\"auto\": 1");
         QCOMPARE(refused(same, u"Test/shared"_s), u"fan.mode: \"manual\" and \"auto\" must differ"_s);
@@ -667,6 +673,15 @@ private slots:
         load(tested, u"Test/perfan"_s);
         QCOMPARE(p->trust(), FanPlugin::Trust::Untested);
         QVERIFY(p->handBackCommand().isEmpty());
+        // ... unless the driver itself has the speed files only on the boards it supports (hp-wmi): it writes on all of them
+        tested.replace("\"minPercent\"", "\"driverKnowsBoards\": true, \"minPercent\"")
+            .replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"").replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\"");
+        load(tested, u"Test/perfan"_s);
+        QCOMPARE(p->trust(), FanPlugin::Trust::WriteTested);
+        percent(0, 60);
+        QCOMPARE(file(u"pwm1"_s), 153);
+        QCOMPARE(p->handBackCommand().mid(4), (QStringList{ hw + u"/pwm1_enable"_s, hw + u"/pwm2_enable"_s }));
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }), QString());
     }
     // Tested on this laptop (solwind plugin test): like a writeTested one, a manual mode left behind goes back, and the
     // hand-back is recorded

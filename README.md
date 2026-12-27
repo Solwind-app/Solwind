@@ -58,7 +58,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. "Tested" 
 
 | Laptop | Fans | Keyboard | Tested |
 |---|---|---|---|
-| HP Victus 16-r0xxx (board 8BBD) | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` (or `HP/hp-wmi-keyboard-json`, nothing to build): color, brightness, effects | Tested |
+| HP Victus 16-r0xxx (board 8BBD) | `NBFC/nbfc`, or `HP/hp-wmi-fan` with the module patched for this board (the public one [doesn't know it yet](#hp-fans-without-nbfc)) | `HP/hp-wmi-keyboard` (or `HP/hp-wmi-keyboard-json`, nothing to build): color, brightness, effects | Tested |
 | Acer Aspire E5-573G | `NBFC/nbfc` with the `Acer Aspire E5-575G` config | | Tested |
 | Other laptops with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Driver only |
 | Other HP Victus / OMEN boards the [module](https://github.com/TUXOV/hp-wmi-fan-and-backlight-control) supports, single-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` | Driver only |
@@ -154,9 +154,11 @@ solwind helper install HP/hp-wmi-fan
 solwind start
 ```
 
-- The plugin is tested on board 8BBD only. On any other board, `solwind helper test HP/hp-wmi-fan` lets it write for 2 hours while you watch the fans.
+- It works on every board the module controls fans on: the module has `pwm1` and `pwm2` only there. Is yours one? `solwind plugins` says whether the plugin fits.
+- I run it on one of them, board 8BBD, and that one needs a patched module: the public one doesn't list it yet. On your board, watch the temperatures and the fans at first, and please send a [hardware report](https://github.com/Solwind-app/Solwind/issues/new?template=hardware-report.yml).
+- A fan that doesn't turn although Solwind asks for half its speed or more goes back to automatic after 15 seconds, and Solwind tells you.
 - Both fans share one mode, so a fan on Auto next to a driven one runs at that one's speed.
-- The lowest speed Solwind writes is 42% of the range (about 2000 RPM on 8BBD); only automatic control stops the fans.
+- The lowest speed Solwind writes is 42% of the range (about 2000 RPM on mine); only automatic control stops the fans.
 
 To go back to NBFC:
 

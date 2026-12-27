@@ -31,6 +31,8 @@ struct JsonPluginFile {
 // "fan": { "trust": "readOnly" | "untested" | "writeTested" (required),
 //   "testedBoards": ["<board_name>", ...] (required with writeTested: it is writeTested only on these boards, untested
 //     on every other one),
+//   "driverKnowsBoards": true (with writeTested: the driver has the speed files only on the boards it supports, so its
+//     list decides: writeTested wherever they are. Every fan needs "rpm": a board that takes no speeds shows there),
 //   "match": { "dmi": { "<dmi field>": ["<value>", ...] } } (optional: every field listed must have one of its values),
 //   "hwmon": { "name": "<hwmon name>", "files": ["<file>", ...] } (the driver: the first hwmon with this name and files),
 //   "mode": { "file": "pwm1_enable" | "pwm{n}_enable", "manual": 1, "auto": 2 } ({n}: the fan's number, 1.. -
@@ -58,6 +60,7 @@ struct JsonFanSpec {
     };
     Trust trust = Trust::ReadOnly;
     QStringList testedBoards;
+    bool driverKnowsBoards = false;
     QHash<QString, QStringList> dmi;
     QString hwmonName;
     QStringList hwmonFiles;
@@ -77,8 +80,10 @@ struct JsonFanSpec {
 
     // part: the file's "fan" object; pluginId: the default configId
     static std::optional<JsonFanSpec> parse(const QJsonObject &part, const QString &pluginId, QString *error);
-    // The trust on this laptop: writeTested only on a board in testedBoards
+    // The trust on this laptop: writeTested only on a board in testedBoards, or wherever the driver supports it
+    // (driverKnowsBoards; asked once its files were found)
     Trust trustHere(const Paths &paths) const;
+    bool testedHere(const Paths &paths) const;           // somebody ran it on this very board
     // It writes on this laptop: trusted to, or untested and being tested on it (FanController::canWrite is the same rule)
     bool mayWrite(const Paths &paths) const
     {

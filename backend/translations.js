@@ -44,6 +44,7 @@ var dict = {
         "Downloading %1 (commit %2) from %3": "%1 indiriliyor (commit %2), kaynak: %3",
         "Downloading failed (log: %1):": "İndirme başarısız (günlük: %1):",
         "Everything is up to date": "Hepsi güncel",
+        "  (the driver supports this board; it was tested on: %1)": "  (sürücü bu kartı destekliyor; denendiği kart: %1)",
         "fits this computer": "bu bilgisayara uyuyor",
         "From a local folder, not checked against the catalog: %1": "Yerel klasörden, katalogla karşılaştırılmadan: %1",
         "git is needed to download plugins": "Eklentileri indirmek için git gerekli",

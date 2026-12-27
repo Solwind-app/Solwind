@@ -92,6 +92,8 @@ bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream
     const auto trust = s.trustHere(paths);
     out << t(u"  trust here: %1"_s).arg(trust == JsonFanSpec::Trust::WriteTested ? u"writeTested"_s
                                         : trust == JsonFanSpec::Trust::Untested ? u"untested"_s : u"readOnly"_s) << Qt::endl;
+    if (s.driverKnowsBoards && !s.testedHere(paths))
+        out << t(u"  (the driver supports this board; it was tested on: %1)"_s).arg(s.testedBoards.join(u", "_s)) << Qt::endl;
     return true;
 }
 }

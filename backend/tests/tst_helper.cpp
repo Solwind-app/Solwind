@@ -250,6 +250,13 @@ private slots:
         QVERIFY(c.open(sock));
         QVERIFY(c.hello().value(u"ok"_s).toBool());
         QCOMPARE(code(claimBy(c)), u"not-trusted"_s);
+        // (the driver has the speed files only on the boards it supports: that is enough, once the plugin ran on one)
+        QByteArray everyBoard = hpPlugin(R"("writeTested", "testedBoards": ["8BBD"], "driverKnowsBoards": true)");
+        plugin(everyBoard.replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"")
+                         .replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\""));
+        QCOMPARE(code(claimBy(c)), u"ok"_s);
+        QCOMPARE(code(setFan(c, 0, 60)), u"ok"_s);
+        QCOMPARE(file(u"pwm1"_s), 153);
         world();
         plugin(hpPlugin(R"("untested")"));
         Client u;

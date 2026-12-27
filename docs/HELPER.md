@@ -23,8 +23,9 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
 4. **One writer.** One connection holds the lease; another gets `busy`.
 5. **Who may write:** a user listed in `helper.conf`, with an active login session (`sd_uid_get_state`) to claim.
    The lease ends when that user logs out (neither `active` nor `online`) or is removed from the list.
-6. **Trust:** a `writeTested` plugin writes only on a board in its `testedBoards`; anything else only with a test mark
-   (`solwind helper test`), which ends after 2 hours and at reboot.
+6. **Trust:** a `writeTested` plugin writes only on a board in its `testedBoards`, or on every board its driver supports if
+   it says that the driver decides (`driverKnowsBoards`); anything else only with a test mark (`solwind helper test`),
+   which ends after 2 hours and at reboot.
 
 **The trust boundary is the user, not the program.** Any program of an allowed user can claim the lease while nobody
 holds it (for example while solwindd restarts); while solwindd holds it, others get `busy` (and while another program holds it, solwindd does: `WriteBlocked` `helper-busy` names it). What such a program can do
