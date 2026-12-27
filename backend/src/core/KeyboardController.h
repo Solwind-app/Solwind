@@ -115,7 +115,7 @@ signals:
 
 private:
     friend struct KeyboardProbe;                          // (tst_keyboard: reaches the recovery timers)
-    void parse(const QString &text);
+    void parse(const QString &text, quint64 readTag);
     void loadSaved();
     void queue(const QString &kind, const QString &value);
     void writeNext();
@@ -127,6 +127,7 @@ private:
     void writeFailed(const QString &why);
     void scheduleRecover();
     void tryRecover();
+    void recoverAgain();
     void restoreSavedEffect();
     void tick();
     void afterWake(const char *how);
@@ -182,6 +183,7 @@ private:
     std::optional<QString> m_pendingColor, m_pendingBrightness;
     bool m_frameInFlight = false;
     qint64 m_brightAt = 0;
+    quint64 m_brightTag = 0;        // the last write with a brightness in it (a read asked before it has the old one)
     bool m_brightReading = false, m_wakeReading = false;
     // after waking up: the brightness while awake (a read after the wake-up can't change it), and the last
     // brightness_hw_changed seen (the module changes it only for the key, so an old "0" isn't the key this time)
