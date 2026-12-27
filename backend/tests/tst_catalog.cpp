@@ -98,6 +98,14 @@ private slots:
             QVERIFY2(!parseCatalog(b, &x, &why), b.constData());
             QVERIFY(!why.isEmpty());
         }
+        for (const char *drivers : { "{}", "[]", "[\"x\"]", "[{}]", "[{\"hwmon\": \"\"}]", "[{\"hwmon\": \"a/b\"}]", "[{\"files\": [\"x\"]}]",
+                                     "[{\"hwmon\": \"x\", \"files\": []}]", "[{\"hwmon\": \"x\", \"files\": \"y\"}]",
+                                     "[{\"hwmon\": \"x\", \"files\": [\"../y\"]}]", "[{\"hwmon\": \"x\", \"run\": \"z\"}]", "[{\"path\": \"/etc/passwd\"}]",
+                                     "[{\"path\": \"/sys/../etc\"}]", "[{\"path\": \"/sys/x\", \"files\": [\"y\"]}]", "[{\"path\": \"/sys/x\", \"hwmon\": \"y\"}]" }) {
+            Catalog x;
+            QVERIFY2(!parseCatalog(catalogWith(entry(", \"fits\": {\"drivers\": " + QByteArray(drivers) + "}")), &x, &why), drivers);
+            QVERIFY(!why.isEmpty());
+        }
     }
     // What a published catalog has that Solwind's own doesn't need: its number and date, the oldest Solwind for a
     // plugin, and kinds of plugins a later Solwind has (left out, the others stay)
@@ -240,6 +248,37 @@ private slots:
         QCOMPARE(fits(h, w.sysRoot()), Fit::Unknown);
         h.hwmon = { u"other"_s };
         QCOMPARE(fits(h, w.sysRoot()), Fit::No);
+    }
+    // A plugin for two drivers needs only one of them, and a driver's name isn't enough where only some kernels' one has
+    // the files
+    void fitsOneOfItsDrivers()
+    {
+        FakeWorld w;
+        const QString sys = w.sysRoot() + u"/sys"_s;
+        Catalog c;
+        QString why;
+        QVERIFY2(parseCatalog(catalogWith(entry(", \"fits\": {\"vendors\": [\"Micro-Star\"], \"drivers\": ["
+                                                "{\"hwmon\": \"wmi\", \"files\": [\"pwm1_enable\", \"pwm1_auto_point1_pwm\"]}, "
+                                                "{\"hwmon\": \"plain\"}, {\"path\": \"/sys/devices/platform/ec/boost\"}]}")),
+                              &c, &why), qPrintable(why));
+        const auto fit = [&] { return fits(c.plugins[0].fits, w.sysRoot()); };
+        FakeWorld::writeAt(sys + u"/class/dmi/id/sys_vendor"_s, "Micro-Star International Co., Ltd.\n");
+        QCOMPARE(fit(), Fit::No);
+        FakeWorld::writeAt(sys + u"/class/hwmon/hwmon77/name"_s, "wmi\n");
+        FakeWorld::writeAt(sys + u"/class/hwmon/hwmon77/pwm1_enable"_s, "2\n");
+        QCOMPARE(fit(), Fit::No);                                // (one of its files isn't there)
+        FakeWorld::writeAt(sys + u"/class/hwmon/hwmon77/pwm1_auto_point1_pwm"_s, "90\n");
+        QCOMPARE(fit(), Fit::Yes);
+        FakeWorld::writeAt(sys + u"/class/dmi/id/sys_vendor"_s, "HP\n");
+        QCOMPARE(fit(), Fit::No);                                // (what else is asked must hold too)
+        FakeWorld::writeAt(sys + u"/class/dmi/id/sys_vendor"_s, "Micro-Star International Co., Ltd.\n");
+        QVERIFY(QFile::remove(sys + u"/class/hwmon/hwmon77/pwm1_enable"_s));
+        QCOMPARE(fit(), Fit::No);
+        FakeWorld::writeAt(sys + u"/devices/platform/ec/boost"_s, "off\n");
+        QCOMPARE(fit(), Fit::Yes);
+        QVERIFY(QFile::remove(sys + u"/devices/platform/ec/boost"_s));
+        FakeWorld::writeAt(sys + u"/class/hwmon/hwmon78/name"_s, "plain\n");
+        QCOMPARE(fit(), Fit::Yes);
     }
     void installedPlugins()
     {

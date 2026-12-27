@@ -10,6 +10,8 @@
 namespace PluginTool {
 
 // When a plugin fits this machine (read only). Every key given must hold; within a key, any one entry is enough.
+// A key that was released keeps its shape: every Solwind there is reads the published catalog, and one that finds a key
+// it knows with something else in it uses none of the catalog. A key it doesn't know it leaves out (newer).
 struct Fits {
     QStringList programs;                 // on PATH (NBFC: nbfc)
     struct Led { QString name, driver; }; // /sys/class/leds/<name glob> whose device/driver is <driver> ("" = any)
@@ -17,8 +19,15 @@ struct Fits {
     QStringList paths;                    // exist (under /sys)
     QStringList vendors;                  // in the DMI sys_vendor (any case)
     QStringList hwmon;                    // /sys/class/hwmon/*/name
+    // For a plugin that runs with one driver or another, or needs files only some kernels' driver has: either the hwmon
+    // driver <hwmon> with every one of <files> in its folder, or <path> exists (under /sys). Solwind 1.2.0 doesn't know it
+    struct Driver { QString hwmon; QStringList files; QString path; };
+    QList<Driver> drivers;
     bool newer = false;                   // it also asks for something only a newer Solwind knows
-    bool empty() const { return programs.isEmpty() && leds.isEmpty() && paths.isEmpty() && vendors.isEmpty() && hwmon.isEmpty(); }
+    bool empty() const
+    {
+        return programs.isEmpty() && leds.isEmpty() && paths.isEmpty() && vendors.isEmpty() && hwmon.isEmpty() && drivers.isEmpty();
+    }
 };
 
 struct Entry {

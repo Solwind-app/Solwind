@@ -3,10 +3,14 @@
 #include "TestEnv.h"
 #include "MsiFan.h"
 #include "TestHost.h"
+#include "cli/Catalog.h"
 #include "core/FanController.h"
 #include "core/I18n.h"
 #include "core/WriteBlocked.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -70,6 +74,39 @@ class TstMsiFan : public QObject
     QString percent(int fan, int pct) { return wait([&](FanPlugin::Done dn) { p->setPercent(fan, pct, dn); }); }
 
 private slots:
+    // The catalog says it fits exactly where the plugin finds fans to run. The official kernel's msi_wmi_platform has no
+    // curves (world(false, false)): nothing for it there
+    void theCatalogSaysWhereItWorks()
+    {
+        QFile f(QStringLiteral(LISTING));
+        QVERIFY2(f.open(QIODevice::ReadOnly), LISTING);
+        QJsonObject entry = QJsonDocument::fromJson(f.readAll()).object();
+        for (const auto &[k, v] : { std::pair{ "id", "MSI/msi-fan" }, { "kind", "fan" }, { "description", "d" },
+                                    { "commit", "8615713a0bb762d3045b06768661e9e14a467560" } })
+            entry.insert(QLatin1String(k), QLatin1String(v));
+        PluginTool::Catalog c;
+        QString why;
+        QVERIFY2(PluginTool::parseCatalog(QJsonDocument(QJsonObject{ { u"version"_s, 1 }, { u"repository"_s, u"https://a/b"_s },
+                                                                     { u"plugins"_s, QJsonArray{ entry } } }).toJson(), &c, &why), qPrintable(why));
+        const auto check = [&](bool works) {
+            put(d->path() + u"/sys/class/dmi/id/sys_vendor"_s, "Micro-Star International Co., Ltd.");
+            QCOMPARE(MsiFan::find(host->p).found(), works);
+            QCOMPARE(PluginTool::fits(c.plugins[0].fits, d->path()), works ? PluginTool::Fit::Yes : PluginTool::Fit::No);
+        };
+        for (const bool curves : { false, true })
+            for (const bool msiEc : { false, true }) {
+                world(curves, msiEc);
+                check(curves || msiEc);
+            }
+        for (const char *missing : { "pwm1_enable", "pwm2_enable", "pwm1_auto_point1_pwm", "pwm2_auto_point1_pwm" }) {
+            world(true, false);
+            QVERIFY(QFile::remove(hw + u'/' + QLatin1String(missing)));
+            check(false);
+        }
+        world(false, true);                 // an msi-ec that doesn't know this laptop's cooler boost
+        QVERIFY(QFile::remove(ec + u"/cooler_boost"_s));
+        check(false);
+    }
     // The driver, or the CPU's sensor, loaded again as another hwmon<n> (a module update): found again, and the hand-back
     // goes to the new files with the factory curve of before
     void driverMoved()

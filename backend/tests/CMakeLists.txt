@@ -70,6 +70,8 @@ foreach(t parse monitor nbfcplugin msifan openrgb keyboard)
     solwind_test(tst_${t})
     add_test(NAME ${t} COMMAND tst_${t})
 endforeach()
+target_sources(tst_msifan PRIVATE ${SOLWIND_PLUGIN_TOOL}/Catalog.cpp)
+target_compile_definitions(tst_msifan PRIVATE LISTING="${SOLWIND_PLUGINS_DIR}/catalog/MSI/msi-fan.json")
 
 # Daemon tests start solwindd: always on a private session bus of their own (dbus-run-session), never the user's
 # Plugin files for tst_daemon's loader checks (testplugins/<name>.so): built for another SDK (oldsdk), no kind in its

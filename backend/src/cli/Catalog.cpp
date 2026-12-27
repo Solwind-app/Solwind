@@ -63,19 +63,38 @@ bool stringList(const QJsonValue &v, QStringList *out, const std::function<bool(
     return !out->isEmpty();
 }
 
+bool plainName(const QString &s) { return !s.isEmpty() && !s.contains(u'/'); }
+bool sysPath(const QString &s) { return s.startsWith(u"/sys/"_s) && !s.contains(u".."_s); }
+
+bool parseDriver(const QJsonObject &o, Fits::Driver *d)
+{
+    if (o.contains(u"path"_s)) {
+        d->path = o.value(u"path"_s).toString();
+        return o.size() == 1 && sysPath(d->path);
+    }
+    d->hwmon = o.value(u"hwmon"_s).toString();
+    const bool files = o.contains(u"files"_s);
+    return plainName(d->hwmon) && o.size() == (files ? 2 : 1) && (!files || stringList(o.value(u"files"_s), &d->files, plainName));
+}
+
 bool parseFits(const QJsonObject &o, Fits *f, QString *why)
 {
     for (auto it = o.begin(); it != o.end(); ++it) {
         const QString k = it.key();
         bool ok = false;
         if (k == u"programs"_s)
-            ok = stringList(*it, &f->programs, [](const QString &s) { return !s.isEmpty() && !s.contains(u'/'); });
+            ok = stringList(*it, &f->programs, plainName);
         else if (k == u"paths"_s)
-            ok = stringList(*it, &f->paths, [](const QString &s) { return s.startsWith(u"/sys/"_s) && !s.contains(u".."_s); });
+            ok = stringList(*it, &f->paths, sysPath);
         else if (k == u"vendors"_s)
             ok = stringList(*it, &f->vendors, [](const QString &s) { return !s.trimmed().isEmpty(); });
         else if (k == u"hwmon"_s)
-            ok = stringList(*it, &f->hwmon, [](const QString &s) { return !s.isEmpty() && !s.contains(u'/'); });
+            ok = stringList(*it, &f->hwmon, plainName);
+        else if (k == u"drivers"_s) {
+            const QJsonArray drivers = it->toArray();
+            ok = !drivers.isEmpty();
+            for (const QJsonValue &x : drivers) ok = parseDriver(x.toObject(), &f->drivers.emplaceBack()) && ok;
+        }
         else if (k != u"leds"_s) { f->newer = true; continue; }
         else if (it->isArray()) {
             ok = !it->toArray().isEmpty();
@@ -165,6 +184,10 @@ Fit fits(const Fits &f, const QString &sysRoot)
     }
     if (!f.hwmon.isEmpty()
         && std::none_of(f.hwmon.begin(), f.hwmon.end(), [&](const QString &name) { return !sysfs::findHwmon(paths, name).isEmpty(); }))
+        return Fit::No;
+    if (!f.drivers.isEmpty() && std::none_of(f.drivers.begin(), f.drivers.end(), [&](const Fits::Driver &d) {
+            return d.path.isEmpty() ? !sysfs::findHwmon(paths, d.hwmon, d.files).isEmpty() : QFileInfo::exists(sysRoot + d.path);
+        }))
         return Fit::No;
     if (!f.leds.isEmpty()) {
         const QStringList lights = QDir(sys + u"/class/leds"_s).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System);
