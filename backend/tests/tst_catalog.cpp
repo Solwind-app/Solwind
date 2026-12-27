@@ -16,6 +16,8 @@
 #include <QProcess>
 #include <QTest>
 
+#include <tuple>
+
 using namespace Qt::StringLiterals;
 using namespace PluginTool;
 
@@ -456,6 +458,20 @@ private slots:
         QCOMPARE(fetch(u"HP/linked"_s, &e).first, 1);          // (the folder is a link)
         QCOMPARE(fetch(u"HP/none"_s, &e).first, 2);
         QVERIFY(fetch(u"HP/bad"_s).second.isEmpty());
+        // One of your own in your plugin folder, in no catalog: what solwindd sends you to the fan helper with
+        const QByteArray own = QByteArray(fan).replace("HP/x-fan", "HP/own");
+        FakeWorld::writeAt(o.pluginDir + u"/HP/own.plugin.json"_s, own);
+        std::tie(rc, text) = fetch(u"HP/own"_s, &e);
+        QVERIFY2(rc == 0, qPrintable(e));
+        QCOMPARE(text.toUtf8(), own);
+        QVERIFY2(e.contains(o.pluginDir + u"/HP/own.plugin.json"_s), qPrintable(e));
+        FakeWorld::writeAt(o.pluginDir + u"/HP/wrong.plugin.json"_s, own);   // (another id inside)
+        QCOMPARE(fetch(u"HP/wrong"_s, &e).first, 1);
+        QVERIFY(QFile::link(o.pluginDir + u"/HP/own.plugin.json"_s, o.pluginDir + u"/HP/link.plugin.json"_s));
+        QCOMPARE(fetch(u"HP/link"_s, &e).first, 2);
+        FakeWorld::writeAt(o.pluginDir + u"/HP/x-fan.plugin.json"_s, own);   // (the catalog's name stays the catalog's)
+        std::tie(rc, text) = fetch(u"HP/x-fan"_s, &e);
+        QCOMPARE(text.toUtf8(), fan);
     }
 };
 

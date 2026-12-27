@@ -480,8 +480,8 @@ case "${1:-}" in
                     done; exit 0' sh "$h" "$2" "$uid" ;;
             install)
                 [ $# = 3 ] || usage_error "Usage: solwind helper install <file.plugin.json | Brand/name>" "Kullanım: solwind helper install <dosya.plugin.json | Marka/ad>"
-                # A file; else the name of one of the catalog, downloaded as you at the catalog's commit and checked
-                # (solwind-plugin fetch)
+                # A file; else the name of one of the catalog, downloaded as you at the catalog's commit and checked, or of
+                # your own in your plugin folder (solwind-plugin fetch)
                 f=$3
                 case "$f" in *.plugin.json) ;; */*)
                     tmp=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/solwind-fetch.XXXXXX") || exit 1

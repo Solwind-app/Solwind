@@ -84,6 +84,7 @@ public:
     // A JSON fan plugin of the catalog, downloaded at its commit and checked, its text written to `to` (for the fan
     // helper: solwind helper install <Brand>/<name>); everything else said on err
     int fetchJson(const QString &id, QTextStream &to);
+    int giveJson(const QString &file, const QString &id, QTextStream &to);   // its text, checked
 
 private:
     const Options &o;
@@ -477,10 +478,30 @@ int Runner::install(const QString &id, const QString &sourceDir, bool hint)
     return 0;
 }
 
+int Runner::giveJson(const QString &file, const QString &id, QTextStream &to)
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly)) return fail(t(u"Can't read %1"_s).arg(file));
+    const QByteArray text = f.read(256 * 1024 + 1);
+    QString why;
+    const auto j = text.size() <= 256 * 1024 ? JsonPlugin::parse(text, id, &why) : nullptr;
+    if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why.isEmpty() ? u"bigger than 256 KiB"_s : why));
+    if (j->meta().kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
+    to << QString::fromUtf8(text);
+    to.flush();
+    return 0;
+}
+
 int Runner::fetchJson(const QString &id, QTextStream &to)
 {
     if (!notRoot()) return 1;
     if (!validPluginId(id)) { err << t(u"Not a plugin name: %1 (solwind plugins lists them)"_s).arg(id) << Qt::endl; return 2; }
+    // One of your own, which the catalog doesn't have: the file in your plugin folder
+    const QString own = o.pluginDir + u'/' + id + u".plugin.json"_s;
+    if (QFileInfo(own).isFile() && !QFileInfo(own).isSymLink() && loadCatalog(0) && !catalog->find(id)) {
+        err << t(u"From a local folder, not checked against the catalog: %1"_s).arg(own) << Qt::endl;
+        return giveJson(own, id, to);
+    }
     int code;
     const Entry *e = entry(id, &code);
     if (!e) return code;
@@ -501,15 +522,7 @@ int Runner::fetchJson(const QString &id, QTextStream &to)
     const QString real = QFileInfo(file).canonicalFilePath(), base = QFileInfo(src).canonicalFilePath();
     if (real.isEmpty() || base.isEmpty() || !real.startsWith(base + u'/') || QFileInfo(src).isSymLink())
         return fail(t(u"%1 isn't a JSON plugin (the fan helper takes only those): its folder has no %2"_s).arg(id, QFileInfo(file).fileName()));
-    QFile f(real);
-    if (!f.open(QIODevice::ReadOnly)) return fail(t(u"Can't read %1"_s).arg(file));
-    const QByteArray text = f.read(256 * 1024 + 1);
-    QString why;
-    const auto j = text.size() <= 256 * 1024 ? JsonPlugin::parse(text, id, &why) : nullptr;
-    if (!j) return fail(t(u"%1 isn't a valid JSON plugin: %2"_s).arg(file, why.isEmpty() ? u"bigger than 256 KiB"_s : why));
-    if (j->meta().kind != u"fan"_s) return fail(t(u"%1 isn't a fan plugin: only fan plugins go to the fan helper (solwind plugin install %1)"_s).arg(id));
-    to << QString::fromUtf8(text);
-    to.flush();
+    if (const int rc = giveJson(real, id, to); rc != 0) return rc;
     QDir(work).removeRecursively();
     return 0;
 }

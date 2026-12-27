@@ -25,8 +25,8 @@ WriteBlock untested(const FanPlugin &plugin, const JsonFan *json, const I18n &i1
     if (json && !json->filesWritable())
         return { u"untested"_s, i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, and from your plugin folder it can't write the fans. Solwind's fan helper can: solwind helper install %1, then solwind helper test %1"_s).arg(id),
                  u"solwind helper install "_s + id, {} };
-    if (!json && plugin.running() && plugin.readOnly())
-        return { u"untested"_s, i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. A test wouldn't change that now: %2"_s).arg(id, plugin.blockedReason(false)), {}, {} };
+    if (const QString why = plugin.blockedReason(false); !json && plugin.running() && !why.isEmpty())
+        return { u"untested"_s, i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. A test wouldn't change that now: %2"_s).arg(id, why), {}, {} };
     return { u"untested"_s, i18n.t(u"The fan plugin %1 hasn't been tested on hardware yet, so Solwind only reads the fans. To try it on this laptop: solwind plugin test %1"_s).arg(id),
              u"solwind plugin test "_s + id, {} };
 }

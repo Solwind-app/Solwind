@@ -3,6 +3,9 @@
 #include "TestEnv.h"
 #include "MsiFan.h"
 #include "TestHost.h"
+#include "core/FanController.h"
+#include "core/I18n.h"
+#include "core/WriteBlocked.h"
 
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -198,6 +201,13 @@ private slots:
         put(hw + u"/pwm2_auto_point2_pwm"_s, "not a number");
         plugin();
         QVERIFY(percent(0, 60).contains(u"couldn't be read"_s));
+        // (its files can be written, so it isn't read-only; a client is told all the same, and not to test it)
+        I18n i18n;
+        FanController control(*p, i18n);
+        const WriteBlock b = writeBlocked(*p, control, i18n, u"MSI/msi-fan"_s);
+        QCOMPARE(b.code, u"untested"_s);
+        QCOMPARE(b.command, QString());
+        QVERIFY2(b.reason.contains(u"couldn't be read"_s), qPrintable(b.reason));
         QCOMPARE(file(u"pwm1_enable"_s), 2);
         QCOMPARE(file(u"pwm1_auto_point1_pwm"_s), 10);
     }
