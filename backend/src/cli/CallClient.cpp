@@ -19,6 +19,7 @@ namespace {
 // (UTF-8, as stdout: the messages may be Turkish, and the terminal's locale may be C)
 void printErr(const QString &s)
 {
+    std::fflush(stdout);                                  // (in the order they were said, also into a pipe)
     const QByteArray b = s.toUtf8() + '\n';
     std::fwrite(b.constData(), 1, size_t(b.size()), stderr);
 }
@@ -149,7 +150,7 @@ std::optional<FanChange> fanChange(QStringList words, QString *why)
     } else if (mode == u"fixed"_s && words.size() == 2) {
         bool ok = false;
         const int p = QString(words[1]).remove(u'%').toInt(&ok);
-        if (!ok || p < 0 || p > 100) { *why = u"fixed: a whole percent from 0 to 100"_s; return std::nullopt; }
+        if (!ok || p < 0 || p > 100) { *why = t(u"fixed: a whole percent from 0 to 100"_s); return std::nullopt; }
         c.fields.insert(u"mode"_s, 1);
         c.fields.insert(u"fixed"_s, p / 100.0);
         c.said = t(u"fixed %1%"_s).arg(p);
@@ -159,7 +160,7 @@ std::optional<FanChange> fanChange(QStringList words, QString *why)
             const QStringList ts = QString(x).remove(u'%').split(u':');
             bool okT = false, okS = false;
             const int t = ts.value(0).toInt(&okT), s = ts.value(1).toInt(&okS);
-            if (ts.size() != 2 || !okT || !okS) { *why = u"curve: points are <°C>:<percent>, e.g. 45:20 60:50 80:100"_s; return std::nullopt; }
+            if (ts.size() != 2 || !okT || !okS) { *why = CallClient::t(u"curve: points are <°C>:<percent>, e.g. 45:20 60:50 80:100"_s); return std::nullopt; }
             pts << QVariantMap{ { u"t"_s, t }, { u"s"_s, s } };
         }
         c.fields.insert(u"mode"_s, 2);
@@ -206,7 +207,7 @@ int fan(const QStringList &args)
     if (!global) return rc;
     const QVariantList known = list->toList();
     if (n > known.size()) {
-        printErr(known.isEmpty() ? u"there are no fans"_s : u"no fan %1: there are %2 (1 to %2)"_s.arg(n).arg(known.size()));
+        printErr(known.isEmpty() ? t(u"there are no fans"_s) : t(u"no fan %1: there are %2 (1 to %2)"_s).arg(QString::number(n), QString::number(known.size())));
         return Usage;
     }
     rc = send(method(fans, fans.iface, u"ChangeFan"_s, { known[n - 1].toMap().value(u"id"_s), change->fields }), 30000);

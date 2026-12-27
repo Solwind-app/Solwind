@@ -277,6 +277,8 @@ private slots:
         QCOMPARE(out, u"Fan 1: sabit %35"_s);                       // (the percent sign first)
         QCOMPARE(run({ u"1"_s, u"auto"_s }, &out), 0);
         QCOMPARE(out, u"Fan 1: otomatik"_s);
+        QCOMPARE(run({ u"3"_s, u"auto"_s }, nullptr, &err), 2);
+        QCOMPARE(err, u"fan 3 yok: 2 fan var (1 ile 2 arası)"_s);
         lang = u"en"_s;
         QTRY_COMPARE_WITH_TIMEOUT(setting(0).value(u"mode"_s).toInt(), 0, 3000);
         // refused

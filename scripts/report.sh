@@ -287,10 +287,12 @@ fi
 section "Window app"
 window=${SOLWIND_SELF:-$(command -v solwind-quickshell 2>/dev/null)}
 if [ -z "$window" ]; then echo '(Solwind-quickshell is not installed)'
-elif part=$("$window" report 2>/dev/null); then printf '%s
-' "$part"
-else printf '%s is older than 1.3.0: it has no details to give
-' "$("$window" --version 2>&1 | head -1)"
+else
+    part=$({ if have timeout; then timeout 20 "$window" report; else "$window" report; fi; } 2>/dev/null)
+    rc=$?
+    printf '%s\n' "$part"
+    # (2: it doesn't know the command, before 1.3.0)
+    [ $rc = 0 ] || printf '%s gave no details (exit code %s)\n' "$("$window" --version 2>&1 | head -1)" "$rc"
 fi
 echo; echo '(end of the report)'
 } > "$out" 2>&1 || failed

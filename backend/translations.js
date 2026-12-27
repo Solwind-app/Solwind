@@ -126,6 +126,10 @@ var dict = {
         "Global setting off: every fan follows its own setting": "Genel ayar kapalı: her fan kendi ayarını izler",
         "Global setting (every fan): %1": "Genel ayar (bütün fanlar): %1",
         "it left the Global setting, or the profile, all fans ran by; the others keep that as their own setting": "bütün fanların izlediği Genel ayardan ya da profilden ayrıldı; ötekiler onu kendi ayarı olarak sürdürüyor",
+        "there are no fans": "fan yok",
+        "no fan %1: there are %2 (1 to %2)": "fan %1 yok: %2 fan var (1 ile %2 arası)",
+        "fixed: a whole percent from 0 to 100": "fixed: 0 ile 100 arası tam yüzde",
+        "curve: points are <°C>:<percent>, e.g. 45:20 60:50 80:100": "curve: noktalar <°C>:<yüzde>, ör. 45:20 60:50 80:100",
         "There is no Caelestia theme here to take the colors from: single | multi": "Burada renkleri alınacak bir Caelestia teması yok: single | multi",
         "Caelestia theme, %1 colors": "Caelestia teması, %1 renk",
         "breathing (%1, %2 s, %3%–%4%)": "nefes (%1, %2 sn, %%3–%%4)",
@@ -328,7 +332,6 @@ var dict = {
         "OpenRGB's server doesn't answer": "OpenRGB sunucusu yanıt vermiyor",
         "not a brightness": "geçersiz parlaklık",
         "not a color": "geçersiz renk",
-        "Global": "Global",
         "Not used for the fans while the fan helper's %1 finds its fans (it comes first)": "Fan yardımcısının %1 eklentisi fanlarını bulduğu sürece fanlar için kullanılmaz (önce o gelir)",
         "The fan helper's plugins (%1), asked first for the fans:": "Fan yardımcısının eklentileri (%1), fanlar için önce bunlara bakılır:",
         "Installed for the fan helper; solwind helper remove %1 takes it out": "Fan yardımcısı için kurulu; solwind helper remove %1 ile kaldırılır"

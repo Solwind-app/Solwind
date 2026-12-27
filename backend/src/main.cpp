@@ -65,6 +65,7 @@ public:
 
 private:
     using App = QCoreApplication;
+    static I18n speaking(const Settings &settings);
     static std::unique_ptr<PluginLoader> loadPlugins();
     std::unique_ptr<FanPlugin> makeFanPlugin();
     void tryUntestedPlugin();
@@ -85,7 +86,7 @@ private:
     const bool m_loaded = m_settings.load();
     QDBusConnection m_bus;
     const QString m_name = QString::fromLatin1(DaemonApi::serviceName);
-    I18n m_i18n;
+    I18n m_i18n = speaking(m_settings);
     Notifier m_notifier{ m_bus };
     ClientHints m_hints{ m_bus };
     Sensors m_sensors{ m_paths };
@@ -117,7 +118,6 @@ private:
 Daemon::Daemon(const QDBusConnection &bus, UnixSignals &signals_, SystemdWatchdog &systemd)
     : m_signals(signals_), m_systemd(systemd), m_bus(bus)
 {
-    m_i18n.savedLanguage = [this] { return m_settings.uiLang(); };
     m_notifier.enabled = [this] { return m_settings.notifyOn(u"enabled"_s); };
     m_fans.gpuTemp = [this] { return m_sensors.state().gpu(); };
     m_fans.cpuTemp = [this] { return m_sensors.state().cpu(); };
@@ -150,6 +150,14 @@ int Daemon::run()
     m_settings.flush();
     if (m_bus.isConnected()) m_bus.unregisterService(m_name);
     return rc;
+}
+
+// The language chosen in the settings, from the first text on (a plugin may say something while it is made)
+I18n Daemon::speaking(const Settings &settings)
+{
+    I18n i;
+    i.savedLanguage = [&settings] { return settings.uiLang(); };
+    return i;
 }
 
 // ---------- the plugins ----------
