@@ -1,8 +1,10 @@
 # Writing a Solwind plugin
 
-A plugin tells solwindd how one laptop family's drivers work: which files hold the fans' speeds, which keyboard light
-is whose. Everything else comes from solwindd: curves, profiles, max fan, the safety limit, checking that a speed
+A plugin is one JSON file, without code. It tells solwindd how one laptop family's drivers work: which files hold the
+fans' speeds, which keyboard light is whose. Everything else comes from solwindd: curves, profiles, max fan, the safety limit, checking that a speed
 took, handing the fans back when it quits or crashes, and the D-Bus API every UI uses.
+
+Which plugins there are and which boards they work on: [HARDWARE.md](https://github.com/Solwind-app/Solwind-plugins/blob/main/HARDWARE.md).
 
 ## Which kind you need
 
@@ -11,16 +13,14 @@ your laptop's driver offers:
 
 | Your laptop has | You need |
 |---|---|
-| a fan driver in `/sys/class/hwmon/hwmon*/` with one of these: `pwm1` and `pwm1_enable`; `fan1_target`; `fan1_boost`; `pwm1_auto_point1_pwm` and `pwm1_enable` | **a JSON fan plugin**: one file, no code (*Ways to set a fan* below) |
-| a keyboard light in `/sys/class/leds` (`*:kbd_backlight`, its zones `*:kbd_backlight_zone<N>`, `*:kbd_zoned_backlight-<N>`) | **a JSON keyboard plugin** |
+| a fan driver in `/sys/class/hwmon/hwmon*/` with one of these: `pwm1` and `pwm1_enable`; `fan1_target`; `fan1_boost`; `pwm1_auto_point1_pwm` and `pwm1_enable` | **a fan plugin** (*Ways to set a fan* below) |
+| `cooler_boost` in `/sys/devices/platform/<driver>` (msi-ec) | the same, with full speed only |
+| a keyboard light in `/sys/class/leds` (`*:kbd_backlight`, its zones `*:kbd_backlight_zone<N>`, `*:kbd_zoned_backlight-<N>`) | **a keyboard plugin** |
 | fans only in the embedded controller (no such files; most older laptops) | [NBFC](https://github.com/nbfc-linux/nbfc-linux) with a config for your laptop, and the `NBFC/nbfc` plugin. Nothing to write for Solwind |
-| a USB keyboard with a protocol of its own | `OpenRGB/openrgb` if [OpenRGB](https://openrgb.org) supports it, else a C++ plugin |
-| fans behind a program or service of their own, as NBFC's are | **a C++ fan plugin** that talks to it |
-| fans set by other files (MSI's `cooler_boost`, a curve without a way back) | nothing yet: please open an issue |
+| a USB keyboard with a protocol of its own | the `OpenRGB/openrgb` plugin if [OpenRGB](https://openrgb.org) supports it. Nothing to write for Solwind |
+| anything else (another fan service, a curve without a way back, files of another kind) | nothing yet: please open an issue. It needs an addition to Solwind itself, then a JSON plugin can use it |
 
-A C++ fan plugin is no way around the last row. The fan files in `/sys` belong to root, only the
-[fan helper](HELPER.md) writes them, and it runs JSON plugins only: no plugin's code ever runs as root. In C++ you can
-read such fans, not set them.
+The fan files in `/sys` belong to root and only the [fan helper](HELPER.md) writes them, by the same JSON file.
 
 ## 1. Draft it from your laptop
 
@@ -71,6 +71,7 @@ the one that drives HP Victus / Omen fans:
         "trust": "writeTested",
         "testedBoards": ["8BBD"],
         "driverKnowsBoards": true,
+        "unsafeBoards": ["8A3D", "8C2F", "8D2F", "8DD0"],
         "hwmon": { "name": "hp" },
         "mode": { "file": "pwm1_enable", "manual": 1, "auto": 2 },
         "fans": [
@@ -97,16 +98,19 @@ the one that drives HP Victus / Omen fans:
 | `fan.trust` | required | `readOnly`, `untested` or `writeTested` (see *Trust* below) |
 | `fan.testedBoards` | with `writeTested` | the boards (`/sys/class/dmi/id/board_name`) it was tested on; on any other board it is `untested` (but for the next field) |
 | `fan.driverKnowsBoards` | | (Solwind 1.3.0) `true`, with `writeTested`: the kernel driver has these speed files only on the boards it supports, so the driver's own list decides and the plugin writes on all of them. Only after reading that in the driver's source (`hp-wmi`: a list of boards; a driver that shows the files on any laptop is none of these). Every fan needs `rpm`, and the plugin fits only where those files are too: they show a fan that stands still. A board that ignores the speeds while its firmware keeps the fans turning doesn't show |
+| `fan.unsafeBoards` | | (1.3.0) boards it only reads on, tested or not: where the driver's own automatic is known to stop the fans, handing them back is not safe |
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only where `/sys/class/dmi/id/<field>` is one of the values; every field listed must match |
-| `fan.hwmon.name` | required | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
+| `fan.hwmon.name` | required (or `platform`) | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
 | `fan.hwmon.files` | | more files the driver must have |
+| `fan.platform` | instead of `hwmon` | (1.3.0) the files are in `/sys/devices/platform/<name>`. Only with `cooler_boost` |
+| `fan.rpmHwmon` | | (1.3.0) the `rpm` files are in the folder of this other hwmon driver (ASUS: the curves are in `asus_custom_fan_curve`, the speeds in `asus`) |
 | `fan.mode.file` | this or `zeroIsAutomatic` | the manual/automatic switch: `pwm1_enable` (one file for every fan) or `pwm{n}_enable` (one per fan: `{n}` is 1 for the first fan of the list, 2 for the second, so their speed files must be numbered the same) |
 | `fan.mode.manual`, `fan.mode.auto` | with `mode` | its values (0–9) |
 | `fan.mode.reset` | with a curve | the value that brings the firmware's own curve back and is automatic too (ASUS: 3) |
-| `fan.zeroIsAutomatic` | instead of `mode` | `true`: there is no switch, 0 in the speed file is automatic. Only with `fan<N>_target` and `fan<N>_boost` |
-| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the speed file, see *Ways to set a fan*; nothing else can be written), `rpm` (`fan<N>_input`, optional but give it: a fan asked for half speed or more that reads 0 RPM for 15 s goes back to automatic and the user is told) |
-| `fan.pwmMax` | | the speed file's top value (default 255). Not with `fan<N>_target`: the driver's `fan<N>_max` is |
-| `fan.minPercent` | required | 0–100: no speed is written below this. `0` only if 0 is safe on this driver |
+| `fan.zeroIsAutomatic` | instead of `mode` | `true`: there is no switch, 0 in the speed file is automatic. Only with `fan<N>_target`, `fan<N>_boost` and `cooler_boost` (`off`) |
+| `fan.fans` | required | 1–8 fans: `name`, `pwm` (the speed file, see *Ways to set a fan*; nothing else can be written), `rpm` (`fan<N>_input`, optional but give it: a fan asked for half speed or more that reads 0 RPM for 15 s goes back to automatic and the user is told), `optional` (1.3.0; `true`: only some laptops have this fan. The list ends at the first optional one that isn't there, so they come last) |
+| `fan.pwmMax` | | the speed file's top value (default 255). Not with `fan<N>_target`: the driver's `fan<N>_max` is; not with `cooler_boost` |
+| `fan.minPercent` | required, not with `cooler_boost` | 0–100: no speed is written below this. `0` only if 0 is safe on this driver |
 | `fan.temperature` | | `cpu` (coretemp / k10temp / zenpower, default) or a file in the driver's folder (millidegrees) |
 | `fan.configId` | | the name fan settings are saved under (default: the id); `{board_name}` and other DMI fields are filled in |
 | `fan.conflicts` | | `["nbfc"]`: no speeds while NBFC's service runs |
@@ -125,16 +129,24 @@ The name of the speed file says which one it is; all fans of a plugin use the sa
 | `pwm<N>` | `manual` to the mode file, then 60 % of `pwmMax` | `auto` to the mode file | most: hp-wmi, acer-wmi, thinkpad_acpi, cros_ec, dell_smm |
 | `fan<N>_target` | 60 % of the driver's `fan<N>_max`, in RPM, never below its `fan<N>_min`, rounded up to a multiple of its `fan<N>_div` | 0 (`zeroIsAutomatic`), or a mode file | lenovo-wmi-other |
 | `fan<N>_boost` | 60 % of `pwmMax`, *added* to the speed the firmware chose: `minPercent` 0 is as slow as automatic, never slower | 0 (`zeroIsAutomatic`) | alienware-wmi |
+| `cooler_boost` | nothing: it only knows full speed (`on`). Fixed and Curve can't be set, max fan and the safety limit work | `off` (`zeroIsAutomatic`) | msi-ec, out of the kernel's tree |
 | `pwm<N>_auto_point{p}_pwm` | 60 % of `pwmMax` to every point of the firmware's curve (`{p}` = 1, 2, ...; the temperatures stay), then `manual` | `reset`, `manual`, `reset`: the factory curve is read, applied, and left to the firmware | asus-wmi |
 
 Only the first one has run on a real laptop (HP). The others were written from the kernel's sources;
 [`Lenovo/lenovo-wmi-fan`](https://github.com/Solwind-app/Solwind-plugins/blob/main/Lenovo/lenovo-wmi-fan/lenovo-wmi-fan.plugin.json),
-[`Alienware/alienware-fan-boost`](https://github.com/Solwind-app/Solwind-plugins/blob/main/Alienware/alienware-fan-boost/alienware-fan-boost.plugin.json) and
+[`Alienware/alienware-fan-boost`](https://github.com/Solwind-app/Solwind-plugins/blob/main/Alienware/alienware-fan-boost/alienware-fan-boost.plugin.json),
+[`MSI/msi-fan`](https://github.com/Solwind-app/Solwind-plugins/blob/main/MSI/msi-fan/msi-fan.plugin.json) and
 [`ASUS/asus-fan-curve`](https://github.com/Solwind-app/Solwind-plugins/blob/main/ASUS/asus-fan-curve/asus-fan-curve.plugin.json) are `untested`: if you have such a laptop, a
 test and a report is what they need.
 
 A curve is only for a driver that can bring its factory curve back (`reset`): on others the points you write *are* the
 firmware's curve from then on, and "automatic" would run your last speed at every temperature.
+
+#### A fan service
+
+`"fan": { "service": "nbfc" }` and nothing else in it: the fans are set through NBFC's own command and root service. That is
+all of the `NBFC/nbfc` plugin; the code for it is in Solwind. It goes to your home folder (`solwind plugin install`), not to
+the fan helper.
 
 ### A keyboard plugin
 
@@ -143,15 +155,15 @@ firmware's curve from then on, and "automatic" would run your last speed at ever
     "solwind": 1,
     "id": "MSI/msi-ec-keyboard",
     "kind": "keyboard",
-    "version": "1.0.0",
-    "keyboard": { "backend": "led-mono", "lights": "named", "name": "msiacpi::kbd_backlight", "rgb": false }
+    "version": "2.0.0",
+    "keyboard": { "backend": "led-mono", "lights": "named", "name": "msiacpi::kbd_backlight" }
 }
 ```
 
 | Field | | |
 |---|---|---|
 | `keyboard.backend` | required | the kind clients see as `Backend` (`led-rgb`, `led-mono`, ...: a-z, 0-9, -) |
-| `keyboard.lights` | required | `single` (the one keyboard light found), `zoned` (the zone lights of one keyboard), `named` (the light called `name`) |
+| `keyboard.lights` | required | `single` (the one keyboard light found), `zoned` (the zone lights of one keyboard), `named` (the light called `name`). Two that aren't in `/sys/class/leds`, each with no other field than `backend` and the one named here: `rgbZones` (with `driver`: the `rgb_zones` files of some hp-wmi modules) and `openrgb` (a keyboard of the OpenRGB server on this computer) |
 | `keyboard.name` | for `named` | the LED's name in `/sys/class/leds` |
 | `keyboard.driver` | | only lights of this driver |
 | `keyboard.rgb` | | `true`: colour through `multi_intensity`; `false` (default): brightness only |
@@ -165,7 +177,7 @@ More in [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins). No pl
 
 | `trust` | solwindd |
 |---|---|
-| `readOnly` | only reads; every change is refused, saying so |
+| `readOnly`, or a board in `unsafeBoards` | only reads; every change is refused, saying so |
 | `untested` | finished but never run on hardware: reads only, until `solwind helper test` lets it write for 2 hours on your laptop. solwindd says at every start that an untested plugin drives the fans |
 | `writeTested` | writes on the boards in `testedBoards` and, with `driverKnowsBoards`, on every other board its driver supports. Only for a plugin someone ran and watched on at least one board, named in `testedBoards` |
 
@@ -235,10 +247,10 @@ there has the steps and what a review looks at. An untested plugin is welcome to
    with a key that isn't on GitHub, and pushed to the branch `catalog` of Solwind-plugins.
 3. Your Solwind asks for it: `solwind plugins` and the window's Plugins page when the last answer is older than an hour,
    `solwind plugin update` every time, `solwind plugin install` and `solwind helper install` also when they don't know the
-   name. solwindd itself never goes online. Then anyone installs the plugin by name: `solwind helper install <Brand>/<name>` for a JSON fan
-   plugin, `solwind plugin install <Brand>/<name>` for the rest.
+   name. solwindd itself never goes online. Then anyone installs the plugin by name: `solwind helper install <Brand>/<name>` for a fan
+   plugin, `solwind plugin install <Brand>/<name>` for the rest (NBFC's too).
 
-A JSON fan plugin the fan helper has is root's, so an update isn't put in by itself: `solwind plugins` and `solwind plugin
+A fan plugin the fan helper has is root's, so an update isn't put in by itself: `solwind plugins` and `solwind plugin
 update` say when there is one, `solwind helper install <Brand>/<name>` installs it.
 
 Solwind uses a published catalog only if
@@ -257,58 +269,10 @@ your Solwind came with, if it had it. A package that shouldn't go online for thi
 
 **A new Solwind release** takes the published `catalog.json` as its `plugin-catalog.json`, unchanged.
 
-## C++ plugins
-
-A folder `<Brand>/<name>/` in Solwind-plugins, its own CMake project:
-
-```
-HP/hp-wmi-rgb-zones/
-    CMakeLists.txt       solwind_plugin(HP/hp-wmi-rgb-zones SOURCES HpWmiRgbZones.h HpWmiRgbZones.cpp)
-    plugin.json.in       { "id", "brand", "module", "kind", "version", "priority", "description", "sdk": "@SOLWIND_SDK_ID@" }
-    Plugin.cpp           the class solwindd loads (QObject + SolwindPlugin, Q_PLUGIN_METADATA)
-    HpWmiRgbZones.h/.cpp the plugin itself
-```
-
-The SDK comes with Solwind: headers in `<prefix>/include/solwind`, the CMake package `SolwindSdk` (gives
-`solwind_plugin()`), `libsolwind-sdk.so`.
-
-```sh
-cmake -S HP/hp-wmi-rgb-zones -B build -DCMAKE_PREFIX_PATH=/usr/local && cmake --build build
-solwind plugin install --source . HP/hp-wmi-rgb-zones
-```
-
-The interfaces (each header explains every function):
-
-- `plugins/SolwindPlugin.h`: the entry point: `createFan(host, parent)` (`nullptr` when this laptop doesn't have your
-  hardware) and `keyboardPlugins()`.
-- `plugins/FanPlugin.h`: reading (`fans()`, `temp()`, `running()`, `readOnly()`, a read every `interval()` ms, then
-  `statusRead`) and three commands, `setPercent`, `setAuto`, `releaseAll`, done in order, each answering once.
-  `trust()`, `blockedReason()`, `handBackCommand()` (what the service runs after a crash; no shell unless you call
-  `sh`), the `handedBack` signal. `service()` for a fan service with configs (`plugins/FanService.h`, NBFC's).
-- `plugins/KeyboardPlugin.h`: `match()` takes the lights detection found; `writable()`, `format()` / `colorValue()`
-  say how a colour is written. solwindd does every write.
-- `plugins/PluginHost.h`: `t("English text")` in the user's language; `paths()` (build `/sys` paths with
-  `paths().sys("/class/hwmon")` so tests can use a fake `/sys`).
-- `plugins/Sysfs.h`: `sysfs::readText`, `readInt`, `write`, `findHwmon`, `cpuTempFile`, `readMilliCelsius`,
-  `allWritable`, `nbfcRuns`, `dmi`.
-
-The rules:
-
-- **Never block**: your functions run on solwindd's main thread. Programs and sockets go through `QProcess` / Qt
-  sockets asynchronously (the SDK's `CommandQueue`).
-- **Only your driver's files**, found under `paths()`; never a path from a setting or a client.
-- **A lowest speed** safe for the hardware; never above the driver's top value.
-- **Hand the fans back**: `releaseAll` and `handBackCommand` leave them on the firmware's automatic.
-- **Report what really happens**: `autoControl` and `target` from the driver, not from what you sent.
-- **Don't throw.**
-- A comment at the top of the main file: what it writes and why that is safe.
-
-Start from `HP/hp-wmi-rgb-zones` (a light with its own file format, ~30 lines) and `NBFC/nbfc`.
-
 ## Where plugins are loaded from
 
-At start, by brand (`HP/hp-wmi-fan.so`, `ASUS/asus-fan.plugin.json`; the id is the path without its ending), in this
-order: `/etc/solwind/plugins` (the fan helper's, JSON only), `<prefix>/lib/solwind/plugins`,
+At start, by brand (`ASUS/asus-fan.plugin.json`; the id is the path without its ending), in this
+order: `/etc/solwind/plugins` (the fan helper's), `<prefix>/lib/solwind/plugins`,
 `~/.local/share/solwind/plugins`. The first copy of an id wins; a later one is reported as loaded already.
 For the fans, the fan helper's plugins are asked first, whatever their `priority`: a fan plugin of your folder (NBFC's,
 turned on again) only drives the fans when none of the helper's finds its hardware, even while the helper's can't
@@ -316,5 +280,5 @@ write yet (not allowed, untested: the fans stay with the firmware and `Fans.Writ
 another fan plugin, take the helper's out: `solwind helper remove <Brand>/<name>`. `solwind plugins` says so.
 
 A file is **not loaded** (and `PluginFailures` says why) if it is a link, if another user could change it or a
-folder above it, if a C++ plugin was built for another Solwind (`solwind plugin update` builds it again), or if a JSON
-plugin has a mistake. `solwind plugin disable <id>` turns one off. After any change: `solwind restart`.
+folder above it, or if it has a mistake. A plugin built by a Solwind before 1.3.0 (a `.so` file) isn't loaded either:
+`solwind plugin update` replaces it with its JSON file. `solwind plugin disable <id>` turns one off. After any change: `solwind restart`.

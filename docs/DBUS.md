@@ -32,8 +32,8 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 | `SavedLanguage` | s | The saved choice: `tr`, `en`, or `""` (the system's) |
 | `NotifyEnabled`, `NotifyProfile` | b | Notifications on; notify when a profile is changed from a terminal or keybind |
 | `TrayEnabled` | b | The window app shows a tray icon |
-| `Plugins` | aa{sv} | The plugins solwindd loaded at start: `id` (`HP/hp-wmi-keyboard` ...), `brand`, `module`, `kind` (`fan` or `keyboard`), `version`, `description`, `file`, `format` (`so` a C++ plugin, `json` a [JSON plugin](PLUGINS.md); API 2), `testing` (API 2: `solwind plugin test` marks it), `used` (it drives the fans - only one fan plugin does - or it has keyboard lights to offer) |
-| `PluginFailures` | aa{sv} | Plugin files it didn't load: `file`, `why` (built for another Solwind, others could change it, a link, ...) |
+| `Plugins` | aa{sv} | The plugins solwindd loaded at start: `id` (`HP/hp-wmi-keyboard` ...), `brand`, `module`, `kind` (`fan` or `keyboard`), `version`, `description`, `file`, `format` (always `json` since 1.3.0; `so` was a C++ plugin; API 2), `testing` (API 2: `solwind plugin test` marks it), `used` (it drives the fans - only one fan plugin does - or it has keyboard lights to offer) |
+| `PluginFailures` | aa{sv} | Plugin files it didn't load: `file`, `why` (built by an older Solwind, others could change it, a link, ...) |
 
 | Method | Arguments → answer | |
 |---|---|---|
@@ -118,6 +118,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `no-helper` | the fan helper isn't running | `sudo systemctl enable --now solwind-helper.socket` |
 | `helper-not-allowed` | the user isn't on the fan helper's list | `solwind helper allow` |
 | `helper-no-session` | no active login session | |
+| `unsafe-board` | on this board the driver's automatic can stop the fans, so the plugin only reads (since 1.3.0) | |
 | `helper-busy` | another program holds the fans (`reason` names it) | |
 | `stale-plugin` | the plugin file changed since solwindd started | `solwind restart` |
 | `helper-protocol` | the fan helper is another Solwind version's | `sudo systemctl restart solwind-helper` |
@@ -129,10 +130,10 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 
 A client shows `reason`, offers `command` (to run in a terminal; it may ask for the password) and may call `action` itself: a method of the same object, without arguments (but for `SetReadOnly`). New codes may come; treat an unknown one as `read-only`. Two are made by Solwind's own client library (the QML module, `solwind watch`), as solwindd can't say them: `not-running` (`solwind start`) and `old-solwindd` (Solwind was updated and the old solwindd still runs: `solwind restart`).
 
-**Fan ids** (`Fans` `id`): a string that names one fan. JSON fan plugins give `json:<plugin id>:<device>:<speed
+**Fan ids** (`Fans` `id`): a string that names one fan. Fan plugins give `json:<plugin id>:<device>:<speed
 file>`, e.g. `json:HP/hp-wmi-fan:platform/hp-wmi:pwm1`, made when the driver is first found and kept for as long as
 solwindd runs (also when the driver comes back as another hwmon number). After a restart it is the same unless the
-driver's device or the plugin changed. A plugin that gives none (NBFC, C++ plugins for now), or whose ids can't be used
+driver's device or the plugin changed. A plugin that gives none (NBFC), or whose ids can't be used
 (`WriteBlocked` code `fan-ids`), is known by its place: `#0`, `#1`, ... (stable within one `ConfigId`). Compare ids,
 don't take them apart. `FanSettings` has no `id`: once `Restored`, its entries are in the same order as `Fans`.
 
@@ -175,7 +176,7 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `Backend` | s | The kind of light (the keyboard plugin's): `led-rgb`, `hp-zoned`, `hp-rgbzones`, `led-mono`, `openrgb`, or `""` (none, or no plugin takes it) |
 | `Name`, `Driver`, `Kernel`, `Zones` | s, s, s, i | |
 | `Dmi` | a{sv} | `vendor`, `product`, `family`, `board` |
-| `Notes` | as | `legion-usb`, `rog-usb`, `hp-none`, `no-plugin` (a light was found, but no installed plugin takes it; `NoteTexts` names it) |
+| `Notes` | as | `legion-usb`, `rog-usb`, `openrgb-down` (1.3.0: the OpenRGB plugin is there and OpenRGB's server doesn't answer; the user starts it), `hp-none`, `no-plugin` (a light was found, but no installed plugin takes it; `NoteTexts` names it) |
 | `Rgb`, `HasBrightness`, `EffectsAllowed`, `Tested` | b | What this light can do; effects only where tested |
 | `WriteBlocked` | a{sv} | (API 3) Why the light can't be changed now and what fixes it, as the fans' `WriteBlocked`: `code` (`""` = it can), `reason`, `command`, `action`. See *Why the light can't be changed* below |
 | `Writable`, `RuleAt`, `RuleLegacy`, `RuleOld`, `PermBusy` | b, s, b, b, b | The write permission and its udev rule (`RuleOld` is always false since API 2) |
@@ -237,4 +238,4 @@ Dragging a colour wheel or a slider needs no throttling: solwindd writes the lig
 | 1 | 1.0.0 | The interface as above, without `ApiVersion` |
 | 2 | 1.1.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id`, `follows` and `linked` in `Fans`, and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
 | 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Fans.WriteBlocked` `starting`; `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when the light can't show them or there is none (they were taken, and saved, before) |
-| 4 | 1.3.0 | `Keyboard.SetThemeColors`. solwindd doesn't read Caelestia's scheme file any more: `ThemeColors` is empty and `SetSource` `theme` is refused until somebody gives colors (before, they were Caelestia's, or its default ones on every other desktop) |
+| 4 | 1.3.0 | `Keyboard.SetThemeColors`. solwindd doesn't read Caelestia's scheme file any more: `ThemeColors` is empty and `SetSource` `theme` is refused until somebody gives colors (before, they were Caelestia's, or its default ones on every other desktop). `Fans.WriteBlocked` `unsafe-board`; `openrgb-down` in `Keyboard.Notes`. Plugins are JSON files only (`format`) |

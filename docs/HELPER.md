@@ -9,7 +9,7 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
 
 ## Its rules
 
-1. **Only the plugin's files and values.** Only the files a root-owned JSON fan plugin in `/etc/solwind/plugins`
+1. **Only the plugin's files and values.** Only the files a root-owned fan plugin in `/etc/solwind/plugins`
    names, in its driver's folder (checked again before every write). Speeds only as a percentage of the file's top
    value (`pwmMax`, or the driver's `fan<N>_max` for an RPM target), never below the plugin's `minPercent` or the
    driver's `fan<N>_min`; a value that means automatic is never written as a speed. Mode files only its `manual` /
@@ -23,8 +23,12 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
 4. **One writer.** One connection holds the lease; another gets `busy`.
 5. **Who may write:** a user listed in `helper.conf`, with an active login session (`sd_uid_get_state`) to claim.
    The lease ends when that user logs out (neither `active` nor `online`) or is removed from the list.
-6. **Trust:** a `writeTested` plugin writes only on a board in its `testedBoards`, or on every board its driver supports if
-   it says that the driver decides (`driverKnowsBoards`); anything else only with a test mark (`solwind helper test`),
+6. **It looks after the fans it gave back.** For three minutes after a hand-back it reads their RPM and the temperature. If
+   all of them stand still at 85 °C or more for 10 s, they run at 100 % until it is below 70 °C, whoever is or isn't
+   connected; meanwhile `auto` and lower speeds get `hot`. Some HP boards' driver leaves the fans at 0 RPM on automatic
+   for up to two minutes. Only for a plugin whose fans have `rpm`.
+7. **Trust:** a `writeTested` plugin writes only on a board in its `testedBoards`, or on every board its driver supports if
+   it says that the driver decides (`driverKnowsBoards`), never on one in its `unsafeBoards`; anything else only with a test mark (`solwind helper test`),
    which ends after 2 hours and at reboot.
 
 **The trust boundary is the user, not the program.** Any program of an allowed user can claim the lease while nobody
@@ -56,12 +60,11 @@ solwind restart
 | Command | What root does |
 |---|---|
 | `solwind helper allow` / `deny` | adds / removes your uid in `helper.conf` |
-| `solwind helper install <file>` | checks the JSON fan plugin and writes it to `/etc/solwind/plugins/<Brand>/<name>.plugin.json` (root, 0644). Root reads only its text from stdin, never a path you chose. A `Brand/name` is one of the catalog (downloaded as you, at its pinned commit) |
+| `solwind helper install <file>` | checks the fan plugin and writes it to `/etc/solwind/plugins/<Brand>/<name>.plugin.json` (root, 0644). Root reads only its text from stdin, never a path you chose. A `Brand/name` is one of the catalog (downloaded as you, at its pinned commit) |
 | `solwind helper remove <Brand/name>` | removes it and its test mark |
 | `solwind helper test <Brand/name> [off]` | an untested plugin may write for 2 hours (`/run/solwind/testing`) |
 
-Each asks for your password (pkexec). Only JSON fan plugins are ever installed for the helper: nothing is built or
-loaded as root.
+Each asks for your password (pkexec). A plugin is a text file: nothing of it is ever run as root.
 
 ## Files
 
@@ -84,7 +87,7 @@ is `{"ok": false, "code": "...", "error": "..."}`.
 | `{"op":"hello","protocol":1}`, first | `{"ok":true,"protocol":1}`; another protocol: `code` `protocol`, closed |
 | `{"op":"claim","plugin":"HP/hp-wmi-fan","sha256":"<the file solwindd read>"}` | ok, or `busy`, `not-allowed`, `no-session`, `not-trusted`, `not-found`, `nbfc-runs`, `stale-plugin` (the files differ), `bad-config` |
 | `{"op":"set","fan":0,"pwm":"pwm1","percent":60}` (`pwm`: the fan's speed file, as the plugin writes it) | `{"ok":true,"pwm":153}` (the value written, in the file's own unit; `"pending":true` if it waits for the next second), or `hot`, `no-lease`, `bad-fan`, `not-trusted`, `write-failed` |
-| `{"op":"auto","fan":0,"pwm":"pwm1"}` (`"fan":-1`: all) | ok / error |
+| `{"op":"auto","fan":0,"pwm":"pwm1"}` (`"fan":-1`: all) | ok, `hot` (rule 6) or another error |
 | `{"op":"ping"}` | `{"ok":true,"hot":false}` or `no-lease` |
 | `{"op":"release"}` | every fan to automatic, the lease ends |
 | `{"op":"status"}` | the holder (`uid`, `pid`, `exe`, `plugin`, `hot`, `written`, `testingEndsInMs`) for an allowed user or the holder; others get only whether the fans are held |
