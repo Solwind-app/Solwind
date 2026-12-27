@@ -8,6 +8,7 @@
 #include "fan/JsonFanSpec.h"
 #include "fan/PluginFiles.h"
 #include "fan/RootFiles.h"
+#include "fan/Temperature.h"
 #include "plugins/Sysfs.h"
 
 #include <QCryptographicHash>
@@ -560,8 +561,9 @@ QStringList HelperServer::handBackLeftManual()
 
 double HelperServer::temperature(const FanDriver &d) const
 {
-    if (d.spec().temperature == u"cpu"_s) return sysfs::readMilliCelsius(sysfs::cpuTempFile(m_opt.paths));
-    return sysfs::readMilliCelsius(d.dir().isEmpty() ? QString() : d.dir() + u'/' + d.spec().temperature);
+    const QString file = d.spec().temperature == u"cpu"_s ? sysfs::cpuTempFile(m_opt.paths)
+                       : d.dir().isEmpty() ? QString() : d.dir() + u'/' + d.spec().temperature;
+    return plausibleCelsius(sysfs::readMilliCelsius(file));
 }
 
 bool HelperServer::Standstill::seen(const FanDriver &d, double temp, qint64 at)

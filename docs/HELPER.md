@@ -19,7 +19,8 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
    after a finished reading and control round, so a stuck solwindd stops pinging.
 3. **A hard temperature limit.** The helper reads the plugin's temperature itself. At the limit (`helper.conf`,
    default and at most 95 °C) every fan it set runs at 100 % until it is 3 °C below; no temperature for 15 s does the
-   same. solwindd's own limit (70–95 °C, default 90, also watching the GPU) acts before it.
+   same (0 °C and below or above 125 °C counts as none). solwindd's own limit (70–95 °C, default 90, also watching the
+   GPU) acts before it.
 4. **One writer.** One connection holds the lease; another gets `busy`.
 5. **Who may write:** a user listed in `helper.conf`, with an active login session (`sd_uid_get_state`) to claim.
    The lease ends when that user logs out (neither `active` nor `online`) or is removed from the list.

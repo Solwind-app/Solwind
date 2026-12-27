@@ -42,7 +42,11 @@ public:
     std::function<double()> cpuTemp;      // the kernel's CPU temperature (NaN if unknown)
     // The CPU temperature everything goes by: the fan driver's, else the kernel's while it reports none (NBFC stopped)
     double cpuNow() const;
-    std::function<qint64()> now;          // the clock (tests)
+    // The clocks, ms (tests set them). The loop's rules go by the time awake, max fan ends by the time with sleep
+    std::function<qint64()> awake;        // Clock::awakeMs
+    std::function<qint64()> withSleep;    // Clock::withSleepMs
+    // The time of day, since the epoch: only for max fan's end as clients see it (boostUntil), never for "how long"
+    std::function<qint64()> now;
 
     // ---------- settings ----------
     double safety() const { return m_safety; }           // at this temperature Fixed/Curve fans go to 100%
@@ -61,8 +65,8 @@ public:
 
     // Max fan: minutes > 0 for that long, < 0 until turned off, 0 off. false if it can't be turned on now
     bool setBoost(qint64 minutes);
-    bool boosting() const { return m_boostUntil != 0; }
-    qint64 boostUntil() const { return m_boostUntil; }  // 0 off, -1 until turned off, else the end (ms)
+    bool boosting() const { return m_boost.has_value(); }
+    qint64 boostUntil() const { return m_boost ? m_boost->shown : 0; }  // 0 off, -1 until turned off, else the end (by now())
     QString boostBlocked() const;                         // why it can't be turned on now ("" = it can)
 
     // Fans in Fixed/Curve mode (the sensors are needed), and whether Solwind drives fans at all (fast pace)
@@ -139,13 +143,15 @@ private:
         quint64 takenAt = 0;                  // the read count by which the driver had taken lastSent
         std::optional<double> level;          // a Curve fan's current level (%)
         bool hot = false;                     // held at 100% by the safety limit
-        std::optional<qint64> noTempSince;    // since when it has no temperature (Curve: its source; Fixed: any)
+        std::optional<qint64> noTempSince;    // since when its CPU side (tempOf) can't be read, whatever the GPU says
         std::optional<Release> releasing;     // handed back to automatic, not confirmed yet
         int missingReads = 0;                 // reads in a row it wasn't in the plugin's list (a fan with an id)
         // While the ids can't be used: held at 100 % because it stayed manual while hot (no hand-back asked then)
         bool heldFull = false;
         quint64 sentAt = 0;                   // the read count when 100 % was sent last (sendFull)
     };
+    // After each look at the fan's CPU side: a cool GPU says nothing about a CPU that can't be read
+    static void noteCpu(FanRuntime &r, double cpu, qint64 t);
     // Without a temperature for so long that the fan runs at 100 %
     static bool noTempLong(const FanRuntime &r, qint64 t);
     static constexpr int resendReads = 3;     // a 100 % not seen taken this many reads after it was sent goes again
@@ -154,6 +160,10 @@ private:
     QMap<QString, FanRuntime> m_fans;
     QString keyOf(int fan) const;                         // the key of the fan at this position (as of refreshIds)
     int indexOf(const QString &key) const;                // its position now, -1 if it isn't in the list
-    qint64 m_boostUntil = 0;
+    struct Boost {
+        std::optional<qint64> end;            // by withSleep(); none: until turned off
+        qint64 shown = -1;                    // the same end by now(), for clients
+    };
+    std::optional<Boost> m_boost;             // max fan runs
     bool m_quitting = false;
 };

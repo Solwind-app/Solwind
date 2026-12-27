@@ -3,9 +3,8 @@
 #include "FanController.h"
 #include "I18n.h"
 #include "Notifier.h"
+#include "fan/Clock.h"
 #include "plugins/FanPlugin.h"
-
-#include <QDateTime>
 
 #include <algorithm>
 #include <cmath>
@@ -15,7 +14,7 @@ using namespace Qt::StringLiterals;
 Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Notifier &notifier, QObject *parent)
     : QObject(parent), m_plugin(plugin), m_control(control), m_i18n(i18n), m_notifier(notifier)
 {
-    now = [] { return QDateTime::currentMSecsSinceEpoch(); };
+    now = &Clock::withSleepMs;
 
     m_critical.setSingleShot(true);
     m_critical.setInterval(300);
@@ -47,14 +46,14 @@ Alerts::Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Noti
     });
     connect(&m_control, &FanController::commandFailed, this, [this](const QString &msg) {
         const qint64 t = now();
-        if (t >= m_lastFail && t - m_lastFail < 300000) return;     // at most once every 5 minutes
+        if (m_lastFail && t >= *m_lastFail && t - *m_lastFail < 300000) return;     // at most once every 5 minutes
         m_lastFail = t;
         m_notifier.send(m_i18n.t(u"Could not set the fan speed"_s), msg, Notifier::Critical, u"dialog-error"_s);
     });
     // Its own limit: a speed error just before must not hide that a fan was left at a fixed speed
     connect(&m_control, &FanController::releaseFailed, this, [this](const QString &msg) {
         const qint64 t = now();
-        if (t >= m_lastRelease && t - m_lastRelease < 300000) return;
+        if (m_lastRelease && t >= *m_lastRelease && t - *m_lastRelease < 300000) return;
         m_lastRelease = t;
         m_notifier.send(m_i18n.t(u"Could not hand a fan back to automatic control"_s), msg, Notifier::Critical, u"dialog-error"_s);
     });

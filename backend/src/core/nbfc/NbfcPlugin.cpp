@@ -1,8 +1,8 @@
 #include "NbfcPlugin.h"
 
 #include "core/JsCompat.h"
+#include "fan/Clock.h"
 
-#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -13,7 +13,7 @@ using namespace Qt::StringLiterals;
 NbfcPlugin::NbfcPlugin(const PluginHost &host, QObject *parent)
     : FanPlugin(parent), m_paths(host.paths()), m_host(host), m_mon(host.paths())
 {
-    now = [] { return QDateTime::currentMSecsSinceEpoch(); };
+    now = &Clock::awakeMs;
     m_mon.lostHeld = [this] { return m_quitting || quiet(); };
     connect(&m_mon, &NbfcMonitor::statusRead, this, [this](bool ok) { syncFans(); emit statusRead(ok); });
     connect(&m_mon, &NbfcMonitor::changed, this, [this] { syncFans(); emit changed(); });

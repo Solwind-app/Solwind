@@ -249,7 +249,7 @@ QJsonObject runOne(const QJsonObject &sc)
     plugin.fileConfig = sim.value(u"fileConfig"_s).toString();
     plugin.updateConfigId();
     FanController fans(plugin, i18n);
-    fans.now = [&] { return clock; };
+    fans.awake = fans.withSleep = fans.now = [&] { return clock; };
     fans.gpuTemp = [&] { return gpu; };
     fans.setSafety(std::isfinite(settings.safety()) ? settings.safety() : 90);
     FanState state(plugin, fans, settings, i18n, notifier);

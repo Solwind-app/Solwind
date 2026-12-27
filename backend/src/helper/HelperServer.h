@@ -112,7 +112,7 @@ private:
     bool handBackAll(FanDriver &d);            // every mode file to automatic; false: one write failed
     void retryHandBacks();                     // the ones that failed, again (each second, until they took)
     void hotRule();
-    double temperature(const FanDriver &d) const;   // what the plugin goes by, °C; NaN if it can't be read
+    double temperature(const FanDriver &d) const;   // what the plugin goes by, °C; NaN if it can't be read or can't be true
     // Watches fans that are the firmware's again (helper::watchMs)
     struct Standstill {
         std::optional<qint64> until, since;

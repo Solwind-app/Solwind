@@ -145,7 +145,7 @@ don't take them apart. `FanSettings` has no `id`: once `Restored`, its entries a
 | `linked` | on Auto, but it runs at the speed Solwind asks of the other fans (one mode for every fan) |
 | `fixed`, `curve` | it runs by its setting |
 | `boost` | max fan: 100 %, whatever its setting |
-| `safety` | 100 %, whatever its setting: at the safety limit (`SafetyHeld` has it then), or no temperature could be read for 15 s |
+| `safety` | 100 %, whatever its setting: at the safety limit (`SafetyHeld` has it then), or no CPU temperature could be read for 15 s |
 
 A setting changed while `boost` or `safety` holds the fan is taken and used afterwards. A new word may come: treat one you don't know as `auto`. `setting` is the setting it runs by (below; the Global one while
 `GlobalOn`, else its own), `{}` until `Restored`, after that always with all of its fields, whatever the mode. `followsTemp` is the temperature its curve looks at, in °C, `NaN`

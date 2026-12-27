@@ -14,7 +14,7 @@
 // NBFC-Linux, the read side: the service's status every 2 s / 5 s, which config is in use, the config list and the
 // selected config's curves, start-on-boot, recommendations. The same reading rules as the QML
 // app of Solwind 0.5. Nothing here changes a fan speed, the service or a file; NbfcPlugin adds
-// that on top (its commands share this one queue, as in the QML app).
+// that on top (its fan commands have a queue of their own here).
 class NbfcMonitor : public QObject
 {
     Q_OBJECT
@@ -30,7 +30,8 @@ public:
     void recommend(std::function<void(bool ok, const QStringList &found)> done);
     void refreshBoot();                   // systemctl is-enabled nbfc_service
 
-    // The one queue for nbfc commands; NbfcPlugin's speed commands go into it too
+    // The queue of the fan commands (NbfcPlugin's `nbfc set`), one after another. Nothing else goes into it: a speed or a
+    // hand-back never waits for a slow lookup
     CommandQueue &queue() { return m_queue; }
     // While this says so (an admin action, quitting), a lost service is not reported yet
     std::function<bool()> lostHeld;
@@ -88,7 +89,11 @@ private:
     Paths m_paths;
     QString m_nbfcJson;
     Cmd m_status;                         // its own runner: a poll while one runs is skipped
-    CommandQueue m_queue;                 // other nbfc / systemctl commands, one after another
+    CommandQueue m_queue;                 // the fan commands
+    // What is only looked up: nbfc config -l and -r, systemctl is-enabled. One may run beside a fan command: they read the
+    // config folders, the support file and DMI, take no lock and don't talk to NBFC's service, which is all that a fan
+    // command does (src/client/cmd_config.c, config_files.c and cmd_set.c of NBFC-Linux 1.3.0; -l is the same in 0.5.6)
+    CommandQueue m_lookups;
     QTimer m_timer;
     QTimer m_jsonDebounce;
     QTimer m_dirsDebounce;

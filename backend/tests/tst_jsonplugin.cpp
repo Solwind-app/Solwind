@@ -569,6 +569,33 @@ private slots:
         QCOMPARE(file(u"pwm1_enable"_s), 2);
     }
     // One mode file per fan: only the fan that doesn't turn goes back
+    // By the speed that is written, not the one asked for: with "minPercent" 100 (Acer's) a fan asked for 30 % is given
+    // 255. A fan left on automatic isn't one of them, whatever the lowest speed is and whoever set it to manual
+    void notTurningAtTheLowestSpeed()
+    {
+        world("it87");
+        put(hw + u"/fan1_input"_s, "0");
+        put(hw + u"/fan2_input"_s, "0");
+        QByteArray full = perFan;
+        full.replace("\"pwm\": \"pwm1\" }", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\" }")
+            .replace("\"pwm\": \"pwm2\" }", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\" }")
+            .replace("\"minPercent\": 0", "\"minPercent\": 100");
+        load(full, u"Test/perfan"_s);
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 5'000'000;
+        jf->now = [&] { return t; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 30);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        for (int s = 0; s < 4; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(back[0][0].toInt(), 0);                             // (the second fan is on automatic: not it)
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        put(hw + u"/pwm2_enable"_s, "1");                            // another program's
+        for (int s = 0; s < 5; ++s) { jf->readNow(); t += 5000; }
+        QCOMPARE(back.count(), 1);
+        QCOMPARE(file(u"pwm2_enable"_s), 1);
+    }
     void notTurningPerFan()
     {
         world("it87");

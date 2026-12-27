@@ -1,11 +1,14 @@
 #include "SensorReader.h"
 
+#include "fan/Temperature.h"
+
 #include <QByteArrayList>
 #include <QProcess>
 #include <QStandardPaths>
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -120,7 +123,7 @@ QByteArray run(const QString &prog, const QStringList &args, int timeoutMs, int 
 // A card's drivers. Asked for a temperature or a fan speed, amdgpu (before Linux 6.18), xe and i915 wake a sleeping card
 // for the answer
 const QByteArrayList cardDrivers = { "i915", "xe", "amdgpu", "nouveau" };
-const QByteArrayList tempDrivers = { "coretemp", "k10temp", "zenpower", "acpitz", "i915", "xe", "amdgpu", "nouveau" };
+const QByteArrayList cpuDrivers = { "coretemp", "k10temp", "zenpower", "acpitz" };
 
 } // namespace
 
@@ -144,12 +147,17 @@ QString round(const Paths &paths, bool gpu, const Options &opt)
             out += n + "||asleep\n";
             continue;
         }
-        if (tempDrivers.contains(n)) {
+        const bool cpu = cpuDrivers.contains(n);
+        if (cpu || cardDrivers.contains(n)) {
             for (const QByteArray &t : glob(h, "temp", "_input")) {
                 const QByteArray f = h + '/' + t;
                 if (!readable(f)) continue;
                 const Line v = readLine(f);
                 if (!v.complete) continue;                       // read -r v < "$t" || continue
+                // (a sensor that answers without measuring is left out: another one of the CPU's may still tell)
+                bool number = false;
+                const double c = double(v.value.toLongLong(&number)) / 1000;
+                if (cpu && number && !std::isfinite(plausibleCelsius(c))) continue;
                 const QByteArray label = f.left(f.size() - 6) + "_label";
                 const QByteArray l = readable(label) ? readLine(label).value : QByteArray();
                 out += n + '|' + l + '|' + v.value + '\n';

@@ -12,7 +12,7 @@
 using namespace Qt::StringLiterals;
 
 NbfcMonitor::NbfcMonitor(const Paths &paths, QObject *parent)
-    : QObject(parent), m_paths(paths), m_nbfcJson(paths.nbfc(u"/etc/nbfc/nbfc.json"_s)), m_queue(15000)
+    : QObject(parent), m_paths(paths), m_nbfcJson(paths.nbfc(u"/etc/nbfc/nbfc.json"_s)), m_queue(15000), m_lookups(15000)
 {
     m_status.setTimeout(10000);
     m_timer.setInterval(5000);
@@ -182,7 +182,7 @@ void NbfcMonitor::readNbfcJson()
 void NbfcMonitor::loadConfigs()
 {
     // stdout + stderr together: some versions print the list to stderr or in another format
-    m_queue.enqueue(u"cfg:list"_s, { u"nbfc"_s, u"config"_s, u"-l"_s }, [this](int code, const QByteArray &out, const QByteArray &) {
+    m_lookups.enqueue(u"cfg:list"_s, { u"nbfc"_s, u"config"_s, u"-l"_s }, [this](int code, const QByteArray &out, const QByteArray &) {
         const QString o = QString::fromUtf8(out);
         const QStringList ls = Nbfc::parseConfigList(o);
         qInfo("[solwind] nbfc config -l (exit %d): %d configs available; selected: %s", code, int(ls.size()),
@@ -256,8 +256,8 @@ void NbfcMonitor::loadConfigCurves()
 
 void NbfcMonitor::refreshBoot()
 {
-    m_queue.enqueue(u"boot"_s, { u"systemctl"_s, u"is-enabled"_s, u"nbfc_service"_s },
-                    [this](int, const QByteArray &out, const QByteArray &) {
+    m_lookups.enqueue(u"boot"_s, { u"systemctl"_s, u"is-enabled"_s, u"nbfc_service"_s },
+                      [this](int, const QByteArray &out, const QByteArray &) {
         const bool on = js::trim(QString::fromUtf8(out)) == u"enabled"_s;
         if (on == m_bootEnabled) return;
         m_bootEnabled = on;
@@ -270,7 +270,7 @@ void NbfcMonitor::recommend(std::function<void(bool, const QStringList &)> done)
     // Asked again while one waits: it gets the same answer (a replaced queue entry would never answer)
     m_recWaiters.append(std::move(done));
     if (m_recWaiters.size() > 1) return;
-    m_queue.enqueue(u"cfg:rec"_s, { u"nbfc"_s, u"config"_s, u"-r"_s }, [this](int code, const QByteArray &out, const QByteArray &) {
+    m_lookups.enqueue(u"cfg:rec"_s, { u"nbfc"_s, u"config"_s, u"-r"_s }, [this](int code, const QByteArray &out, const QByteArray &) {
         const bool ok = code == 0;
         if (ok) {
             m_recommended = Nbfc::matchRecommendations(QString::fromUtf8(out), m_configs);

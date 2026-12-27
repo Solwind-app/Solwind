@@ -11,6 +11,7 @@
 #include <QTest>
 
 #include <cmath>
+#include <ctime>
 #include <limits>
 
 using namespace Qt::StringLiterals;
@@ -166,6 +167,29 @@ private slots:
         r.t -= 1000000;                                          // the clock went back: allowed
         emit r.c.commandFailed(u"e"_s);
         QCOMPARE(r.sent.count(), 4);
+    }
+    // By a clock that starts with the computer: a failure in its first five minutes is said too
+    void failureRightAfterBoot()
+    {
+        Rig r;
+        r.t = 20000;
+        emit r.c.commandFailed(u"a"_s);
+        emit r.c.releaseFailed(u"b"_s);
+        QCOMPARE(r.sent.count(), 2);
+        emit r.c.releaseFailed(u"b"_s);
+        QCOMPARE(r.sent.count(), 2);
+    }
+    void clockIsNotTheWallClock()
+    {
+        FakePlugin p(1);
+        I18n i18n;
+        Notifier n(noBus());
+        FanController c(p, i18n);
+        Alerts a(p, c, i18n, n);
+        timespec ts{};
+        ::clock_gettime(CLOCK_BOOTTIME, &ts);
+        const qint64 up = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        QVERIFY2(a.now() >= up && a.now() - up < 5000, qPrintable(QString::number(a.now() - up)));
     }
     void boostEnded()
     {
