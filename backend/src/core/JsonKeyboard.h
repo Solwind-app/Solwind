@@ -43,7 +43,7 @@ private:
     JsonKeyboardSpec m_spec;
 };
 
-// rgb_zones files (one per zone, the same color on all): no brightness, and no software effects (each write reads and
+// rgb_zones files (one per zone: one color, or one per zone): no brightness, and no software effects (each write reads and
 // writes the firmware's whole color table)
 class RgbZonesKeyboard : public KeyboardPlugin
 {

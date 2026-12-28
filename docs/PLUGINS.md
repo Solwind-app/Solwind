@@ -119,6 +119,8 @@ the one that drives HP Victus / Omen fans:
 solwindd finds the first `hwmon<n>` with that name and those files, checks it again before every read and write (a
 reloaded driver can come back as another number) and goes back to automatic whenever a write fails halfway. With one
 mode file for all fans, a fan on Auto next to a driven one runs at the highest speed asked.
+A driver whose mode file says `auto` although it refused that write is not believed; only when solwindd died too, wrote the
+fans itself (no fan helper) and the hand-back after it was refused three times, nothing remembers it.
 
 #### Ways to set a fan
 

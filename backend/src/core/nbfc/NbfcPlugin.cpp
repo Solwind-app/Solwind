@@ -109,6 +109,20 @@ void NbfcPlugin::pumpAdmin()
     });
 }
 
+// Whether systemd knows nbfc_service, and whether the NBFC that runs is its (asked again each time: NBFC may have been
+// installed, or started another way, a moment ago). Only its unit runs `nbfc reset-ec` after a crash
+void NbfcPlugin::withUnit(std::function<void(Unit)> then)
+{
+    m_adminQueue.append({ { u"systemctl"_s, u"show"_s, u"-p"_s, u"LoadState,ActiveState"_s, u"nbfc_service"_s },
+                          [then](int, const QByteArray &out, const QByteArray &) {
+        const QList<QByteArray> lines = out.split('\n');      // (no systemd: nothing)
+        then({ lines.contains("LoadState=loaded"),
+               !out.isEmpty() && !lines.contains("ActiveState=inactive") && !lines.contains("ActiveState=failed") });
+    } });
+    emit changed();                                        // (busy)
+    pumpAdmin();
+}
+
 void NbfcPlugin::sudo(const QStringList &args, const QString &label, std::function<void(int)> then)
 {
     setMessage(label, false);
@@ -125,15 +139,17 @@ void NbfcPlugin::sudo(const QStringList &args, const QString &label, std::functi
     pumpAdmin();
 }
 
-void NbfcPlugin::handBackThen(const QStringList &args, std::function<void(int)> then)
+void NbfcPlugin::handBackThen(std::function<QStringList(Unit)> command, std::function<void(int, Unit)> then)
 {
     ++m_holds;
     emit changed();
-    auto act = [this, args, then] {
-        sudo(args, m_host.t(u"Waiting for admin permission…"_s), [this, then](int code) {
-            --m_holds;
-            if (then) then(code);
-            emit changed();
+    auto act = [this, command, then] {
+        withUnit([this, command, then](Unit unit) {
+            sudo(command(unit), m_host.t(u"Waiting for admin permission…"_s), [this, then, unit](int code) {
+                --m_holds;
+                if (then) then(code, unit);
+                emit changed();
+            });
         });
     };
     // Always, also when the last read shows them on auto: a speed may still be on its way, and in read-only mode NBFC
@@ -145,21 +161,44 @@ void NbfcPlugin::handBackThen(const QStringList &args, std::function<void(int)> 
 void NbfcPlugin::startService()
 {
     m_mon.clearLost();
-    QStringList args{ u"nbfc"_s, u"start"_s };
-    if (readOnly()) args << u"-r"_s;
-    sudo(args, m_host.t(u"Waiting for admin permission…"_s));
+    withUnit([this, ro = readOnly()](Unit unit) {
+        // (its unit can't start it read-only; it writes nothing then, so nothing is left behind by a crash)
+        const QStringList args = ro ? QStringList{ u"nbfc"_s, u"start"_s, u"-r"_s }
+                          : unit.there ? QStringList{ u"systemctl"_s, u"start"_s, u"nbfc_service"_s } : QStringList{ u"nbfc"_s, u"start"_s };
+        sudo(args, m_host.t(u"Waiting for admin permission…"_s), [this, ro, unit](int code) { sayUnguarded(code, ro, unit); });
+    });
 }
 
 void NbfcPlugin::stopService()
 {
-    handBackThen({ u"nbfc"_s, u"stop"_s }, [this](int code) { if (code == 0) m_mon.setUserStopped(); });
+    handBackThen([](Unit unit) {
+        return unit.runs ? QStringList{ u"systemctl"_s, u"stop"_s, u"nbfc_service"_s } : QStringList{ u"nbfc"_s, u"stop"_s };
+    }, [this](int code, Unit) { if (code == 0) m_mon.setUserStopped(); });
+}
+
+// Into its unit, also where NBFC was started past it before. Never `nbfc restart` where systemd runs it: the new one would be
+// outside the unit, and the unit, whose NBFC ended, would stop it and reset the EC under it
+QString NbfcPlugin::restartScript(bool ro, Unit unit) const
+{
+    if (ro) return unit.runs ? u"systemctl stop nbfc_service && nbfc start -r"_s : u"nbfc restart -r"_s;
+    if (!unit.there) return u"nbfc restart"_s;
+    return unit.runs || !running() ? u"systemctl restart nbfc_service"_s : u"nbfc stop && systemctl start nbfc_service"_s;
 }
 
 void NbfcPlugin::restartService(bool ro)
 {
-    QStringList args{ u"nbfc"_s, u"restart"_s };
-    if (ro) args << u"-r"_s;
-    sudo(args, m_host.t(u"Waiting for admin permission…"_s));
+    withUnit([this, ro](Unit unit) {
+        const QString script = restartScript(ro, unit);
+        sudo(script.contains(u'&') ? QStringList{ u"sh"_s, u"-c"_s, script } : script.split(u' '), m_host.t(u"Waiting for admin permission…"_s),
+             [this, ro, unit](int code) { sayUnguarded(code, ro, unit); });
+    });
+}
+
+// NBFC runs and nothing would look after the fans if it crashed: said, where nothing can be done about it
+void NbfcPlugin::sayUnguarded(int code, bool ro, Unit unit)
+{
+    if (code == 0 && !ro && !unit.there)
+        setMessage(m_host.t(u"NBFC runs, but not as a systemd service (there is no nbfc_service here): if it crashes, the fans stay at their last speed until it is started again."_s), false);
 }
 
 void NbfcPlugin::setReadOnly(bool on)
@@ -178,8 +217,15 @@ void NbfcPlugin::setBoot(bool on)
 void NbfcPlugin::applyConfig(const QString &name)
 {
     // The name goes in as a positional parameter of the shell, never into the script text
-    handBackThen({ u"sh"_s, u"-c"_s, u"nbfc config -s \"$1\" && nbfc restart $2"_s, u"sh"_s, name,
-                   readOnly() ? u"-r"_s : QString() });
+    const bool ro = readOnly();
+    handBackThen([this, name, ro](Unit unit) {
+        // Its unit stopped first: after each stop that runs `nbfc reset-ec`, which goes by the config chosen at that moment
+        // (nbfc-linux 1.3.0, cmd_reset_ec.c). A name it doesn't take: started again with the one before
+        const QString script = unit.runs ? u"systemctl stop nbfc_service && { nbfc config -s \"$1\"; r=$?; %1 && exit $r; }"_s
+                                               .arg(ro ? u"nbfc start -r"_s : u"systemctl start nbfc_service"_s)
+                                         : u"nbfc config -s \"$1\" && "_s + restartScript(ro, unit);
+        return QStringList{ u"sh"_s, u"-c"_s, script, u"sh"_s, name };
+    }, [this, ro](int code, Unit unit) { sayUnguarded(code, ro, unit); });
 }
 
 void NbfcPlugin::recommend(std::function<void(bool, const QStringList &)> done)

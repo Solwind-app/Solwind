@@ -70,6 +70,7 @@ class TstJsonHelper : public QObject
         o.pluginDir = plugins();
         o.configFile = root() + u"/etc/helper.conf"_s;
         o.testingDir = root() + u"/run/testing"_s;
+        o.heldDir = root() + u"/run/held"_s;
         o.owner = ::getuid();
         h = std::make_unique<HelperServer>(o);
         h->now = [this] { return t; };
@@ -203,6 +204,33 @@ private slots:
     }
     // Quitting with a saved fan setting, but without the lease (its user isn't allowed, or no helper runs): Solwind never
     // wrote these fans, so nobody is told that they may stay at a fixed speed
+    // NBFC is started while solwindd drives them: the helper gives them back; they are taken again once it is gone
+    void nbfcStartsMeanwhile()
+    {
+        world();
+        load();
+        QVERIFY(settle([&] { return !p->readOnly(); }));
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->setPercent(0, 60, dn); }), QString());
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        const QString pid = root() + u"/run/nbfc_service.pid"_s;
+        put(pid, QByteArray::number(::getpid()));
+        const auto second = [&] {
+            t += 1000;
+            h->tick();
+            static_cast<JsonFan *>(p.get())->readNow();
+            QTest::qWait(10);
+        };
+        second();
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        second();
+        QVERIFY(!h->hasLease());
+        QVERIFY(p->readOnly() && p->fans()[0].autoControl);
+        QVERIFY2(p->blockedReason().contains(u"sudo nbfc stop"_s), qPrintable(p->blockedReason()));
+        QFile::remove(pid);
+        QVERIFY(settle([&] { second(); return !p->readOnly(); }));
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->setPercent(0, 60, dn); }), QString());
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
     void quitWithoutTheLease()
     {
         for (const bool helper : { true, false }) {

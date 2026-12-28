@@ -57,6 +57,7 @@ class TstMeasure : public QObject
     qint64 t = 1'000'000, boot = 50'000'000'000'000;
     QList<Fan> fans;
     int seconds = 0, lowestPwm = 255;
+    bool sleeping = false;                 // the computer is about to sleep
     std::function<void(int second)> then;  // what else happens in that second
     QStringList asked;
     QList<bool> answers;                   // to the questions, in order (none left: yes)
@@ -85,6 +86,7 @@ class TstMeasure : public QObject
         o.pluginDir = root() + u"/etc/plugins"_s;
         o.configFile = root() + u"/etc/helper.conf"_s;
         o.testingDir = root() + u"/run/testing"_s;
+        o.heldDir = root() + u"/run/held"_s;
         o.owner = ::getuid();
         h = std::make_unique<HelperServer>(o);
         h->now = [this] { return t; };
@@ -100,6 +102,7 @@ class TstMeasure : public QObject
         seconds = 0;
         lowestPwm = 255;
         then = nullptr;
+        sleeping = false;
         asked.clear();
         answers.clear();
         hw = root() + u"/sys/class/hwmon/hwmon3"_s;
@@ -156,6 +159,7 @@ class TstMeasure : public QObject
         opt.helperDir = root() + u"/etc/plugins"_s;
         opt.lang = u"en"_s;
         opt.yes = [this](const QString &q) { asked << q; return answers.isEmpty() || answers.takeFirst(); };
+        opt.sleeps = [this] { return sleeping; };
         opt.wait = [this](int ms) { for (int s = 0; s < ms / 1000; ++s) second(); };
         const int rc = measure::run(opt, i18n, o, e);
         for (int i = 0; i < 200 && h && h->hasLease(); ++i) QTest::qWait(5);
@@ -402,6 +406,11 @@ private slots:
         then = [&](int s) { if (s == 50) h.reset(); };
         QVERIFY(noResult(u"can't tell what the fans do now"_s));
         QVERIFY(!err.contains(u"ended the measurement"_s));
+        // (told in time: the fans are back before it sleeps, in the second it hears of it)
+        world();
+        then = [&](int s) { sleeping = s >= 50; };
+        QVERIFY(noResult(u"goes to sleep"_s));
+        QVERIFY(seconds <= 51);
         // (started again meanwhile by the next request: it knows of no lease)
         world();
         then = [&](int s) { if (s == 45) { h.reset(); startHelper(); } };

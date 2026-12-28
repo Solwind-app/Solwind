@@ -50,7 +50,7 @@ class TstNbfcPlugin : public QObject
         for (const QByteArray &l : w->calls().split('\n')) {
             const QString s = QString::fromUtf8(l).section(u' ', 1);
             if (s.isEmpty() || s.startsWith(u"nbfc status"_s) || s.startsWith(u"nbfc config -l"_s)
-                || s.startsWith(u"systemctl is-enabled"_s) || s.startsWith(u"qs "_s))
+                || s.startsWith(u"systemctl is-enabled"_s) || s.startsWith(u"systemctl show"_s) || s.startsWith(u"qs "_s))
                 continue;
             out << s;
         }
@@ -210,7 +210,7 @@ private slots:
         p->setReadOnly(false);                                   // not running: only remembered for the next start
         QVERIFY(!p->readOnly());
         p->startService();
-        QTRY_VERIFY(w->calls().contains("pkexec nbfc start ok") || w->calls().contains("pkexec nbfc start\n"));
+        QTRY_VERIFY(w->calls().contains("pkexec systemctl start nbfc_service\n"));
         QVERIFY(!calls().contains(u"pkexec nbfc start -r"_s));
     }
     void applyConfigHandsBackThenSwitches()
@@ -220,7 +220,7 @@ private slots:
         QTRY_VERIFY(!p->holding());
         const QStringList c = calls();
         QCOMPARE(c.value(0), u"nbfc set -a ok"_s);
-        QCOMPARE(c.value(1), u"pkexec sh -c nbfc config -s \"$1\" && nbfc restart $2 sh Test B; rm -rf x "_s);
+        QCOMPARE(c.value(1), u"pkexec sh -c nbfc config -s \"$1\" && nbfc stop && systemctl start nbfc_service sh Test B; rm -rf x"_s);
         QFile f(w->cct() + u"/nbfc.json"_s);
         QVERIFY(f.open(QIODevice::ReadOnly));
         QVERIFY(f.readAll().contains("Test B; rm -rf x"));
@@ -232,6 +232,60 @@ private slots:
         p->stopService();                                        // not running: straight to the action
         QTRY_VERIFY(!p->holding());
         QCOMPARE(calls().value(0), u"pkexec nbfc stop"_s);
+    }
+    // NBFC runs as its systemd service wherever there is one: only systemd resets the EC after a crash (its ExecStopPost). Also
+    // after a restart: `nbfc restart` would leave the new one outside, and the unit's own stop would end it
+    void throughItsUnit_data()
+    {
+        QTest::addColumn<bool>("unit");                        // there is a nbfc_service
+        QTest::addColumn<bool>("active");                      // and it runs the NBFC that runs
+        QTest::addColumn<bool>("ro");
+        QTest::addColumn<QStringList>("wanted");               // what start, restart, stop and another config run as root
+        const QString config = u"sh -c nbfc config -s \"$1\" && %1 sh TestB"_s;
+        // (its unit's stop resets the EC by the config chosen then: the old one)
+        const QString stopped = u"sh -c systemctl stop nbfc_service && { nbfc config -s \"$1\"; r=$?; %1 && exit $r; } sh TestB"_s;
+        QTest::newRow("its unit's") << true << true << false
+            << QStringList{ u"systemctl start nbfc_service"_s, u"systemctl restart nbfc_service"_s, u"systemctl stop nbfc_service"_s,
+                            stopped.arg(u"systemctl start nbfc_service"_s) };
+        QTest::newRow("started past it") << true << false << false
+            << QStringList{ u"systemctl start nbfc_service"_s, u"sh -c nbfc stop && systemctl start nbfc_service"_s, u"nbfc stop"_s,
+                            config.arg(u"nbfc stop && systemctl start nbfc_service"_s) };
+        QTest::newRow("no unit") << false << false << false
+            << QStringList{ u"nbfc start"_s, u"nbfc restart"_s, u"nbfc stop"_s, config.arg(u"nbfc restart"_s) };
+        QTest::newRow("read-only") << true << true << true
+            << QStringList{ u"nbfc start -r"_s, u"sh -c systemctl stop nbfc_service && nbfc start -r"_s, u"systemctl stop nbfc_service"_s,
+                            stopped.arg(u"nbfc start -r"_s) };
+        QTest::newRow("read-only, no unit") << false << false << true
+            << QStringList{ u"nbfc start -r"_s, u"nbfc restart -r"_s, u"nbfc stop"_s, config.arg(u"nbfc restart -r"_s) };
+    }
+    void throughItsUnit()
+    {
+        QFETCH(bool, unit);
+        QFETCH(bool, active);
+        QFETCH(bool, ro);
+        QFETCH(QStringList, wanted);
+        for (int i = 0; i < 4; ++i) {
+            p.reset();
+            init();
+            if (!unit) w->write(u"no-unit"_s, "");
+            w->write(u"unit"_s, active && i > 0 ? "active" : "inactive");
+            w->state(i > 0, ro, u"TestA"_s, 50, { { u"CPU Fan"_s } });
+            startPlugin();
+            if (i == 0) { p->setReadOnly(ro); p->startService(); }
+            else if (i == 1) p->restartService(ro);
+            else if (i == 2) p->stopService();
+            else p->applyConfig(u"TestB"_s);
+            QVERIFY(p->adminBusy() || p->holding());
+            QTRY_VERIFY(!p->adminBusy() && !p->holding());
+            const QStringList asRoot = calls().filter(u"pkexec "_s);
+            QCOMPARE(asRoot, QStringList{ u"pkexec "_s + wanted[i] });
+            QVERIFY(!p->messageError());
+            QVERIFY(p->restartHint().contains(u"`sudo systemctl start nbfc_service`"_s));
+            // Nothing looks after the fans if that one crashes: said
+            QCOMPARE(p->message().contains(u"if it crashes"_s), !unit && !ro && i != 2);
+            read();
+            QCOMPARE(p->running(), i != 2);
+        }
     }
     void releaseAllIsNeverReplaced()
     {

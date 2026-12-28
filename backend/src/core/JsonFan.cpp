@@ -132,11 +132,12 @@ void JsonFan::poll()
 
     const QList<int> takenBack = modesRead ? takenByFirmware() : QList<int>();
     for (int i : takenBack) m_pct[i] = -1;
-    readFans(up);
     const bool changedNow = moved || nbfc != m_nbfc || writable != m_writable || up != m_up;
     m_nbfc = nbfc;
     m_writable = writable;
     m_up = up;
+    if (m_nbfc && up && m_helperSha.isEmpty()) leaveToNbfc();
+    readFans(up);
     if (const QList<int> still = modesRead && m_writable ? notTurning() : QList<int>(); !still.isEmpty()) giveUpOn(still);
     if (!takenBack.isEmpty()) {
         const QString why = m_host.t(u"The firmware took the fans back; Solwind leaves them to it"_s);
@@ -231,6 +232,18 @@ void JsonFan::giveUpOn(const QList<int> &still)
     else for (int i : still) m_pct[i] = -1;
     const QString e = apply();
     for (int i : which) gone(i)(e.isEmpty(), e);
+}
+
+// NBFC was started meanwhile: no speed is written next to it any more, not even the safety limit's 100 %. So the fans don't
+// stay at the last one. (Through the fan helper: it does the same)
+void JsonFan::leaveToNbfc()
+{
+    if (!m_drv.unsure() && std::all_of(m_pct.begin(), m_pct.end(), [](int p) { return p < 0; })) return;
+    m_pct.fill(-1);
+    const QStringList failed = m_drv.handBack();           // (failed: unsure() until it took, so again at the next read)
+    m_mode = m_drv.modes();
+    std::fprintf(stderr, "solwindd: the NBFC service runs: the fans go back to automatic%s%s\n", failed.isEmpty() ? "" : ", which failed: ",
+                 qPrintable(failed.join(u", "_s)));
 }
 
 // (a driver that never tells its mode: what was asked is taken to hold)

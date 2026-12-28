@@ -5,6 +5,7 @@
 
 #include <QDBusContext>
 #include "client/SolwindClient.h"
+#include "core/SleepWatch.h"
 
 #include <QSignalSpy>
 
@@ -107,6 +108,27 @@ private slots:
         QVERIFY(!w->nameOwned());
     }
 
+    // logind's signal before a sleep and after it: awake again it doesn't sleep any more (`solwind plugin measure`, whose
+    // question was open meanwhile, hears both at once)
+    void sleepEnds()
+    {
+        const QString name = u"org.freedesktop.login1"_s;
+        QDBusConnection logind = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"logind"_s);
+        QVERIFY(logind.registerService(name));
+        const SleepWatch watch(QDBusConnection::sessionBus());
+        QVERIFY(watch.listening() && !watch.sleeping());
+        const auto say = [&](bool start) {
+            QDBusMessage m = QDBusMessage::createSignal(u"/org/freedesktop/login1"_s, u"org.freedesktop.login1.Manager"_s, u"PrepareForSleep"_s);
+            m << start;
+            QVERIFY(logind.send(m));
+        };
+        say(true);
+        QTRY_VERIFY(watch.sleeping());
+        say(false);
+        QTRY_VERIFY(!watch.sleeping());
+        logind.unregisterService(name);
+        QDBusConnection::disconnectFromBus(u"logind"_s);
+    }
     // A fan's rpm is the one its plugin names, also when another driver with as many fans is read before it
     void rpmOfThePluginsOwnFiles()
     {

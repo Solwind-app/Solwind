@@ -95,7 +95,7 @@ QList<FanDriver::Mode> FanDriver::modes() const
         // (no read permission for anyone is how sysfs shows a write-only file: root can't read it either)
         if (!v) return QFile::permissions(m_dir + u'/' + file) & (QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther)
                        ? Mode::Unknown : Mode::Untold;
-        if (*v == m_spec.autoValue) return Mode::Automatic;
+        if (*v == m_spec.autoValue) return m_distrusted.contains(file) ? Mode::Manual : Mode::Automatic;
         return m_spec.zeroIsAutomatic || *v == m_spec.manual ? Mode::Manual : Mode::Other;
     };
     if (m_spec.sharedMode()) return QList<Mode>(m_spec.fans.size(), read(m_spec.modeFile));
@@ -222,17 +222,27 @@ FanDriver::Problem FanDriver::apply(const QList<int> &pct, QList<Mode> &mode, bo
     if (anySpeed && nbfc) return Problem::Nbfc;
     if (!writable) return Problem::NotWritable;
     const QList<int> run = runsAt(pct);
-    const bool again = std::exchange(m_failed, true);
+    // (a fan that fails doesn't keep the others from their speed: it may be the safety limit's)
+    bool ok = true;
+    QString why;
+    const auto failed = [&] { if (std::exchange(ok, false)) *error = why; };
     // The fans that go back first: asus-wmi's automatic takes the other fans back too, they are written after it then
     for (const QList<int> &fans : groups()) {
-        // (one mode file for all: automatic is written whatever it says)
-        const bool there = !again && !m_spec.sharedMode() && mode[fans.first()] == Mode::Automatic;
-        if (run[fans.first()] < 0 && !there && !release(fans, mode, error)) return Problem::WriteFailed;
+        if (run[fans.first()] >= 0) continue;
+        // (not written again where it is: hp-wmi's firmware may count its two minutes from the start each time. As it reads
+        // now, too: mode can be some seconds old, and another program may have switched it)
+        const bool there = mode[fans.first()] == Mode::Automatic && modes()[fans.first()] == Mode::Automatic;
+        if (!there && !release(fans, mode, &why)) failed();
     }
-    for (const QList<int> &fans : groups())
-        if (run[fans.first()] >= 0 && !drive(fans, run, mode, error)) return Problem::WriteFailed;
-    m_failed = false;
-    return Problem::None;
+    QList<QList<int>> driven;
+    for (const QList<int> &fans : groups()) {
+        if (run[fans.first()] < 0) continue;
+        if (drive(fans, run, mode, &why)) { driven << fans; continue; }
+        failed();
+        // (it went to automatic, and on asus-wmi took the ones before it along: written again)
+        for (const QList<int> &before : driven) if (!drive(before, run, mode, &why)) failed();
+    }
+    return ok ? Problem::None : Problem::WriteFailed;
 }
 
 QList<QList<int>> FanDriver::groups() const
@@ -245,37 +255,44 @@ QList<QList<int>> FanDriver::groups() const
     return out;
 }
 
-bool FanDriver::release(const QList<int> &fans, QList<Mode> &mode, QString *error) const
+bool FanDriver::release(const QList<int> &fans, QList<Mode> &mode, QString *error)
 {
-    if (!putAutomatic(m_spec.modeOf(fans.first()), error)) return false;
-    for (int i : fans) mode[i] = Mode::Automatic;
-    return true;
+    const bool took = putAutomatic(m_spec.modeOf(fans.first()), error);
+    for (int i : fans) mode[i] = took ? Mode::Automatic : Mode::Manual;
+    return took;
+}
+
+void FanDriver::distrust(const QStringList &files)
+{
+    for (const QString &f : modeFiles()) if (files.contains(f) && !m_distrusted.contains(f)) m_distrusted << f;
 }
 
 // A curve written over: the factory one is read back (reset), given to the firmware (manual), and left to it (reset).
 // Not reset alone: on a laptop without a thermal policy asus-wmi's "automatic" writes nothing to the firmware (v7.2,
 // fan_curve_enable_store: fan_curve_write returns for a curve that isn't enabled), and the last curve would stay. So
 // when one of the three fails, "automatic" is written all the same, and still not taken for done
-bool FanDriver::putAutomatic(const QString &modeFile, QString *error) const
+bool FanDriver::putAutomatic(const QString &modeFile, QString *error)
 {
-    if (!m_spec.reset) return put(modeFile, m_spec.autoValue, error);
-    if (put(modeFile, *m_spec.reset, error) && put(modeFile, m_spec.manual, error) && put(modeFile, *m_spec.reset, error)) return true;
+    const bool took = !m_spec.reset ? put(modeFile, m_spec.autoValue, error)
+        : put(modeFile, *m_spec.reset, error) && put(modeFile, m_spec.manual, error) && put(modeFile, *m_spec.reset, error);
+    if (took) { m_distrusted.removeAll(modeFile); return true; }
+    distrust({ modeFile });
     QString ignored;
-    put(modeFile, m_spec.autoValue, &ignored);
+    if (m_spec.reset) put(modeFile, m_spec.autoValue, &ignored);
     return false;
 }
 
-bool FanDriver::drive(const QList<int> &fans, const QList<int> &run, QList<Mode> &mode, QString *error) const
+bool FanDriver::drive(const QList<int> &fans, const QList<int> &run, QList<Mode> &mode, QString *error)
 {
     const QString modeFile = m_spec.modeOf(fans.first());
     const auto switchOn = [&] {
         if (!m_spec.zeroIsAutomatic && !put(modeFile, m_spec.manual, error)) return false;
         for (int i : fans) mode[i] = Mode::Manual;
+        m_distrusted.removeAll(modeFile);
         return true;
     };
     // (a curve's points count only once "manual" is written after them, each time)
     const bool switchLast = m_spec.speed == Speed::Curve || m_spec.zeroIsAutomatic;
-    if (!switchLast && mode[fans.first()] != Mode::Manual && !switchOn()) return false;
     const auto speeds = [&] {
         for (int i : fans) {
             const auto value = valueOf(i, run[i]);
@@ -288,17 +305,20 @@ bool FanDriver::drive(const QList<int> &fans, const QList<int> &run, QList<Mode>
         }
         return true;
     };
-    if (speeds() && (!switchLast || switchOn())) return true;
-    // Not left in manual mode at a speed nobody chose
+    // (refused automatic is no "manual" for the driver: hp-wmi takes no speed then)
+    const bool switchFirst = !switchLast && (mode[fans.first()] != Mode::Manual || m_distrusted.contains(modeFile));
+    if ((!switchFirst || switchOn()) && speeds() && (!switchLast || switchOn())) return true;
+    // Not left in manual mode at a speed nobody chose (also when the switch failed: a mode file that doesn't tell may be on
+    // manual already)
     QString ignored;
     release(fans, mode, &ignored);
     return false;
 }
 
 // (a curve: its points wait for the switch under "automatic", and the curve before them may still run)
-bool FanDriver::provesAutomatic(std::optional<qint64> value) const
+bool FanDriver::provesAutomatic(const QString &modeFile, std::optional<qint64> value) const
 {
-    return value == m_spec.autoValue && m_spec.speed != Speed::Curve;
+    return value == m_spec.autoValue && m_spec.speed != Speed::Curve && !m_distrusted.contains(modeFile);
 }
 
 QStringList FanDriver::handBack()
@@ -306,21 +326,20 @@ QStringList FanDriver::handBack()
     QStringList failed;
     for (const QString &f : modeFiles()) {
         QString why;
-        if (!provesAutomatic(value(f)) && !putAutomatic(f, &why)) failed << f + u": "_s + why;
+        if (!provesAutomatic(f, value(f)) && !putAutomatic(f, &why)) failed << f + u": "_s + why;
     }
-    m_failed = !failed.isEmpty();
     return failed;
 }
 
-FanDriver::LeftManual FanDriver::handBackLeftManual() const
+FanDriver::LeftManual FanDriver::handBackLeftManual()
 {
     LeftManual out;
     if (!sameDriver()) return out;
     for (const QString &f : modeFiles()) {
         const auto v = value(f);
         // (a mode of neither kind isn't Solwind's: another program's, or the driver's full speed)
-        const bool other = v && !m_spec.zeroIsAutomatic && m_spec.speed != Speed::Curve && *v != m_spec.manual;
-        if (provesAutomatic(v) || other) continue;
+        const bool other = v && !m_spec.zeroIsAutomatic && m_spec.speed != Speed::Curve && *v != m_spec.manual && *v != m_spec.autoValue;
+        if (provesAutomatic(f, v) || other) continue;
         QString why;
         if (putAutomatic(f, &why)) out.done << f;
         else out.failed << f + u": "_s + why;

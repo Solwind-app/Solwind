@@ -44,7 +44,7 @@ public:
     bool relocate();
     bool sameDriver() const;               // dir() is still the driver's folder (its name, its mode file)
     // ---------- what the files say ----------
-    QList<Mode> modes() const;             // one per fan (one mode file for all: the same for each)
+    QList<Mode> modes() const;             // one per fan (one mode file for all: the same for each); see distrust()
     // How fast it runs, %: pwm<N> says it. The other kinds of speed files only say what was asked of the fan: its RPM of
     // the driver's top one then. nullopt: the driver doesn't tell
     std::optional<double> speed(int fan) const;
@@ -70,12 +70,17 @@ public:
     // Every fan that isn't automatic goes there. What failed, "<file>: <the system's message>"; empty: all are.
     // (The message can be empty: a curve's factory points didn't come back, but every write that was left worked)
     QStringList handBack();
-    // The last apply() or handBack() didn't go through: a fan may still run at a speed, whatever its mode file says
-    bool unsure() const { return m_failed; }
+    // Mode files whose "automatic" proves nothing: that write failed (hp-wmi, the DKMS module 0.0.4, hp_wmi_hwmon_write: it notes the
+    // new mode before it sends the command, so a refused 2 reads 2, and the fan runs on as before). modes() says Manual for
+    // them, until a write to the file takes. Only this object knows it: another one for the same fans has to be told, and so
+    // has one after a process that died, by whoever knows that the fans were its (distrust(modeFiles()))
+    const QStringList &distrusted() const { return m_distrusted; }
+    void distrust(const QStringList &files);     // (those that aren't mode files of this plugin don't count)
+    bool unsure() const { return !m_distrusted.isEmpty(); }
     // Every mode file on manual, or that doesn't prove it isn't, goes to automatic (a hand-back for fans nothing
     // watches: after a crash "not known" must not be taken for "automatic")
     struct LeftManual { QStringList done, failed; };       // the files; "<file>: <the system's message>"
-    LeftManual handBackLeftManual() const;
+    LeftManual handBackLeftManual();
     // The command that does it without this process, exit code 1 if a fan didn't go back (no shell expansion of anything
     // from the file)
     QStringList handBackCommand() const;
@@ -85,18 +90,18 @@ private:
     std::optional<qint64> value(const QString &file) const;
     QByteArray text(int value) const;             // a value as the file takes it
     bool put(const QString &file, int value, QString *error) const;
-    bool putAutomatic(const QString &modeFile, QString *error) const;
+    bool putAutomatic(const QString &modeFile, QString *error);        // (the only one that writes it, and notes how it went)
     // What a mode file reads proves that the firmware drives the fan
-    bool provesAutomatic(std::optional<qint64> value) const;
+    bool provesAutomatic(const QString &modeFile, std::optional<qint64> value) const;
     // Fans that share a mode file switch together: all of them, or each one alone
     QList<QList<int>> groups() const;
     // One group: back to automatic / at these speeds (runsAt()). mode follows what was written
-    bool release(const QList<int> &fans, QList<Mode> &mode, QString *error) const;
-    bool drive(const QList<int> &fans, const QList<int> &run, QList<Mode> &mode, QString *error) const;
+    bool release(const QList<int> &fans, QList<Mode> &mode, QString *error);
+    bool drive(const QList<int> &fans, const QList<int> &run, QList<Mode> &mode, QString *error);
 
     JsonFanSpec m_spec;
     Paths m_paths;
     QString m_dir;
     mutable QString m_rpmDir;              // rpmHwmon's folder, as last found
-    bool m_failed = false;                 // (unsure())
+    QStringList m_distrusted;
 };

@@ -1,9 +1,16 @@
 #!/bin/sh
-# Fake systemctl for Solwind's tests: is-enabled / enable / disable nbfc_service, answered from / written to $CCT/boot
+# Fake systemctl for Solwind's tests: is-enabled / enable / disable nbfc_service, answered from / written to $CCT/boot;
+# show / start / stop / restart by the fake nbfc. $CCT/unit: its ActiveState; $CCT/no-unit: there is no such service
 echo "$(date +%s.%N) systemctl $*" >> "$CCT/calls.log"
 case "$*" in
   "is-enabled nbfc_service") b=$(cat "$CCT/boot" 2>/dev/null || echo disabled); echo "$b"; [ "$b" = enabled ] ;;
   "enable nbfc_service") echo enabled > "$CCT/boot" ;;
   "disable nbfc_service") echo disabled > "$CCT/boot" ;;
+  "show -p LoadState,ActiveState nbfc_service")
+    [ -e "$CCT/no-unit" ] && { printf 'LoadState=not-found\nActiveState=inactive\n'; exit 0; }
+    printf 'LoadState=loaded\nActiveState=%s\n' "$(cat "$CCT/unit" 2>/dev/null || echo inactive)" ;;
+  "start nbfc_service") nbfc start && echo active > "$CCT/unit" ;;
+  "stop nbfc_service") nbfc stop && echo inactive > "$CCT/unit" ;;
+  "restart nbfc_service") nbfc stop; nbfc start && echo active > "$CCT/unit" ;;
   *) echo "fake systemctl: not supported: $*" >&2; exit 2 ;;
 esac

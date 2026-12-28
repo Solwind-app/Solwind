@@ -44,7 +44,7 @@ public:
     FanService *service() override { return hasService ? &fakeService : nullptr; }
     // (with a service it plays NBFC, without one a plain driver)
     QString driverName() const override { return hasService ? QStringLiteral("NBFC") : QString(); }
-    QString restartHint() const override { return hasService ? QStringLiteral("Restart it from Solwind or with `sudo nbfc start`.") : QString(); }
+    QString restartHint() const override { return hasService ? QStringLiteral("Restart it from Solwind or with `sudo systemctl start nbfc_service`.") : QString(); }
     const FanService *service() const override { return hasService ? &fakeService : nullptr; }
 
     Trust trustLevel = Trust::WriteTested;

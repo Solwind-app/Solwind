@@ -16,17 +16,24 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
    `auto` / `reset`.
 2. **The fans go back when the client goes.** The writing connection holds a *lease*. When it closes (the kernel
    closes it however the process dies) or sends no ping for 15 s, every fan goes back to automatic. solwindd pings only
-   after a finished reading and control round, so a stuck solwindd stops pinging.
+   after a finished reading and control round, so a stuck solwindd stops pinging. They go back too when NBFC is started
+   meanwhile (a plugin with `conflicts`): no speed is written next to it, not even 100 %. Only fans that are all at 100 % for
+   the heat stay there until it is cooler. Once given back they are NBFC's: nothing is written there any more.
 3. **A hard temperature limit.** The helper reads the plugin's temperature itself. At the limit (`helper.conf`,
    default and at most 95 °C) every fan it set runs at 100 % until it is 3 °C below; no temperature for 15 s does the
-   same (0 °C and below or above 125 °C counts as none). solwindd's own limit (70–95 °C, default 90, also watching the
+   same (0 °C and below or above 125 °C counts as none). A fan whose 100 % can't be written is on automatic, not at
+   its last speed, and is tried again each second; the others stay at 100 %. (With one mode file for all fans, like `hp`'s, there are no others: all of
+   them go to automatic.) A fan whose "automatic" can't be written may
+   still run as before: that too is tried again each second, and until it takes this limit covers it, also when the lease is
+   over: at the limit 100 % for all of them, and automatic is tried again only below 60 °C, or 3 °C below a lower limit (on some HP boards it stops the fans at
+   first). While 100 % can't be written it is tried in the heat too. solwindd's own limit (70–95 °C, default 90, also watching the
    GPU) acts before it.
 4. **One writer.** One connection holds the lease; another gets `busy`.
 5. **Who may write:** a user listed in `helper.conf`, with an active login session (`sd_uid_get_state`) to claim.
    The lease ends when that user logs out (neither `active` nor `online`) or is removed from the list.
 6. **It looks after the fans it gave back.** For three minutes after a hand-back it reads their RPM and the temperature. If
    all of them stand still at 75 °C or more for 5 s, they run at 100 % until it is below 60 °C, whoever is or isn't
-   connected; meanwhile `auto` and lower speeds get `hot`. It does the same for three minutes after it starts, unless `helper.conf` allows nobody. Some HP boards' driver leaves the fans at 0 RPM on automatic
+   connected; meanwhile `auto` and lower speeds get `hot`. Asking for automatic again, or a new lease, doesn't start the 5 s over. It does the same for three minutes after it starts, unless `helper.conf` allows nobody. Some HP boards' driver leaves the fans at 0 RPM on automatic
    for up to two minutes. Only for a plugin whose fans have `rpm`.
 7. **Trust:** a `writeTested` plugin writes only on a board in its `testedBoards`, or on every board its driver supports if
    it says that the driver decides (`driverKnowsBoards`), never on one in its `unsafeBoards`; anything else only with a test mark (`solwind helper test`),
@@ -55,7 +62,10 @@ file of its own for every fan; and the temperature must be readable and below 60
   automatic, and the lease ends. Not any more after a stop for a fan that doesn't turn: the fans are at 100 % then, and if the
   client puts them on automatic, against heat only what every lease has is left (rule 6 above: 100 % if all of them stand still at 75 °C or more).
 - **10 minutes** after the claim: automatic, and the lease ends (unless it is at 100 % for the heat: then once it is cool).
-- **More than 5 s between two checks**, sleep included: automatic, and the lease ends.
+- **More than 5 s between two checks**, sleep included: automatic, and the lease ends. That is when it is awake again:
+  `solwind plugin measure` itself gives the fans back before the laptop sleeps (it holds logind's sleep back for that moment).
+- **NBFC started meanwhile:** automatic, and the lease ends, also after a stop for a fan that doesn't turn. Only after a stop for the
+  heat the fans stay at 100 % until it is cooler.
 - **100 % that can't be written** when one of these rules asks for it (NBFC was started meanwhile): automatic, tried each second until
   it took, and the lease ends. The fans aren't left at the speed measured.
 - **One at a time, and a minute between two**: a claim to measure while a measurement goes on is `busy`, one within 60 s after the last one
@@ -70,10 +80,19 @@ nobody writes and the fans go back to automatic. At most one write a second (new
 ones; 100 % and automatic go at once).
 
 **The fans also go back** when the helper stops, and after a crash, a kill or a stuck write (`WatchdogSec=10`) through
-`ExecStopPost=solwind-helper --hand-back`. At start it sets a mode file left on manual by a helper that died back to
+`ExecStopPost=solwind-helper --hand-back`. From a claim until the fans are back it keeps a copy of the plugin in
+`/run/solwind/held`: by it they are handed back whatever became of the plugin meanwhile (its 2 hours of testing are over, it
+was removed or changed, the board is one of its `unsafeBoards` now). Once they are back `<name>.watched` next to the copy
+says when. If the plugin may still write, a helper that starts (and `--hand-back`) puts a manual mode back to automatic all the
+same, and the three minutes of rule 6 begin again. If it may not any more, a manual mode is taken for another program's, and the
+fans are watched for the rest of the three minutes. Then both files go. A plugin without such a copy is looked at only if it may write here now; otherwise a manual mode is another program's.
+At start the helper sets a mode file left on manual by one that died back to
 automatic, and every one that can't tell: a file that can only be written (Dell), or a firmware curve's (on ASUS the
-driver can say automatic while the last curve still runs). A hand-back write that fails is tried again every second, also
-under the next lease, until it took or that lease wrote its own speeds. Without a lease it leaves alone a mode file it finds
+driver can say automatic while the last curve still runs). With such a copy (and no `.watched`) it writes automatic whatever the
+file says: the HP driver says automatic also after it failed to pass that on. For the same reason a write that failed counts as
+failed until one takes, not until the file reads automatic. Once it took it isn't written again. What nothing notes: a copy that couldn't be written to
+`/run/solwind/held` (the log says so). Then such a refused hand-back is forgotten with the process. A hand-back write that fails is tried again every second, also
+under the next lease, until it took or that lease wrote its own speeds. Apart from its start and `--hand-back`, without a lease it leaves alone a mode file it finds
 on manual (another tool may have set it), so its limit covers only fans it set. It doesn't exit while it holds a lease.
 
 ## Setting it up
@@ -102,6 +121,7 @@ Each asks for your password (pkexec). A plugin is a text file: nothing of it is 
 | `/etc/solwind/helper.conf` | `{"allow": [1000], "limit": 95}` (`limit` 40–95; above 95 is used as 95) |
 | `/etc/solwind/plugins/<Brand>/<name>.plugin.json` | the plugins it writes through |
 | `/run/solwind/testing/<Brand>/<name>` | test marks (boot time inside; gone at reboot) |
+| `/run/solwind/held/<Brand>/<name>.plugin.json` | the plugins whose fans the helper has now (written by it alone; gone at reboot); with `<name>.watched` beside it: given back, only watched |
 
 The service has no capabilities and no network (`systemd-analyze security`: 1.5); see `dist/solwind-helper.service`.
 

@@ -74,6 +74,7 @@ private:
     QList<int> takenByFirmware();
     void readFans(bool up);
     void giveUpOn(const QList<int> &still);
+    void leaveToNbfc();
     QString apply();                       // writes m_pct; "" or what went wrong
     void change(const std::function<void()> &what, const Done &done);
     // Through the helper: pct -1 = automatic, fan -1 = all

@@ -1,8 +1,9 @@
 // solwind-helper: the root helper that writes fan files (docs/HELPER.md).
 //   solwind-helper              serve (systemd socket activation: solwind-helper.socket; else $SOLWIND_HELPER_SOCKET
 //                               or /run/solwind/helper.sock)
-//   solwind-helper --hand-back  every mode file of a plugin that may write, left on manual, back to automatic
-//                               (the service's ExecStopPost, after a crash or a kill)
+//   solwind-helper --hand-back  every mode file of a plugin whose fans the helper had, and those left on manual of one that
+//                               may write, back to automatic (the service's ExecStopPost, after a crash or a kill). The helper that
+//                               starts next goes on watching those fans
 //   solwind-helper --allow ...  the administrator's commands (AdminTool.h), run by `solwind helper ...`
 #include "AdminTool.h"
 #include "HelperServer.h"

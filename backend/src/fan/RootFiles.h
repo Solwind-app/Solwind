@@ -14,9 +14,10 @@ constexpr qint64 testingNs = 2LL * 3600 * 1000000000;   // a test mode mark last
 QString unsafeFile(const QString &path, uid_t owner, const QString &top);
 QByteArray bootId();                      // this boot's id (/proc/sys/kernel/random/boot_id)
 qint64 boottimeNs();                      // CLOCK_BOOTTIME (counts suspend)
-// The mark's text for now: this boot's id and the boot time
-QByteArray markNow();
-// A valid mark at path (safe as unsafeFile says, this boot's, made less than 2 h ago by `now`, not in the future);
+// A mark's text: this boot's id and the boot time it is made at
+QByteArray markAt(qint64 madeNs);
+inline QByteArray markNow() { return markAt(boottimeNs()); }
+// A valid mark at path (safe as unsafeFile says, this boot's, made less than `lastsNs` ago by `now`, not in the future);
 // *endsInMs: how long it still lasts
-bool markValid(const QString &path, uid_t owner, const QString &top, qint64 now, qint64 *endsInMs = nullptr);
+bool markValid(const QString &path, uid_t owner, const QString &top, qint64 now, qint64 *endsInMs = nullptr, qint64 lastsNs = testingNs);
 }

@@ -44,12 +44,12 @@ qint64 rootfiles::boottimeNs()
     return qint64(ts.tv_sec) * 1000000000 + ts.tv_nsec;
 }
 
-QByteArray rootfiles::markNow()
+QByteArray rootfiles::markAt(qint64 madeNs)
 {
-    return bootId() + '\n' + QByteArray::number(boottimeNs()) + '\n';
+    return bootId() + '\n' + QByteArray::number(madeNs) + '\n';
 }
 
-bool rootfiles::markValid(const QString &path, uid_t owner, const QString &top, qint64 now, qint64 *endsInMs)
+bool rootfiles::markValid(const QString &path, uid_t owner, const QString &top, qint64 now, qint64 *endsInMs, qint64 lastsNs)
 {
     if (!QFileInfo::exists(path) || !unsafeFile(path, owner, top).isEmpty()) return false;
     QFile f(path);
@@ -58,7 +58,7 @@ bool rootfiles::markValid(const QString &path, uid_t owner, const QString &top, 
     if (lines.size() < 2 || lines[0].trimmed() != bootId()) return false;   // (another boot's: no mark)
     bool okNum = false;
     const qint64 made = lines[1].trimmed().toLongLong(&okNum);
-    if (!okNum || made > now || now - made >= testingNs) return false;
-    if (endsInMs) *endsInMs = (testingNs - (now - made)) / 1000000;
+    if (!okNum || made > now || now - made >= lastsNs) return false;
+    if (endsInMs) *endsInMs = (lastsNs - (now - made)) / 1000000;
     return true;
 }

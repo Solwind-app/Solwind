@@ -146,7 +146,7 @@ private slots:
         emit r.p.serviceLost();
         QCOMPARE(r.sent.count(), 1);
         QCOMPARE(r.title(0), u"NBFC stopped"_s);
-        QCOMPARE(r.body(0), u"Fan control is not possible. Restart it from Solwind or with `sudo nbfc start`."_s);
+        QCOMPARE(r.body(0), u"Fan control is not possible. Restart it from Solwind or with `sudo systemctl start nbfc_service`."_s);
         QCOMPARE(r.sent[0][3].toString(), u"dialog-error"_s);
     }
     void failuresAtMostEveryFiveMinutes()

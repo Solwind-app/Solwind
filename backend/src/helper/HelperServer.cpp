@@ -22,6 +22,7 @@
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QSaveFile>
 #include <QSocketNotifier>
 
 #include <algorithm>
@@ -45,6 +46,13 @@ QJsonObject fail(const QString &code, const QString &error)
 {
     return { { u"ok"_s, false }, { u"code"_s, code }, { u"error"_s, error } };
 }
+
+QList<bool> notAutomatic(const QList<FanDriver::Mode> &modes)
+{
+    QList<bool> out;
+    for (const FanDriver::Mode m : modes) out << (m != FanDriver::Mode::Automatic);
+    return out;
+}
 }
 
 // ---------- the files it relies on ----------
@@ -63,6 +71,7 @@ HelperOptions HelperOptions::fromEnvironment()
     o.pluginDir = env("SOLWIND_HELPER_PLUGINS", u"/etc/solwind/plugins"_s);
     o.configFile = env("SOLWIND_HELPER_CONFIG", u"/etc/solwind/helper.conf"_s);
     o.testingDir = env("SOLWIND_HELPER_TESTING", u"/run/solwind/testing"_s);
+    o.heldDir = env("SOLWIND_HELPER_HELD", u"/run/solwind/held"_s);
     o.owner = ::geteuid();
     return o;
 }
@@ -126,19 +135,18 @@ struct HelperServer::Client {
 struct HelperServer::Lease {
     Client *client = nullptr;
     QString plugin;
-    QByteArray sha256;
+    QByteArray json, sha256;       // its text
     std::unique_ptr<FanDriver> drv;
     QList<int> pct;                // per fan, what is written: -1 automatic (100 at the hard limit)
     QList<int> asked;              // per fan, what the client asked (written again once the hard limit lets go)
-    bool handBack = false;         // an earlier lease's hand-back of these fans hasn't taken yet (tried each second)
+    QList<bool> stuck;             // per fan: to be on automatic, and that write failed: it may still run as before (tried each second)
     bool restore = false;          // the limit let go and the speeds asked aren't written yet (tried each second)
     QList<int> written;            // the pwm value written last per fan (-1: none)
     QString lastError;             // the last write's failure ("" = it worked)
     qint64 lastPing = 0;
     qint64 lastApply = -1;         // when speeds were written last (-1: never)
     bool dirty = false;            // speeds asked that wait for the next write
-    bool hot = false;
-    std::optional<qint64> noTempSince;
+    Heat heat;                     // at the limit: 100 %
     Standstill still;              // while every fan is on automatic
     bool rescue = false;           // hot because they stood still there: until it is cool, not only below the limit
     // The client measures the lowest speed. It lives and ends with the lease, like the lower floor in drv's spec: the next
@@ -190,7 +198,7 @@ HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(par
 HelperServer::~HelperServer()
 {
     if (m_lease) endLease(u"the helper stops"_s);
-    for (const Resting &r : m_resting) if (r.full) handBackAll(*r.drv);
+    for (const Resting &r : m_resting) if (r.full && handBackAll(*r.held.drv)) onlyWatched(r.held.plugin);
     // (the sockets go with the server, their children; their signals must not reach this half-destroyed object)
     for (Client *c : std::as_const(m_clients)) {
         c->socket->disconnect(this);
@@ -321,7 +329,7 @@ QJsonObject HelperServer::handle(Client *c, const QJsonObject &req)
         // (a client whose lease the helper ended learns it here, not only at its next speed)
         if (!holder) return fail(u"no-lease"_s, u"this connection holds no lease"_s);
         m_lease->lastPing = now();
-        QJsonObject a{ { u"hot"_s, m_lease->hot } };
+        QJsonObject a{ { u"hot"_s, m_lease->heat.hot } };
         if (m_lease->measure) {
             a.insert(u"measuring"_s, m_lease->measure->stopped.isEmpty());
             if (!m_lease->measure->stopped.isEmpty()) a.insert(u"stopped"_s, m_lease->measure->stopped);
@@ -349,19 +357,19 @@ bool HelperServer::testingMark(const QString &id, qint64 *endsInMs) const
     return rootfiles::markValid(m_opt.testingDir + u'/' + id, m_opt.owner, m_opt.testingDir, boottime(), endsInMs);
 }
 
-std::optional<JsonFanSpec> HelperServer::loadPlugin(const QString &id, QByteArray *sha256, QString *code, QString *error) const
+std::optional<JsonFanSpec> HelperServer::loadPlugin(const QString &folder, const QString &id, QByteArray *json, QString *code, QString *error) const
 {
     if (!validPluginId(id)) { *code = u"not-found"_s; *error = u"no such plugin"_s; return std::nullopt; }
-    const QString path = m_opt.pluginDir + u'/' + id + u".plugin.json"_s;
+    const QString path = folder + u'/' + id + u".plugin.json"_s;
     if (!QFileInfo::exists(path)) { *code = u"not-found"_s; *error = u"%1 isn't installed for the helper"_s.arg(id); return std::nullopt; }
-    if (const QString why = rootfiles::unsafeFile(path, m_opt.owner, m_opt.pluginDir); !why.isEmpty()) {
+    if (const QString why = rootfiles::unsafeFile(path, m_opt.owner, folder); !why.isEmpty()) {
         *code = u"bad-config"_s;
         *error = why;
         return std::nullopt;
     }
     const auto text = JsonPluginFile::read(path, error);
     if (!text) { *code = u"bad-config"_s; return std::nullopt; }
-    if (sha256) *sha256 = QCryptographicHash::hash(*text, QCryptographicHash::Sha256).toHex();
+    if (json) *json = *text;
     QString why;
     const auto file = JsonPluginFile::parse(*text, id, &why);
     if (!file || file->kind != u"fan"_s) {
@@ -389,10 +397,11 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     if (!sessionActive(c->uid)) return fail(u"no-session"_s, u"uid %1 has no active login session"_s.arg(c->uid));
     if (m_lease && m_lease->client != c) return fail(u"busy"_s, u"another client holds the fans"_s);
     const QString id = req.value(u"plugin"_s).toString();
-    QByteArray sha;
+    QByteArray json;
     QString code;
-    auto spec = loadPlugin(id, &sha, &code, &error);
+    auto spec = loadPlugin(m_opt.pluginDir, id, &json, &code, &error);
     if (!spec) return fail(code, error);
+    const QByteArray sha = QCryptographicHash::hash(json, QCryptographicHash::Sha256).toHex();
     if (req.value(u"sha256"_s).toString().toLatin1() != sha)
         return fail(u"stale-plugin"_s, u"the helper's copy of %1 differs from the client's: restart the client"_s.arg(id));
     if (!spec->mayWrite(m_opt.paths)) return fail(u"not-trusted"_s, u"%1 isn't tested on this laptop"_s.arg(id));
@@ -409,25 +418,32 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     auto l = std::make_unique<Lease>();
     l->client = c;
     l->plugin = id;
+    l->json = json;
     l->sha256 = sha;
     const int n = int(drv->spec().fans.size());
     l->pct = QList<int>(n, -1);
     l->asked = QList<int>(n, -1);
     l->written = QList<int>(n, -1);
-    // A hand-back of these fans still being tried: once more now, and if it fails again it goes on under this lease (tick).
-    // Not beside it: it would undo the lease's speeds. Not dropped: a client whose fans are on Auto writes nothing. (One
-    // of another plugin with mode files this one doesn't have stays: the client writes its speeds again after it)
+    l->stuck = QList<bool>(n, false);
+    // A hand-back of these fans still being tried goes on under this lease (tick). Not beside it: it would undo the lease's
+    // speeds. Not dropped: a client whose fans are on Auto writes nothing. Not tried right here: at the limit it is 100 %
+    // first. (One of another plugin with mode files this one doesn't have stays: the client writes its speeds again after it)
     const QStringList files = drv->modeFiles();
-    const auto ours = [&](const std::unique_ptr<FanDriver> &b) {
-        const QStringList theirs = b->modeFiles();
-        return b->dir() == drv->dir() && std::all_of(theirs.begin(), theirs.end(), [&](const QString &f) { return files.contains(f); });
+    const auto ours = [&](const Held &b) {
+        const QStringList theirs = b.drv->modeFiles();
+        const bool all = b.drv->dir() == drv->dir() && std::all_of(theirs.begin(), theirs.end(), [&](const QString &f) { return files.contains(f); });
+        if (!all) return false;
+        if (b.plugin != id) forget(b.plugin);             // (this lease's plugin covers them)
+        drv->distrust(b.drv->distrusted());
+        return true;
     };
-    if (std::erase_if(m_handBacks, ours) > 0) l->handBack = !handBackAll(*drv);
+    if (std::erase_if(m_handBacks, [&](const HandingBack &b) { return ours(b.held); }) > 0) l->stuck = notAutomatic(drv->modes());
     // Fans still being watched, or at 100 % because they stood still: that goes on under this lease
     std::erase_if(m_resting, [&](const Resting &r) {
-        if (!ours(r.drv)) return false;
+        if (!ours(r.held)) return false;
         l->still = r.still;
-        if (r.full) { l->hot = l->rescue = true; l->pct.fill(100); }
+        if (r.full) { l->heat.hot = l->rescue = true; l->pct.fill(100); }
+        if (r.again) l->lastError = u"not every fan is at 100 % yet"_s;
         return true;
     });
     if (measure) {
@@ -435,7 +451,9 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
         l->measure = Lease::Measure{ .began = at, .checked = at, .minPercent = spec->minPercent, .fans = QList<Lease::Measure::Fan>(n),
                                      .noTempSince = {}, .stopped = {} };
     }
-    l->drv = std::move(drv);
+    Held held{ id, json, std::move(drv) };
+    remember(held);
+    l->drv = std::move(held.drv);
     l->lastPing = now();
     m_lease = std::move(l);
     log(u"uid %1 (pid %2) holds the fans of %3%4"_s.arg(c->uid).arg(c->pid).arg(id, measure ? u" to measure their lowest speed"_s : QString()));
@@ -482,7 +500,7 @@ QJsonObject HelperServer::set(Client *c, const QJsonObject &req, bool toAuto)
         if (!l.measure->low && p < l.measure->minPercent)
             return fail(u"not-yet"_s, u"below %1 % only once every fan was seen turning at 100 %"_s.arg(l.measure->minPercent));
     }
-    if (l.hot && p < 100) return fail(u"hot"_s, u"at the temperature limit only 100 % is written"_s);
+    if (l.heat.hot && p < 100) return fail(u"hot"_s, u"at the temperature limit only 100 % is written"_s);
     if (spec.conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return fail(u"nbfc-runs"_s, u"the NBFC service runs"_s);
     l.drv->relocate();                                    // (an RPM target's range is read from the driver's folder)
     const auto value = l.drv->valueOf(fan, int(p));
@@ -508,26 +526,64 @@ QString HelperServer::apply()
     // (what the mode files say now, not what was written last: another program or the firmware may have changed one)
     QList<FanDriver::Mode> modes = d.modes();
     const bool writable = sysfs::allWritable(d.dir(), d.writeFiles());
-    const bool nbfc = d.spec().conflictsNbfc && sysfs::nbfcRuns(m_opt.paths);
     QString error;
-    switch (d.apply(l.pct, modes, writable, nbfc, &error)) {
+    FanDriver::Problem problem = d.apply(l.pct, modes, writable, nbfcBeside(d), &error);
+    const QList<int> run = d.runsAt(l.pct);
+    // Nothing was written at all: at the limit no fan stays at the speed it had, and automatic needs only the mode files.
+    // (Where one fan's write failed, the driver put that one on automatic)
+    const bool back = std::all_of(run.begin(), run.end(), [](int p) { return p < 0; });
+    if ((l.heat.hot || back) && problem != FanDriver::Problem::None && problem != FanDriver::Problem::WriteFailed && handBackAll(d) && back) {
+        problem = FanDriver::Problem::None;
+        modes.fill(FanDriver::Mode::Automatic);
+    }
+    switch (problem) {
     case FanDriver::Problem::None: break;
     case FanDriver::Problem::NotThere: error = u"the driver isn't there"_s; break;
     case FanDriver::Problem::Nbfc: error = u"the NBFC service runs"_s; break;
     case FanDriver::Problem::NotWritable: error = u"the driver's files can't be written"_s; break;
     case FanDriver::Problem::WriteFailed: break;
     }
-    const QList<int> run = d.runsAt(l.pct);
     if (l.measure)
         for (int i = 0; i < run.size(); ++i) if (l.measure->mustTurn(run[i])) l.measure->fans[i].given = true;
     for (int i = 0; i < run.size(); ++i) l.written[i] = error.isEmpty() && run[i] >= 0 ? d.valueOf(i, run[i]).value_or(-1) : -1;
+    const bool wasStuck = l.stuck.contains(true);
+    l.stuck = notAutomatic(modes);
+    for (int i = 0; i < run.size(); ++i) if (run[i] >= 0) l.stuck[i] = false;
+    if (wasStuck && !l.stuck.contains(true)) log(u"the fans of %1 are back to automatic now"_s.arg(l.plugin));
     if (!error.isEmpty()) log(u"writing %1 failed: %2"_s.arg(l.plugin, error));
-    else {
-        l.handBack = false;                               // (every fan is where this lease wants it, the automatic ones too)
-        if (std::all_of(run.begin(), run.end(), [](int p) { return p < 0; })) l.still.watch(now());
-    }
+    else if (back) l.still.watch(now());
     l.lastError = error;
     return error;
+}
+
+// Text of a file only root can change, checked again when it is read. What can't be noted is said and no more: a plugin that
+// may still write is handed back without it
+void HelperServer::remember(const Held &held)
+{
+    QFile::remove(watchedMark(held.plugin));
+    const QString path = m_opt.heldDir + u'/' + held.plugin + u".plugin.json"_s;
+    QSaveFile f(path);
+    if (QDir().mkpath(QFileInfo(path).path()) && f.open(QIODevice::WriteOnly) && f.write(held.json) == held.json.size()
+        && f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther) && f.commit()) return;
+    log(u"%1 can't be written (%2): if this helper dies once %3 may not write any more, its fans stay as they are"_s.arg(path, f.errorString(), held.plugin));
+}
+
+// (without its mark the copy would say that they are still taken: then rather no copy)
+void HelperServer::onlyWatched(const QString &plugin)
+{
+    if (m_lease && m_lease->plugin == plugin) return;     // (taken again meanwhile)
+    if (!QFileInfo::exists(m_opt.heldDir + u'/' + plugin + u".plugin.json"_s)) return;
+    const QByteArray mark = rootfiles::markAt(boottime());
+    QSaveFile f(watchedMark(plugin));
+    if (!f.open(QIODevice::WriteOnly) || f.write(mark) != mark.size()
+        || !f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther) || !f.commit()) forget(plugin);
+}
+
+void HelperServer::forget(const QString &plugin)
+{
+    if (m_lease && m_lease->plugin == plugin) return;     // (taken again meanwhile)
+    QFile::remove(m_opt.heldDir + u'/' + plugin + u".plugin.json"_s);
+    QFile::remove(watchedMark(plugin));
 }
 
 bool HelperServer::handBackAll(FanDriver &d)
@@ -545,58 +601,118 @@ void HelperServer::endLease(const QString &why)
     if (!m_lease) return;
     std::unique_ptr<Lease> l = std::move(m_lease);
     if (l->measure) m_measured = boottime() / 1000000;
+    Held held{ l->plugin, l->json, std::move(l->drv) };
     if (l->rescue) {
         log(u"the fans of %1 stay at 100 % until it is cooler: %2"_s.arg(l->plugin, why));
-        m_resting.push_back({ std::move(l->drv), {}, true });
+        m_resting.push_back({ std::move(held), {}, true, !l->lastError.isEmpty() });
         return;
     }
-    if (handBackAll(*l->drv)) {
+    if (handBackAll(*held.drv)) {
         log(u"the fans of %1 are back to automatic: %2"_s.arg(l->plugin, why));
-        rest(std::move(l->drv));
+        rest(std::move(held), l->still);
         return;
     }
     // Not given back: nothing else would ever try again (the helper doesn't stop, so ExecStopPost doesn't run)
     log(u"the fans of %1 could not all be handed back (%2): tried again every second"_s.arg(l->plugin, why));
-    m_handBacks.push_back(std::move(l->drv));
+    m_handBacks.push_back({ std::move(held), {} });
 }
 
+// Below the limit: automatic, each second until it takes. At the limit: 100 %, and automatic waits until it is cooler
+// (watchResting(), as for fans that stood still), because on some HP boards it stops the fans for up to two minutes. A fan whose
+// 100 % can't be written is still tried on automatic, right after it (FanDriver::drive()), and both again each second; once none
+// has a speed any more they are given back. Beside NBFC only automatic, in the heat too
 void HelperServer::retryHandBacks()
 {
-    for (auto it = m_handBacks.begin(); it != m_handBacks.end();) {
-        if (handBackAll(**it)) {
-            log(u"the fans of %1 are back to automatic now"_s.arg((*it)->spec().hwmonName));
-            rest(std::move(*it));
-            it = m_handBacks.erase(it);
-        } else {
-            ++it;
+    if (m_handBacks.empty()) return;
+    QString ignored;
+    const auto conf = config(&ignored);
+    std::erase_if(m_handBacks, [&](HandingBack &b) {
+        const double limit = conf ? conf->limit : helper::maxLimit, cooled = std::min(helper::cooled, limit - helper::hyst);
+        b.held.drv->relocate();
+        b.heat.look(temperature(*b.held.drv), now(), limit, cooled);
+        if (b.heat.hot && !nbfcBeside(*b.held.drv)) {
+            Resting r{ .held = std::move(b.held), .still = {}, .cooled = cooled };
+            writeFull(r);
+            if (!r.again) {
+                log(u"%1: at the temperature limit, and not back to automatic yet: 100 % until it is cooler"_s.arg(r.held.plugin));
+                m_resting.push_back(std::move(r));
+                return true;
+            }
+            b.held = std::move(r.held);
+            if (notAutomatic(b.held.drv->modes()).contains(true)) return false;
         }
+        if (!handBackAll(*b.held.drv)) return false;
+        log(u"the fans of %1 are back to automatic now"_s.arg(b.held.plugin));
+        rest(std::move(b.held));
+        return true;
+    });
+}
+
+void HelperServer::Heat::look(double temp, qint64 at, double limit, double coolAt)
+{
+    if (std::isfinite(temp)) {
+        noTempSince.reset();
+        if (temp >= limit) hot = true;
+        else if (temp < coolAt) hot = false;
+        return;
     }
+    if (!noTempSince) noTempSince = at;
+    if (at - *noTempSince >= helper::noTempMs) hot = true;
+}
+
+bool HelperServer::nbfcBeside(const FanDriver &d) const
+{
+    return d.spec().conflictsNbfc && sysfs::nbfcRuns(m_opt.paths);
 }
 
 QStringList HelperServer::handBackLeftManual()
 {
-    QStringList done;
-    if (!QFileInfo(m_opt.pluginDir).isDir()) return done;
+    QStringList done, seen;
     QString why;
     const auto conf = config(&why);
     const bool someoneMayWrite = conf && !conf->allow.isEmpty();
-    for (const PluginPath &p : pluginFiles(m_opt.pluginDir)) {
-        if (!p.json) continue;
-        QString code, error;
-        const auto spec = loadPlugin(p.id, nullptr, &code, &error);
-        if (!spec) { if (code != u"not-found"_s) log(u"%1: %2"_s.arg(p.id, error)); continue; }
-        // (a plugin that may not write never took the fans: a manual mode is another program's)
-        if (!spec->mayWrite(m_opt.paths)) continue;
-        auto d = std::make_unique<FanDriver>(*spec, m_opt.paths);
-        const FanDriver::LeftManual left = d->handBackLeftManual();
-        for (const QString &m : left.done) done << d->dir() + u'/' + m;
-        for (const QString &f : left.failed) log(u"handing back failed, tried again every second: %1/%2"_s.arg(d->dir(), f));
-        // (watched whatever they read: a helper that died may have given them back a moment ago, by ExecStopPost. Where
-        // nobody may write, it had set none)
-        if (!left.failed.isEmpty()) m_handBacks.push_back(std::move(d));
-        else if (someoneMayWrite && d->sameDriver()) rest(std::move(d));
+    // The ones it had first: they go back whatever may write now. (On one of a plugin's unsafeBoards too: its automatic may
+    // stop the fans there, but they are watched, and at the last speed nobody would do anything)
+    std::vector<std::pair<Held, qint64>> watched;         // given back already: and for how many ms still
+    for (const QString &folder : { m_opt.heldDir, m_opt.pluginDir }) {
+        if (!QFileInfo(folder).isDir()) continue;
+        const bool had = folder == m_opt.heldDir;
+        for (const PluginPath &p : pluginFiles(folder)) {
+            if (!p.json || seen.contains(p.id)) continue;
+            QString code, error;
+            QByteArray json;
+            qint64 endsInMs = 0;
+            const bool given = had && QFileInfo::exists(watchedMark(p.id));
+            if (given && !rootfiles::markValid(watchedMark(p.id), m_opt.owner, m_opt.heldDir, boottime(), &endsInMs, helper::watchMs * 1000000)) {
+                forget(p.id);
+                continue;
+            }
+            const auto spec = loadPlugin(folder, p.id, &json, &code, &error);
+            if (!spec) { if (code != u"not-found"_s) log(u"%1: %2"_s.arg(p.id, error)); continue; }
+            // (another plugin that may not write never took the fans: a manual mode is another program's)
+            if (!had && !spec->mayWrite(m_opt.paths)) continue;
+            Held held{ p.id, json, std::make_unique<FanDriver>(*spec, m_opt.paths) };
+            if (given) { watched.emplace_back(std::move(held), endsInMs); continue; }
+            seen << p.id;
+            FanDriver &d = *held.drv;
+            // (not given back as far as anyone noted: the helper that died may have been refused, and the file not say so)
+            if (had) d.distrust(d.modeFiles());
+            const FanDriver::LeftManual left = d.handBackLeftManual();
+            for (const QString &m : left.done) done << d.dir() + u'/' + m;
+            for (const QString &f : left.failed) log(u"handing back failed, tried again every second: %1/%2"_s.arg(d.dir(), f));
+            // (watched whatever they read: a helper that died may have given them back a moment ago, by ExecStopPost. Where
+            // nobody may write, it had set none)
+            if (!left.failed.isEmpty() || (had && !d.sameDriver())) { m_handBacks.push_back({ std::move(held), {} }); continue; }
+            if ((had || someoneMayWrite) && d.sameDriver()) rest(std::move(held));
+        }
     }
-    for (const QString &f : done) log(u"left on manual, back to automatic: "_s + f);
+    for (auto &[held, left] : watched) {
+        const QString &id = held.plugin;
+        if (std::none_of(m_resting.begin(), m_resting.end(), [&](const Resting &r) { return r.held.plugin == id; })
+            && std::none_of(m_handBacks.begin(), m_handBacks.end(), [&](const HandingBack &b) { return b.held.plugin == id; }))
+            rest(std::move(held), {}, left);
+    }
+    for (const QString &f : done) log(u"left by a helper that died, back to automatic: "_s + f);
     schedule();
     return done;
 }
@@ -613,18 +729,22 @@ double HelperServer::temperature(const FanDriver &d) const
 bool HelperServer::Standstill::seen(const FanDriver &d, double temp, qint64 at)
 {
     if (!until) return false;
-    if (at >= *until) { until.reset(); return false; }
+    if (at >= *until) { until.reset(); since.reset(); return false; }
     if (!(temp >= helper::stillHot) || !d.standsStill()) { since.reset(); return false; }
     if (!since) since = at;
     return at - *since >= helper::stillMs;
 }
 
-void HelperServer::rest(std::unique_ptr<FanDriver> d)
+void HelperServer::rest(Held held, Standstill still, std::optional<qint64> ms)
 {
-    const auto &fans = d->spec().fans;
-    if (std::none_of(fans.begin(), fans.end(), [](const JsonFanSpec::Fan &f) { return !f.rpm.isEmpty(); })) return;   // (nothing would show it)
-    Resting r{ std::move(d), {}, false };
-    r.still.watch(now());
+    const auto &fans = held.drv->spec().fans;
+    if (std::none_of(fans.begin(), fans.end(), [](const JsonFanSpec::Fan &f) { return !f.rpm.isEmpty(); })) {   // (nothing would show it)
+        forget(held.plugin);
+        return;
+    }
+    if (!ms) onlyWatched(held.plugin);
+    Resting r{ std::move(held), still, false };
+    r.still.watch(now() + ms.value_or(helper::watchMs) - helper::watchMs);
     m_resting.push_back(std::move(r));
 }
 
@@ -632,26 +752,43 @@ void HelperServer::watchResting()
 {
     const qint64 at = now();
     std::erase_if(m_resting, [&](Resting &r) {
-        FanDriver &d = *r.drv;
+        FanDriver &d = *r.held.drv;
         d.relocate();
         const double t = temperature(d);
+        const bool nbfc = nbfcBeside(d);
         if (r.full) {
-            if (!(t < helper::cooled) || !handBackAll(d)) return false;
-            log(u"it is cooler (%1 °C): the fans are back to automatic"_s.arg(t));
+            const bool cool = t < r.cooled;
+            if (!cool && !(r.again && nbfc)) {            // (not all at 100 %, and it can't be written any more: NBFC's)
+                if (r.again) writeFull(r);
+                return false;
+            }
+            // (one that failed may have changed something: 100 % is written again should it get hotter)
+            if (!handBackAll(d)) { r.again = true; return false; }
+            onlyWatched(r.held.plugin);
+            log(cool ? u"it is cooler (%1 °C): the fans are back to automatic"_s.arg(t) : u"the NBFC service runs: the fans are back to automatic"_s);
             r.full = false;
             r.still.watch(at);
             return false;
         }
-        if (d.spec().conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return true;   // (NBFC has them now)
-        if (!r.still.seen(d, t, at)) return !r.still.until;
+        const bool act = !nbfc && r.still.seen(d, t, at);
+        if (nbfc || !r.still.until) { forget(r.held.plugin); return true; }     // (NBFC has them now, or it is over)
+        if (!act) return false;
         log(u"the fans stand still on automatic at %1 °C: 100 % until it is cooler"_s.arg(t));
-        QList<FanDriver::Mode> modes = d.modes();
-        QString error;
-        // (failed: seen again in a second)
-        r.full = d.apply(QList<int>(d.spec().fans.size(), 100), modes, true, false, &error) == FanDriver::Problem::None;
-        if (!r.full) log(u"writing 100 % failed: "_s + error);
+        remember(r.held);
+        writeFull(r);
         return false;
     });
+}
+
+// (a fan whose write fails is on automatic, the others at 100 %)
+void HelperServer::writeFull(Resting &r)
+{
+    const FanDriver &d = *r.held.drv;
+    QList<FanDriver::Mode> modes = d.modes();
+    QString error;
+    r.full = true;
+    r.again = r.held.drv->apply(QList<int>(d.spec().fans.size(), 100), modes, true, false, &error) != FanDriver::Problem::None;
+    if (r.again) log(u"writing 100 % failed, tried again every second: "_s + error);
 }
 
 // ---------- measuring the lowest speed ----------
@@ -753,6 +890,20 @@ void HelperServer::measureRule()
 
 // ---------- the timers ----------
 
+// NBFC was started meanwhile: no speed is written next to it any more, not even the limit's 100 %, so the fans don't stay at
+// the last one. (Those at 100 % for the heat do, until it is cooler: on automatic they may stand still. Not if some aren't
+// there: that would have to be written now. Nor those at 100 % because one doesn't turn: NBFC may do better)
+bool HelperServer::nbfcRule()
+{
+    Lease &l = *m_lease;
+    const bool forTheHeat = l.heat.hot || (l.measure && !l.measure->stopped.isEmpty() && l.measure->stopped != u"standing"_s);
+    if ((forTheHeat && l.lastError.isEmpty()) || std::all_of(l.pct.begin(), l.pct.end(), [](int p) { return p < 0; })
+        || !nbfcBeside(*l.drv)) return false;
+    l.rescue = false;                                     // (given back all the same)
+    endLease(u"the NBFC service runs"_s);
+    return true;
+}
+
 void HelperServer::hotRule()
 {
     Lease &l = *m_lease;
@@ -760,36 +911,35 @@ void HelperServer::hotRule()
     d.relocate();                                         // (loaded again, the driver can be another hwmon<n>)
     const double t = temperature(d);
     const qint64 at = now();
-    const bool any = std::any_of(l.pct.begin(), l.pct.end(), [](int p) { return p >= 0; });
-    if (!any) {
-        l.hot = l.rescue = l.still.seen(d, t, at);
-        l.noTempSince.reset();
-        if (!l.rescue) return;
-        log(u"%1: the fans stand still on automatic at %2 °C: 100 % until it is cooler"_s.arg(l.plugin).arg(t));
-        l.pct.fill(100);
-        apply();
-        return;
+    // A fan that should be on automatic and isn't may run at the speed it had: looked after like one with a speed
+    const bool stuck = l.stuck.contains(true);
+    if (std::all_of(l.pct.begin(), l.pct.end(), [](int p) { return p < 0; })) {
+        l.heat.hot = l.rescue = l.still.seen(d, t, at) && !nbfcBeside(d);     // (beside NBFC they are its)
+        if (l.rescue) {
+            l.heat.noTempSince.reset();
+            log(u"%1: the fans stand still on automatic at %2 °C: 100 % until it is cooler"_s.arg(l.plugin).arg(t));
+            l.pct.fill(100);
+            apply();
+            return;
+        }
+        if (!stuck) { l.heat.noTempSince.reset(); return; }
+    } else if (!d.standsStill()) {
+        l.still.since.reset();                            // (they turn: the next standstill on automatic is a new one)
     }
-    const bool wasHot = l.hot;
+    const bool wasHot = l.heat.hot;
     QString error;
     const auto conf = config(&error);
     if (!conf) { endLease(u"the config can't be used: "_s + error); return; }
-    if (std::isfinite(t)) {
-        l.noTempSince.reset();
-        if (t >= conf->limit) l.hot = true;
-        else if (t < (l.rescue ? helper::cooled : conf->limit - helper::hyst)) l.hot = l.rescue = false;
-    } else {
-        if (!l.noTempSince) l.noTempSince = at;
-        if (at - *l.noTempSince >= helper::noTempMs) l.hot = true;
-    }
-    if (!l.hot) {
+    l.heat.look(t, at, conf->limit, l.rescue ? helper::cooled : conf->limit - helper::hyst);
+    if (!l.heat.hot) {
+        l.rescue = false;
         // Let go: the speeds the client asked are written again (a Fixed fan would stay at 100 % otherwise: the client
         // sent its speed and sees no reason to send it again), each second until that took
         if (wasHot && l.pct != l.asked) {
             log(u"%1: below the temperature limit again: back to the speeds asked"_s.arg(l.plugin));
             l.restore = true;
         }
-        if (l.restore) {
+        if (l.restore || stuck) {
             l.pct = l.asked;
             if (apply().isEmpty()) l.restore = false;
         }
@@ -797,7 +947,7 @@ void HelperServer::hotRule()
     }
     l.restore = false;
     bool change = false;
-    for (int &p : l.pct) if (p >= 0 && p != 100) { p = 100; change = true; }
+    for (int i = 0; i < l.pct.size(); ++i) if (l.pct[i] != 100 && (l.pct[i] >= 0 || l.stuck[i])) { l.pct[i] = 100; change = true; }
     if (change) log(u"%1: at the temperature limit (%2 °C): 100 %"_s.arg(l.plugin).arg(std::isfinite(t) ? QString::number(t) : u"none"_s));
     // (and again each second while the write fails)
     if (change || !l.lastError.isEmpty()) apply();
@@ -858,14 +1008,11 @@ void HelperServer::tick()
         const auto conf = config(&error);
         if (conf && !conf->allow.contains(uint(m_lease->client->uid))) { endLease(u"its user isn't allowed any more"_s); return; }
         if (!sessionOpen(m_lease->client->uid)) { endLease(u"its user logged out"_s); return; }
+        if (nbfcRule()) return;
         if (m_lease->measure) measureRule();
         if (!m_lease) return;
         hotRule();
         if (!m_lease) return;
-        if (m_lease->handBack && handBackAll(*m_lease->drv)) {
-            log(u"the fans of %1 are back to automatic now"_s.arg(m_lease->plugin));
-            m_lease->handBack = false;
-        }
     }
     if (m_lease->dirty && at - m_lease->lastApply >= helper::applyEveryMs) apply();
 }
@@ -879,7 +1026,7 @@ QJsonObject HelperServer::status() const
     QJsonArray written;
     for (int w : l.written) written << w;
     QJsonObject lease{ { u"uid"_s, qint64(l.client->uid) }, { u"pid"_s, qint64(l.client->pid) }, { u"exe"_s, exe },
-                       { u"plugin"_s, l.plugin }, { u"hot"_s, l.hot }, { u"written"_s, written } };
+                       { u"plugin"_s, l.plugin }, { u"hot"_s, l.heat.hot }, { u"written"_s, written } };
     if (l.measure) lease.insert(u"measuring"_s, l.measure->stopped.isEmpty());
     qint64 ends = 0;
     if (testingMark(l.plugin, &ends)) lease.insert(u"testingEndsInMs"_s, ends);

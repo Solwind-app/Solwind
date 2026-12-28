@@ -7,9 +7,14 @@
 #include "Probe.h"
 #include "core/JsonPlugin.h"
 #include "core/PluginLoader.h"
+#include "core/SleepWatch.h"
 #include "fan/PluginFiles.h"
 
 #include <QCryptographicHash>
+#include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusReply>
+#include <QDBusUnixFileDescriptor>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoop>
@@ -673,9 +678,16 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
             err << i18n.tIn(options.lang, u"Only in a terminal: it asks before it begins"_s) << Qt::endl;
             return 1;
         }
+        // Told before the computer sleeps, which then waits (up to 5 s, logind's default) until this lets go: without the lock it
+        // could sleep before a word of it arrives. No logind: the helper ends the measurement when it is awake again
+        QDBusConnection bus = QDBusConnection::systemBus();
+        const SleepWatch watch(bus);
+        QDBusInterface logind(u"org.freedesktop.login1"_s, u"/org/freedesktop/login1"_s, u"org.freedesktop.login1.Manager"_s, bus);
+        const QDBusReply<QDBusUnixFileDescriptor> lock = logind.call(u"Inhibit"_s, u"sleep"_s, u"Solwind"_s, u"Measuring the fans"_s, u"delay"_s);
         return measure::run({ .paths = paths, .file = rest[0], .helperDir = PluginLoader::helperFolder(), .lang = options.lang,
                               .yes = [&out](const QString &question) { return typedYes(question, out); },
-                              .wait = [](int ms) { QEventLoop l; QTimer::singleShot(ms, &l, &QEventLoop::quit); l.exec(); } },
+                              .wait = [](int ms) { QEventLoop l; QTimer::singleShot(ms, &l, &QEventLoop::quit); l.exec(); },
+                              .sleeps = [&watch] { return watch.sleeping(); } },
                             i18n, out, err);
     }
     if (cmd == u"fetch"_s && rest.size() == 1) {

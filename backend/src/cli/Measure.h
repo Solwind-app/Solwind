@@ -24,6 +24,7 @@ struct Options {
     QString lang;
     std::function<bool(const QString &question)> yes;     // asks; true: the user said yes
     std::function<void(int ms)> wait;                     // that long, with the event loop running (tests: by their clock)
+    std::function<bool()> sleeps;                         // the computer is about to sleep (it waits until this has ended)
 };
 // 0: measured (and written, if the user wanted it); 1: no result, the file is as it was
 int run(const Options &options, const I18n &i18n, QTextStream &out, QTextStream &err);

@@ -10,7 +10,8 @@
 #include <QStringList>
 
 // The fan plugin "service": "nbfc" (NBFC/nbfc): NBFC-Linux. The read side (NbfcMonitor) plus speed commands (`nbfc set`, no root needed) and the
-// service actions that need root (`pkexec nbfc start|stop|restart|config`, `pkexec systemctl enable|disable`).
+// service actions that need root (pkexec). NBFC is started as its systemd service where there is one: systemd then resets the
+// EC when NBFC crashes, which nothing does for one started with `nbfc start`.
 // The same rules as the QML app of Solwind 0.5. Trust: WriteTested - the QML app has
 // written NBFC speeds on the dev machine since 0.1.
 //
@@ -51,7 +52,7 @@ public:
     void willRestoreFixedSpeeds(std::function<void(bool)> done) override;
     QString driverName() const override { return QStringLiteral("NBFC"); }
     QString manualHandBack() const override { return m_host.t(QStringLiteral("Run `nbfc set -a` or open Solwind.")); }
-    QString restartHint() const override { return m_host.t(QStringLiteral("Restart it from Solwind or with `sudo nbfc start`.")); }
+    QString restartHint() const override { return m_host.t(QStringLiteral("Restart it from Solwind or with `sudo systemctl start nbfc_service`.")); }
     // (NBFC keeps the speeds in /var/lib/nbfc/state.json and sets them again when it starts)
     QString fixedSpeedsHint() const override
     {
@@ -89,7 +90,13 @@ public:
 private:
     void set(const QString &key, const QStringList &args, const Done &done);
     void sudo(const QStringList &args, const QString &label, std::function<void(int code)> then = nullptr);
-    void handBackThen(const QStringList &args, std::function<void(int code)> then = nullptr);
+    // nbfc_service, NBFC's systemd unit: there is one; the NBFC that runs is its
+    struct Unit { bool there, runs; };
+    void withUnit(std::function<void(Unit)> then);
+    QString restartScript(bool ro, Unit unit) const;
+    void sayUnguarded(int code, bool ro, Unit unit);
+    // The fans back to automatic, then command as root (none is written meanwhile)
+    void handBackThen(std::function<QStringList(Unit)> command, std::function<void(int code, Unit)> then = nullptr);
     void pumpAdmin();
     void syncFans();
     void setMessage(const QString &text, bool error);

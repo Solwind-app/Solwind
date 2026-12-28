@@ -132,7 +132,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `SaveProfile` / `RemoveProfile` | s | Save the current settings under a name (1–32 characters) / remove a user profile |
 | `SetBoost` | x minutes | > 0 for that long, < 0 until turned off, 0 off (this also while `BoostBlocked` says it can't be turned on) |
 | `SetSafety` | i | 70–95 °C |
-| `StartService`, `StopService`, `RestartService` | | *service:* NBFC's service; asks for the admin password (pkexec) |
+| `StartService`, `StopService`, `RestartService` | | *service:* NBFC's service; asks for the admin password (pkexec). Where systemd has `nbfc_service` it is started as that, so that systemd resets the fans if NBFC crashes; where it hasn't, `Message` says that nothing does |
 | `SetReadOnly`, `SetBoot` | b | *service:* same |
 | `ApplyConfig` | s | *service:* selects a listed config and restarts NBFC (password) |
 | `Recommend` | → b ok, as | *service:* `nbfc config -r` (can take a while: allow 30 s); without a service `false, []` |

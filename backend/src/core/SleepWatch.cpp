@@ -17,6 +17,7 @@ SleepWatch::SleepWatch(QDBusConnection bus, QObject *parent) : QObject(parent)
 
 void SleepWatch::prepareForSleep(bool start)
 {
+    m_sleeping = start;
     if (start) emit goingToSleep();
     else emit wokeUp();
 }

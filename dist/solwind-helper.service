@@ -17,6 +17,9 @@ WatchdogSec=10
 NotifyAccess=main
 Restart=on-failure
 RestartSec=2
+# Which plugins' fans it has: ExecStopPost and the next start hand them back by it, so it outlives the service (not a reboot)
+RuntimeDirectory=solwind/held
+RuntimeDirectoryPreserve=yes
 # Hardening. Not ProtectKernelTunables=yes: it makes /sys read-only (systemd.exec(5)). Not MemoryDenyWriteExecute=yes:
 # Qt's regular expressions may use PCRE2's JIT (not checked whether they fall back). No capabilities at all: the files it
 # writes and reads belong to root, which their owner bits already let write (measured on the machine, docs/HELPER.md).

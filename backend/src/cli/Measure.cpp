@@ -169,6 +169,8 @@ bool Measurement::second()
     o.wait(1000);
     ++waited;
     if (!client.held()) { ended = lostBy; return false; }
+    // (asleep nothing watches them)
+    if (o.sleeps && o.sleeps()) return no(t(u"The laptop goes to sleep: the measurement ends here, and the fans go back to automatic"_s));
     const QJsonObject a = answer([&](HelperClient::Answer got) { client.ping(got); });
     d.relocate();
     RpmList now;
@@ -379,7 +381,7 @@ void Measurement::sayEnd()
     if (ended == u"hot"_s || ended == u"no-temperature"_s) {
         err << (ended == u"hot"_s ? t(u"It got too warm: the fans run at 100 % until it is cooler, then they go back to automatic. Wait, or press Ctrl+C to give them back now."_s)
                                   : t(u"The temperature can't be read any more: the fans run at 100 % until it can be read and is low, then they go back to automatic. Wait, or press Ctrl+C to give them back now."_s)) << Qt::endl;
-        while (client.held()) second();
+        while (client.held() && !(o.sleeps && o.sleeps())) second();
     } else if (ended == u"standing"_s) {
         err << t(u"A fan stood still for too long: the fan helper stopped the measurement"_s) << Qt::endl;
     } else if (ended == u"no-answer"_s) {

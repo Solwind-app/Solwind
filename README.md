@@ -118,7 +118,7 @@ nbfc config -l                    # all configs: look for your exact model
 sudo nbfc config -s "<config name>"
 sudo nbfc start --read-only       # only reads: check that the fans and temperature look right
 nbfc status -a
-sudo nbfc restart && sudo systemctl enable nbfc_service
+sudo nbfc stop && sudo systemctl enable --now nbfc_service
 ```
 
 If no config fits, don't force one. Configs using ACPI methods need `acpi_call` (`acpi_call-dkms`).

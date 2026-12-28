@@ -2,6 +2,7 @@
 // an id that isn't its place), the keyboard description matching lights, and the fan interpreter against a fake hwmon
 // folder: one mode file for all fans and one per fan, the lower limit, the hand-back, a manual mode left behind, the
 // firmware taking the fans back, a DMI match, the driver found again.
+#include "DriverTakes.h"
 #include "TestEnv.h"
 #include "TestHost.h"
 #include "core/FanId.h"
@@ -351,6 +352,53 @@ private slots:
         percent(0, 50, u"The NBFC service is running and drives these fans too. Stop it first: sudo nbfc stop"_s);
         QCOMPARE(file(u"pwm1_enable"_s), 2);
     }
+    // NBFC is started while Solwind drives them in place (no fan helper): the control loop writes nothing next to it, so they
+    // aren't left at the last speed. A hand-back that fails is tried again at the next read
+    void nbfcStartsMeanwhile()
+    {
+        for (const QString &how : { u"works"_s, u"fails"_s, u"refused, reads 2"_s, u"no speed files"_s, u"not writable"_s }) {
+            const bool fails = how == u"fails"_s;
+            int autos = 0;
+            world();
+            load(sharedFan, u"Test/shared"_s);
+            percent(0, 50);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            auto *json = static_cast<JsonFan *>(p.get());
+            json->readNow();
+            const QString mode = hw + u"/pwm1_enable"_s;
+            if (fails) QVERIFY(QFile::remove(mode) && QDir().mkpath(mode));       // (opening it for writing fails)
+            // (automatic needs the mode file alone)
+            if (how == u"no speed files"_s) QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner);
+            if (how == u"not writable"_s) QFile::setPermissions(mode, QFile::ReadOwner);
+            if (how.startsWith(u"refused"_s)) driverTakes = [&](const QString &f, const QByteArray &v) {
+                if (f == mode && v == "2" && ++autos == 1) { put(f, "2"); return false; }
+                return true;
+            };
+            put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(QCoreApplication::applicationPid()));
+            json->readNow();
+            if (how.startsWith(u"refused"_s)) {
+                for (int n = 0; n < 3; ++n) json->readNow();
+                driverTakes = nullptr;
+                QCOMPARE(autos, 2);
+            }
+            if (fails) {
+                QVERIFY(QDir().rmdir(mode));
+                put(mode, "1");
+                json->readNow();
+            }
+            if (how == u"not writable"_s) {
+                QCOMPARE(file(u"pwm1_enable"_s), 1);
+                QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner);
+                json->readNow();
+            }
+            QCOMPARE(file(u"pwm1_enable"_s), 2);
+            QVERIFY(p->fans()[0].autoControl);
+            // Once: NBFC's program may use the same file from here on
+            put(mode, "1");
+            json->readNow();
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+        }
+    }
     void noPermission()
     {
         world();
@@ -402,6 +450,41 @@ private slots:
         QCOMPARE(back.count(), 1);
         QCOMPARE(now(), 2);
     }
+    // hp-wmi notes the new mode before it sends the command: a refused automatic reads 2, and the fan runs on. It isn't shown
+    // on automatic, nor taken for one the firmware took back, and is written again when asked again; once it took, not any more
+    void refusedAutomaticReadsAutomatic()
+    {
+        world();
+        load(sharedFan, u"Test/shared"_s);                       // ("firmwareTakesOver")
+        auto *jf = static_cast<JsonFan *>(p.get());
+        qint64 t = 3'000'000;
+        jf->now = [&] { return t; };
+        QSignalSpy back(p.get(), &FanPlugin::handedBack);
+        percent(0, 60);
+        const QString mode = hw + u"/pwm1_enable"_s;
+        bool refused = true;
+        int autos = 0;
+        driverTakes = [&](const QString &f, const QByteArray &v) {
+            if (f != mode || v != "2") return true;
+            ++autos;
+            if (refused) put(f, "2");
+            return !refused;
+        };
+        const auto toAuto = [&] { return wait([&](FanPlugin::Done dn) { p->setAuto(-1, dn); }); };
+        QVERIFY(!toAuto().isEmpty());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        for (int s = 0; s < 2; ++s) { t += 5000; jf->readNow(); }
+        QVERIFY(!p->fans()[0].autoControl);
+        QCOMPARE(back.count(), 0);
+        refused = false;
+        QCOMPARE(toAuto(), QString());
+        QCOMPARE(toAuto(), QString());
+        QCOMPARE(wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }), QString());
+        driverTakes = nullptr;
+        QCOMPARE(autos, 2);
+        jf->readNow();
+        QVERIFY(p->fans()[0].autoControl);
+    }
     // Quitting: files that can't be written are no failed hand-back while no fan has a speed of Solwind's
     void releaseWithoutTheWritePermission()
     {
@@ -425,13 +508,11 @@ private slots:
         world();
         const QString mode = hw + u"/pwm1_enable"_s;
         load(sharedFan, u"Test/shared"_s);
-        // (the write opens it, so "manual" gets through; then neither the speed nor the way back does)
-        QVERIFY(QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner | QFile::WriteOwner));
         QVERIFY(QFile::setPermissions(mode, QFile::WriteOwner));
         static_cast<JsonFan *>(p.get())->readNow();
-        QFile::remove(hw + u"/pwm2"_s);
-        QVERIFY(QDir().mkpath(hw + u"/pwm2"_s));                  // (there, and "writable", but no write works)
+        driverTakes = [&](const QString &f, const QByteArray &v) { return f != hw + u"/pwm2"_s && (f != mode || v != "2"); };
         QVERIFY(!wait([&](FanPlugin::Done dn) { p->setPercent(0, 60, dn); }).isEmpty());
+        driverTakes = nullptr;
         QVERIFY(QFile::setPermissions(mode, QFile::Permissions()));
         QVERIFY(!wait([&](FanPlugin::Done dn) { p->releaseAll(dn); }).isEmpty());
     }

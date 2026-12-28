@@ -2,6 +2,7 @@
 // config and test marks: the protocol, who may write, the four rules (only the plugin's files and values, the fans back
 // when the client goes, 100 % at the hard limit, one writer), the test mode's end, a broken config, the hand-back at
 // start. The clocks are the test's.
+#include "DriverTakes.h"
 #include "fan/RootFiles.h"
 #include "helper/AdminTool.h"
 #include "helper/HelperServer.h"
@@ -18,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <functional>
 #include <memory>
 #include <cstring>
 #include <sys/socket.h>
@@ -94,6 +96,24 @@ class TstHelper : public QObject
     QString plugins() const { return root() + u"/etc/plugins"_s; }
     QString conf() const { return root() + u"/etc/helper.conf"_s; }
     QString testing() const { return root() + u"/run/testing"_s; }
+    QString held() const { return root() + u"/run/held"_s; }
+    // Noted as taken / as given back and only watched
+    bool watched() const { return QFile::exists(held() + u"/HP/hp-wmi-fan.watched"_s); }
+    bool noted() const { return QFile::exists(held() + u"/HP/hp-wmi-fan.plugin.json"_s) && !watched(); }
+    void noteTaken(const QByteArray &json) const           // as a helper that died with the fans leaves it
+    {
+        QFile::remove(held() + u"/HP/hp-wmi-fan.watched"_s);
+        put(held() + u"/HP/hp-wmi-fan.plugin.json"_s, json);
+    }
+    // What the next helper hands back (--hand-back, or a new start) as if the one that runs had died this moment
+    QStringList handedBackAfterADeath() const
+    {
+        HelperOptions o = adminOptions();
+        o.paths.nbfcRoot = root();
+        HelperServer next(o);
+        next.boottime = [this] { return boot; };
+        return next.handBackLeftManual();
+    }
     void plugin(const QByteArray &json) { put(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s, json); }
     void config(const QByteArray &json) { put(conf(), json); }
     QByteArray sha() const
@@ -109,6 +129,7 @@ class TstHelper : public QObject
 
     void world(const QByteArray &board = "8BBD")
     {
+        driverTakes = nullptr;
         h.reset();
         session = loggedIn = true;                              // (a test before may have changed them)
         d = std::make_unique<QTemporaryDir>();
@@ -129,6 +150,7 @@ class TstHelper : public QObject
         o.pluginDir = plugins();
         o.configFile = conf();
         o.testingDir = testing();
+        o.heldDir = held();
         o.owner = ::getuid();
         h = std::make_unique<HelperServer>(o);
         h->now = [this] { return t; };
@@ -158,6 +180,23 @@ class TstHelper : public QObject
     {
         for (qint64 done = 0; done < ms; done += 100) { t += 100; h->tick(); }
     }
+    // The driver refuses "automatic" for the first mode file while refused is set. reads: what the file says then. "2" is
+    // hp-wmi's way (hp_wmi_hwmon_write: the mode is noted, then the command sent; and a speed is only taken in manual mode),
+    // "1" a driver that keeps the old one
+    bool refused = false;
+    int autos = 0;                                              // how often automatic was asked of it
+    void refuseAutomatic(const QByteArray &reads)
+    {
+        refused = true;
+        autos = 0;
+        driverTakes = [this, reads](const QString &f, const QByteArray &v) {
+            if (f == hw + u"/pwm1"_s) return reads == "1" || file(u"pwm1_enable"_s) == 1;
+            if (f != hw + u"/pwm1_enable"_s || v != "2") return true;
+            ++autos;
+            if (refused) put(f, reads);
+            return !refused;
+        };
+    }
     void waitClosed(Client &c)
     {
         for (int i = 0; i < 200 && c.s.state() != QLocalSocket::UnconnectedState; ++i) QTest::qWait(5);
@@ -170,6 +209,7 @@ class TstHelper : public QObject
         o.pluginDir = plugins();
         o.configFile = conf();
         o.testingDir = testing();
+        o.heldDir = held();
         o.owner = ::getuid();
         return o;
     }
@@ -346,6 +386,7 @@ private slots:
         o.pluginDir = plugins();
         o.configFile = conf();
         o.testingDir = testing();
+        o.heldDir = held();
         o.owner = ::getuid() + 1;                               // (everything here is this user's, not that one's)
         HelperServer other(o);
         other.sessionActive = [](uid_t) { return true; };
@@ -634,6 +675,205 @@ private slots:
         QCOMPARE(file(u"pwm1_enable"_s), 1);
     }
 
+    // The helper dies in the second its plugin's test ends (or hangs over it, or the laptop slept meanwhile): what it took goes
+    // back all the same, whatever became of the plugin. By its own note, so another program's manual mode is left alone
+    void handBackOfWhatItHad_data()
+    {
+        QTest::addColumn<std::function<void()>>("then");
+        const QString file = u"/HP/hp-wmi-fan.plugin.json"_s;
+        QTest::newRow("the test is over") << std::function<void()>([this] { boot += rootfiles::testingNs; });
+        QTest::newRow("test off") << std::function<void()>([this] { QFile::remove(testing() + u"/HP/hp-wmi-fan"_s); });
+        QTest::newRow("removed") << std::function<void()>([this, file] { QFile::remove(plugins() + file); });
+        QTest::newRow("not valid any more") << std::function<void()>([this] { plugin("{"); });
+        QTest::newRow("an unsafe board now") << std::function<void()>([this] { plugin(hpPlugin(R"("untested", "unsafeBoards": ["8BBD"])")); });
+    }
+    void handBackOfWhatItHad()
+    {
+        QFETCH(std::function<void()>, then);
+        world();
+        plugin(hpPlugin(R"("untested")"));
+        mark(boot - 1000);
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        then();
+        QCOMPARE(handedBackAfterADeath(), QStringList{ hw + u"/pwm1_enable"_s });
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // Once: later it is somebody else's
+        put(hw + u"/pwm1_enable"_s, "1");
+        QVERIFY(handedBackAfterADeath().isEmpty());
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
+    // Noted from the lease until the fans are back, however that goes
+    void notedWhileItHasThem()
+    {
+        const QByteArray json = hpPlugin(R"("untested")").replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"");
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        plugin(json);
+        mark(boot - 1000);
+        QVERIFY(!noted());
+        auto c = holder();
+        QVERIFY(c);
+        QVERIFY(noted());
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        // The hand-back fails: still noted, also for the one started after it, until it took
+        QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        boot += rootfiles::testingNs;
+        QVERIFY(handedBackAfterADeath().isEmpty());
+        QVERIFY(noted());
+        QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner | QFile::WriteOwner);
+        advance(1100);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(!noted());
+        // At 100 % because they stood still on automatic: nobody holds them, but it does
+        temp(90);
+        advance(7000);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QVERIFY(noted());
+        QCOMPARE(handedBackAfterADeath(), QStringList{ hw + u"/pwm1_enable"_s });
+        put(hw + u"/pwm1_enable"_s, "1");
+        temp(50);
+        advance(1100);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(!noted());
+        // The driver isn't there when the next one starts: once it is back
+        noteTaken(json);
+        QVERIFY(QDir().rename(hw, root() + u"/away"_s));
+        h->handBackLeftManual();
+        advance(3000);
+        QVERIFY(noted());
+        put(root() + u"/away/pwm1_enable"_s, "1");
+        QVERIFY(QDir().rename(root() + u"/away"_s, hw));
+        advance(1100);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(!noted());
+        // A note others could have written isn't believed
+        noteTaken(json);
+        QFile::setPermissions(held() + u"/HP/hp-wmi-fan.plugin.json"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::WriteOther);
+        put(hw + u"/pwm1_enable"_s, "1");
+        QVERIFY(handedBackAfterADeath().isEmpty());
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+    }
+
+    // The helper died, --hand-back gave the fans back (a process of its own) and the next helper starts: it goes on watching
+    // them, although the plugin may not write any more, and only that
+    void watchedByTheNextHelper()
+    {
+        const QByteArray json = hpPlugin(R"("untested")").replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"");
+        const auto diedWithTheFans = [&] {
+            world();
+            put(hw + u"/fan1_input"_s, "0");
+            plugin(json);
+            mark(boot - 1000);
+            auto c = holder();
+            QVERIFY(c);
+            QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+            boot += rootfiles::testingNs;
+            QCOMPARE(handedBackAfterADeath(), QStringList{ hw + u"/pwm1_enable"_s });
+            QVERIFY(watched());
+        };
+        const auto next = [&] {
+            HelperOptions o = adminOptions();
+            o.paths.nbfcRoot = root();
+            auto n = std::make_unique<HelperServer>(o);
+            n->now = [this] { return t; };
+            n->boottime = [this] { return boot; };
+            return n;
+        };
+        const auto pass = [&](HelperServer &n, int seconds) {
+            for (int s = 0; s < seconds; ++s) { t += 1000; boot += 1'000'000'000; n.tick(); }
+        };
+        // They stand still in the heat: 100 %, until it is cooler
+        diedWithTheFans();
+        temp(90);
+        auto n = next();
+        QVERIFY(n->handBackLeftManual().isEmpty());
+        pass(*n, 7);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QVERIFY(noted());
+        temp(50);
+        pass(*n, 2);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(watched());
+        // For its time and no longer, from the hand-back on, and then nothing of it is left
+        diedWithTheFans();
+        boot += 100'000'000'000;
+        n = next();
+        n->handBackLeftManual();
+        pass(*n, 81);
+        QVERIFY(!watched() && !QFile::exists(held() + u"/HP/hp-wmi-fan.plugin.json"_s));
+        temp(90);
+        pass(*n, 10);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // Manual by then is another program's: neither within that time nor after it
+        for (const qint64 later : { 1, 200 }) {
+            diedWithTheFans();
+            put(hw + u"/pwm1_enable"_s, "1");
+            put(hw + u"/pwm1"_s, "99");
+            put(hw + u"/fan1_input"_s, "2000");
+            boot += later * 1'000'000'000;
+            n = next();
+            QVERIFY(n->handBackLeftManual().isEmpty());
+            pass(*n, 5);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            QCOMPARE(file(u"pwm1"_s), 99);
+            QCOMPARE(watched(), later == 1);
+        }
+        // Nor by a mark others could have made
+        diedWithTheFans();
+        QFile::setPermissions(held() + u"/HP/hp-wmi-fan.watched"_s, QFile::ReadOwner | QFile::WriteOwner | QFile::WriteOther);
+        temp(90);
+        n = next();
+        n->handBackLeftManual();
+        pass(*n, 10);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(!watched());
+    }
+    // The same with the program itself, twice, and the clocks of this computer
+    void watchedByTheNextProgram()
+    {
+        const QByteArray json = hpPlugin(R"("untested")").replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"");
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        plugin(json);
+        mark(boot - 1000);
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        // (what one killed at this moment leaves)
+        const QByteArray noted = read(held() + u"/HP/hp-wmi-fan.plugin.json"_s);
+        QVERIFY(!noted.isEmpty());
+        h.reset();
+        noteTaken(noted);
+        put(hw + u"/pwm1_enable"_s, "1");
+        QVERIFY(QFile::remove(testing() + u"/HP/hp-wmi-fan"_s));
+        temp(90);
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(u"SOLWIND_SYS"_s, root());
+        env.insert(u"SOLWIND_NBFC_ROOT"_s, root());
+        env.insert(u"SOLWIND_HELPER_PLUGINS"_s, plugins());
+        env.insert(u"SOLWIND_HELPER_CONFIG"_s, conf());
+        env.insert(u"SOLWIND_HELPER_TESTING"_s, testing());
+        env.insert(u"SOLWIND_HELPER_HELD"_s, held());
+        env.insert(u"SOLWIND_HELPER_SOCKET"_s, root() + u"/next.sock"_s);
+        QProcess handBack, next;
+        handBack.setProcessEnvironment(env);
+        handBack.start(QStringLiteral(HELPER_BIN), { u"--hand-back"_s });
+        QVERIFY(handBack.waitForFinished(5000));
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        next.setProcessEnvironment(env);
+        next.start(QStringLiteral(HELPER_BIN), QStringList());
+        QVERIFY(next.waitForStarted());
+        QTRY_COMPARE_WITH_TIMEOUT(file(u"pwm1"_s), 255, 12000);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        next.terminate();
+        QVERIFY(next.waitForFinished(5000));
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+
     // A hand-back at start that fails is tried again every second: nothing else would
     void handBackAtStartFails()
     {
@@ -760,6 +1000,53 @@ private slots:
         QVERIFY(full());
         h.reset();
         QVERIFY(automatic());
+    }
+
+    // A client that asks for automatic again and again, or lets go and claims again, doesn't start those seconds over
+    void standingStillAskedAgain()
+    {
+        const QByteArray json = hpPlugin().replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"");
+        for (const bool claims : { false, true }) {
+            world();
+            put(hw + u"/fan1_input"_s, "0");
+            plugin(json);
+            auto c = holder();
+            QVERIFY(c);
+            const QJsonObject toAuto{ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } };
+            QCOMPARE(code(c->call(toAuto)), u"ok"_s);
+            temp(90);
+            int s = 0;
+            for (; s < 12 && file(u"pwm1_enable"_s) == 2; ++s) {
+                advance(1000);
+                if (claims) {
+                    c->call({ { u"op"_s, u"release"_s } });
+                    if (file(u"pwm1_enable"_s) == 2) claimBy(*c);
+                }
+                c->call(toAuto);
+            }
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            QCOMPARE(file(u"pwm1"_s), 255);
+            QVERIFY2(s >= 5 && s <= 7, qPrintable(QString::number(s)));
+        }
+        // A new standstill has its own: they turned at a speed in between
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        plugin(json);
+        auto c = holder();
+        QVERIFY(c);
+        const QJsonObject toAuto{ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } };
+        QCOMPARE(code(c->call(toAuto)), u"ok"_s);
+        temp(90);
+        advance(3000);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        put(hw + u"/fan1_input"_s, "2000");
+        for (int i = 0; i < 5; ++i) { advance(1000); c->call({ { u"op"_s, u"ping"_s } }); }
+        put(hw + u"/fan1_input"_s, "0");
+        QCOMPARE(code(c->call(toAuto)), u"ok"_s);
+        advance(4000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        advance(3000);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
     }
 
     // What a real laptop did (8BBD, 2026-12-27): solwindd quit, a load that grew, the fans at 0 RPM on automatic. CPU each
@@ -1120,9 +1407,547 @@ private slots:
         temp(96);
         advance(1000);
         QCOMPARE(file(u"pwm1"_s), 128);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);                    // (meanwhile the firmware has them, not the old speed)
         QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner | QFile::WriteOwner);
         advance(1000);
         QCOMPARE(file(u"pwm1"_s), 255);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QVERIFY(h->hasLease());
+    }
+    // The same with nobody holding them: they stood still on automatic, and the 100 % can't be written
+    void restingWriteRetried()
+    {
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        plugin(hpPlugin().replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\""));
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner);
+        temp(90);
+        advance(8000);
+        QCOMPARE(file(u"pwm1"_s), 128);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner | QFile::WriteOwner);
+        advance(7000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QVERIFY(noted());
+    }
+    // One fan whose writes fail doesn't keep the others from their speed (each has its mode file)
+    void oneFanFails()
+    {
+        world();
+        plugin(hpPlugin().replace("pwm1_enable", "pwm{n}_enable"));
+        put(hw + u"/pwm2_enable"_s, "2");
+        auto c = holder();
+        QVERIFY(c);
+        for (int fan : { 0, 1 }) QCOMPARE(code(setFan(*c, fan, 50)), u"ok"_s);
+        advance(1000);
+        QCOMPARE(file(u"pwm2"_s), 128);
+        QVERIFY(QFile::remove(hw + u"/pwm1"_s) && QDir().mkpath(hw + u"/pwm1"_s));     // (opening it for writing fails)
+        QCOMPARE(code(setFan(*c, 0, 100)), u"write-failed"_s);
+        QCOMPARE(code(setFan(*c, 1, 100)), u"write-failed"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(file(u"pwm2_enable"_s), 1);
+        QCOMPARE(file(u"pwm2"_s), 255);
+    }
+    // Nor in the heat, held by a client or not: the others are at 100 % and stay there every second, the one that fails is on
+    // automatic and tried again, and all go back once it is cooler
+    void oneFanFailsInTheHeat_data()
+    {
+        QTest::addColumn<bool>("held");
+        QTest::addColumn<int>("bad");
+        for (int bad : { 1, 2 }) {
+            QTest::addRow("held, fan %d", bad) << true << bad;
+            QTest::addRow("nobody holds them, fan %d", bad) << false << bad;
+        }
+    }
+    void oneFanFailsInTheHeat()
+    {
+        QFETCH(bool, held);
+        QFETCH(int, bad);
+        world();
+        for (const char *f : { "/fan1_input", "/fan2_input" }) put(hw + QLatin1String(f), "0");
+        plugin(hpPlugin().replace("pwm1_enable", "pwm{n}_enable").replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"")
+                   .replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\""));
+        put(hw + u"/pwm2_enable"_s, "2");
+        auto c = holder();
+        QVERIFY(c);
+        for (int fan : { 0, 1 }) QCOMPARE(code(setFan(*c, fan, 50)), u"ok"_s);
+        advance(1000);
+        if (!held) QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        const auto pwm = [](int n) { return u"pwm%1"_s.arg(n); };
+        const auto mode = [](int n) { return u"pwm%1_enable"_s.arg(n); };
+        const int good = 3 - bad;
+        QVERIFY(QFile::remove(hw + u'/' + pwm(bad)) && QDir().mkpath(hw + u'/' + pwm(bad)));     // (opening it for writing fails)
+        temp(96);
+        advance(8000);
+        for (int s = 0; s < 4; ++s) {
+            QCOMPARE(file(pwm(good)), 255);
+            QCOMPARE(file(mode(good)), 1);
+            QCOMPARE(file(mode(bad)), 2);
+            if (s == 1) put(hw + (good == 1 ? u"/fan1_input"_s : u"/fan2_input"_s), "5000");
+            advance(1000);
+        }
+        QVERIFY(QDir().rmdir(hw + u'/' + pwm(bad)));
+        put(hw + u'/' + pwm(bad), "128");
+        advance(1000);
+        QCOMPARE(file(pwm(bad)), 255);
+        QCOMPARE(file(mode(bad)), 1);
+        temp(50);
+        if (held) QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        advance(1000);
+        QCOMPARE(file(mode(1)), 2);
+        QCOMPARE(file(mode(2)), 2);
+        QVERIFY(!noted());
+    }
+    // ... and still when a client claims them meanwhile
+    void oneFanFailsInTheHeatUnderANewLease()
+    {
+        world();
+        put(hw + u"/fan1_input"_s, "0");
+        put(hw + u"/pwm2_enable"_s, "2");
+        plugin(hpPlugin().replace("pwm1_enable", "pwm{n}_enable").replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\""));
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        driverTakes = [this](const QString &f, const QByteArray &) { return f != hw + u"/pwm1"_s; };
+        temp(90);
+        advance(8000);
+        QCOMPARE(file(u"pwm2"_s), 255);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        advance(2000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        driverTakes = nullptr;
+        advance(1000);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(file(u"pwm2"_s), 255);
+        temp(50);
+        advance(1000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(file(u"pwm2_enable"_s), 2);
+    }
+    // "Automatic" fails under a lease: tried again each second, and until it takes that fan isn't taken for one on automatic:
+    // it runs as before, so the limit is for it too
+    void automaticFails_data()
+    {
+        QTest::addColumn<bool>("newLease");                     // the hand-back of the lease before failed, and one is there again
+        QTest::addColumn<bool>("other");                        // the other fan keeps its speed
+        QTest::addColumn<QByteArray>("reads");
+        for (const char *reads : { "2", "1" }) {
+            const auto row = [&](const char *name) -> QTestData & { return QTest::addRow("%s, reads %s", name, reads); };
+            row("asked by the client") << false << false << QByteArray(reads);
+            row("one of two") << false << true << QByteArray(reads);
+            row("left by the lease before") << true << false << QByteArray(reads);
+        }
+    }
+    void automaticFails()
+    {
+        QFETCH(bool, newLease);
+        QFETCH(bool, other);
+        QFETCH(QByteArray, reads);
+        for (const bool heat : { false, true }) {
+            world();
+            put(hw + u"/pwm2_enable"_s, "2");
+            plugin(hpPlugin().replace("pwm1_enable", "pwm{n}_enable"));
+            auto c = holder();
+            QVERIFY(c);
+            QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+            if (other) QCOMPARE(code(setFan(*c, 1, 60)), u"ok"_s);
+            advance(1000);
+            refuseAutomatic(reads);
+            if (newLease) {
+                QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+                QCOMPARE(code(claimBy(*c)), u"ok"_s);
+            } else {
+                QCOMPARE(code(c->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, 0 }, { u"pwm"_s, u"pwm1"_s } })), u"write-failed"_s);
+            }
+            advance(2000);
+            QCOMPARE(file(u"pwm1_enable"_s), reads.toInt());
+            QCOMPARE(file(u"pwm1"_s), 128);
+            if (heat) {
+                temp(96);
+                advance(1000);
+                QCOMPARE(file(u"pwm1"_s), 255);
+                QCOMPARE(file(u"pwm1_enable"_s), 1);
+                temp(80);
+                advance(2000);
+            }
+            refused = false;
+            autos = 0;
+            advance(3000);
+            QVERIFY(h->hasLease());
+            QCOMPARE(file(u"pwm1_enable"_s), 2);
+            QCOMPARE(autos, 1);
+            QCOMPARE(file(u"pwm2_enable"_s), other ? 1 : 2);
+            if (other) QCOMPARE(file(u"pwm2"_s), 153);
+            // (over: nothing is written there any more)
+            put(hw + u"/pwm1_enable"_s, "1");
+            advance(3000);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+        }
+    }
+    // One mode file for both (the Victus): the same, and automatic that took isn't written again when a client asks for it again
+    void automaticOnce()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        const QJsonObject toAuto{ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } };
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        refuseAutomatic("2");
+        QCOMPARE(code(c->call(toAuto)), u"write-failed"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(code(c->call(toAuto)), u"write-failed"_s);
+        // (a speed: manual first, or hp-wmi doesn't take it)
+        QCOMPARE(code(setFan(*c, 0, 100)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QCOMPARE(code(c->call(toAuto)), u"write-failed"_s);
+        refused = false;
+        autos = 0;
+        QCOMPARE(code(c->call(toAuto)), u"ok"_s);
+        QCOMPARE(code(c->call(toAuto)), u"ok"_s);
+        advance(3000);
+        c.reset();
+        QTRY_VERIFY(!h->hasLease());
+        advance(3000);
+        QCOMPARE(autos, 1);
+    }
+    // The helper dies after a refused automatic: the file reads 2, and only the note says that the fans weren't given back.
+    // --hand-back and the next start write it then, until it took
+    void refusedThenDead()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        refuseAutomatic("2");
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(noted());
+        QVERIFY(handedBackAfterADeath().isEmpty());
+        QVERIFY(noted());
+        refused = false;
+        autos = 0;
+        QCOMPARE(handedBackAfterADeath(), QStringList{ hw + u"/pwm1_enable"_s });
+        QVERIFY(!noted());
+        QVERIFY(handedBackAfterADeath().isEmpty());
+        QCOMPARE(autos, 1);
+    }
+    // The same once the lease is over: automatic each second, and at the limit 100 %. There it stays until it is cooler, also
+    // when automatic would be taken by then (on some HP boards the fans stand still at first), and under a new lease
+    void automaticFailsWithoutALease_data()
+    {
+        QTest::addColumn<double>("celsius");                    // (NaN: it can't be read any more)
+        QTest::addColumn<int>("seconds");                       // until 100 %
+        QTest::addColumn<QByteArray>("conf");
+        QTest::addColumn<QByteArray>("reads");
+        for (const char *reads : { "2", "1" }) {
+            const auto row = [&](const char *name) -> QTestData & { return QTest::addRow("%s, reads %s", name, reads); };
+            row("the limit") << 96.0 << 2 << QByteArray() << QByteArray(reads);
+            row("a lower one") << 81.0 << 2 << QByteArray("{\"allow\": [], \"limit\": 80}") << QByteArray(reads);
+            row("no config") << 96.0 << 2 << QByteArray("{") << QByteArray(reads);
+            row("no temperature") << qQNaN() << 17 << QByteArray() << QByteArray(reads);
+        }
+    }
+    void automaticFailsWithoutALease()
+    {
+        QFETCH(double, celsius);
+        QFETCH(int, seconds);
+        QFETCH(QByteArray, conf);
+        QFETCH(QByteArray, reads);
+        world();
+        put(hw + u"/pwm2_enable"_s, "2");
+        plugin(hpPlugin().replace("pwm1_enable", "pwm{n}_enable"));
+        auto c = holder();
+        QVERIFY(c);
+        for (int fan : { 0, 1 }) QCOMPARE(code(setFan(*c, fan, 50)), u"ok"_s);
+        advance(1000);
+        refuseAutomatic(reads);
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        if (!conf.isEmpty()) config(conf);
+        temp(79);
+        autos = 0;
+        advance(3000);
+        QCOMPARE(autos, 3);
+        QCOMPARE(file(u"pwm1"_s), 128);
+        const auto full = [this] { return file(u"pwm1"_s) == 255 && file(u"pwm1_enable"_s) == 1 && file(u"pwm2"_s) == 255 && file(u"pwm2_enable"_s) == 1; };
+        if (celsius == celsius) temp(celsius);
+        else QVERIFY(QFile::remove(root() + u"/sys/class/hwmon/hwmon4/temp1_input"_s));
+        advance(seconds * 1000);
+        QVERIFY(full());
+        refused = false;
+        autos = 0;
+        advance(3000);
+        temp(61);
+        advance(3000);
+        QVERIFY(full());
+        QCOMPARE(autos, 0);
+        // Cooler, but refused again, and hotter again: 100 % is written again
+        refused = true;
+        temp(59);
+        advance(2000);
+        QCOMPARE(file(u"pwm1_enable"_s), reads.toInt());
+        QCOMPARE(autos, 2);
+        temp(70);
+        advance(1000);
+        QVERIFY(full());
+        refused = false;
+        autos = 0;
+        temp(59);
+        advance(4000);
+        for (const char *f : { "pwm1_enable", "pwm2_enable" }) QCOMPARE(file(QLatin1String(f)), 2);
+        QCOMPARE(autos, 1);
+        QVERIFY(watched());
+    }
+    // A limit below the 60 °C it waits for otherwise: until 3 °C below that one
+    void automaticFailsAtALowLimit()
+    {
+        world();
+        temp(45);
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        refuseAutomatic("2");
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        config("{\"allow\": [], \"limit\": 50}");
+        for (const double celsius : { 55.0, 48.0 }) {
+            temp(celsius);
+            advance(3000);
+            QCOMPARE(file(u"pwm1"_s), 255);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            refused = false;
+        }
+        temp(46);
+        advance(1000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    void atTheLimitUnderTheNextLease()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        refuseAutomatic("2");
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        temp(96);
+        // (whether the limit was seen before the claim or not)
+        for (const bool seen : { false, true }) {
+            if (seen) { advance(2000); QCOMPARE(file(u"pwm1"_s), 255); }
+            refused = false;
+            autos = 0;
+            QCOMPARE(code(claimBy(*c)), u"ok"_s);
+            advance(3000);
+            QCOMPARE(file(u"pwm1"_s), 255);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            QCOMPARE(autos, 0);
+            refused = true;
+            QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        }
+    }
+    // At the limit, and 100 % can't be written either: automatic each second, in the heat too, until it takes; not after that
+    void neitherCanBeWritten()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        refuseAutomatic("2");
+        const auto hp = driverTakes;
+        driverTakes = [this, hp](const QString &f, const QByteArray &v) { return f != hw + u"/pwm2"_s && hp(f, v); };
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        temp(96);
+        advance(1000);
+        autos = 0;
+        advance(3000);
+        QCOMPARE(autos, 3);
+        refused = false;
+        advance(1000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        autos = 0;
+        advance(5000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(autos, 0);
+        QVERIFY(!noted());
+    }
+    // NBFC runs beside fans that are to be on automatic: they are its, in the heat too. What was still to be given back goes
+    // back once, no speed is written, and after that nothing at all
+    void nbfcHasThem_data()
+    {
+        QTest::addColumn<QString>("before");
+        for (const char *b : { "on automatic, standing still", "automatic failed", "automatic failed, no lease", "automatic failed, no lease, at the limit", "not all at 100 %", "not all at 100 %, no lease" })
+            QTest::newRow(b) << QString::fromLatin1(b);
+    }
+    void nbfcHasThem()
+    {
+        QFETCH(QString, before);
+        world();
+        put(hw + u"/pwm2_enable"_s, "2");
+        for (const char *f : { "/fan1_input", "/fan2_input" }) put(hw + QLatin1String(f), "0");
+        plugin(hpPlugin().replace("pwm1_enable", "pwm{n}_enable").replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"")
+                   .replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\""));
+        auto c = holder();
+        QVERIFY(c);
+        const QJsonObject toAuto{ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } };
+        const bool failed = before.startsWith(u"automatic failed"_s);
+        if (failed) {
+            QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+            refuseAutomatic("2");
+            QCOMPARE(code(c->call(toAuto)), u"write-failed"_s);
+            if (before.contains(u"no lease"_s)) QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+            if (before.endsWith(u"limit"_s)) {                  // (one fan at 100 %; the other takes nothing)
+                const auto hp = driverTakes;
+                driverTakes = [this, hp](const QString &f, const QByteArray &v) {
+                    if (f != hw + u"/pwm1"_s) return hp(f, v);
+                    put(f, "128");
+                    return false;
+                };
+                temp(96);
+                advance(2000);
+                temp(65);                                       // (until it is cooler, this one too)
+                advance(2000);
+                QCOMPARE(file(u"pwm2"_s), 255);
+                QCOMPARE(file(u"pwm2_enable"_s), 1);
+            }
+        } else {
+            QCOMPARE(code(c->call(toAuto)), u"ok"_s);
+        }
+        if (before.startsWith(u"not all"_s)) {
+            driverTakes = [this](const QString &f, const QByteArray &) { return f != hw + u"/pwm1"_s; };
+            temp(90);
+            advance(7000);
+            QCOMPARE(file(u"pwm2"_s), 255);
+            QCOMPARE(file(u"pwm2_enable"_s), 1);
+            if (before.endsWith(u"no lease"_s)) QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        }
+        put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+        temp(96);
+        advance(3000);
+        if (failed) QCOMPARE(file(u"pwm1"_s), 128);
+        QCOMPARE(file(u"pwm2_enable"_s), 2);
+        driverTakes = nullptr;
+        advance(1000);
+        for (const char *f : { "pwm1_enable", "pwm2_enable" }) QCOMPARE(file(QLatin1String(f)), 2);
+        for (const char *f : { "/pwm1", "/pwm2" }) put(hw + QLatin1String(f), "99");
+        for (const char *f : { "/pwm1_enable", "/pwm2_enable" }) put(hw + QLatin1String(f), "1");
+        for (int s = 0; s < 10; ++s) {
+            advance(1000);
+            for (const char *f : { "pwm1_enable", "pwm2_enable" }) QCOMPARE(file(QLatin1String(f)), 1);
+            for (const char *f : { "pwm1", "pwm2" }) QCOMPARE(file(QLatin1String(f)), 99);
+        }
+    }
+    // The mode file has no write permission at all: once it has, the lease's automatic is written
+    void automaticWithoutPermission()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+        QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner);
+        QCOMPARE(code(c->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } })), u"write-failed"_s);
+        advance(1000);
+        QCOMPARE(file(u"pwm1_enable"_s), 1);
+        QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner | QFile::WriteOwner);
+        advance(1000);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(h->hasLease());
+    }
+    // Automatic needs the mode file alone: a speed file that can't be written doesn't keep the fans from it
+    void automaticWithoutTheSpeedFiles()
+    {
+        world();
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner);
+        QCOMPARE(code(c->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } })), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // A mode file that can't be read (Dell) and is on manual: "manual" is written before each speed, and when that fails the
+    // fan goes to automatic too, not on at the speed it had
+    void manualFails()
+    {
+        world();
+        const QString mode = hw + u"/pwm1_enable"_s;
+        QFile::setPermissions(mode, QFile::WriteOwner);
+        auto c = holder();
+        QVERIFY(c);
+        QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+        driverTakes = [mode](const QString &f, const QByteArray &v) {
+            if (f != mode || v != "1") return true;
+            put(f, "1");                                        // (opening it for writing emptied it)
+            return false;
+        };
+        QCOMPARE(code(setFan(*c, 0, 100)), u"write-failed"_s);
+        QFile::setPermissions(mode, QFile::ReadOwner | QFile::WriteOwner);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // asus-wmi (v7.2, throttle_thermal_policy_write): one fan's automatic takes the other fans' curves away too. The ones that
+    // had their speed before the failing one get it again
+    void automaticTakesTheOthersAlong()
+    {
+        world();
+        for (int n = 1; n <= 2; ++n) {
+            put(hw + u"/pwm%1_enable"_s.arg(n), "2");
+            for (int k = 1; k <= 2; ++k) put(hw + u"/pwm%1_auto_point%2_pwm"_s.arg(n).arg(k), "20");
+        }
+        plugin(R"({ "solwind": 1, "id": "HP/hp-wmi-fan", "kind": "fan", "version": "1", "fan": { "trust": "writeTested",
+            "testedBoards": ["8BBD"], "hwmon": { "name": "hp" }, "mode": { "file": "pwm{n}_enable", "manual": 1, "auto": 2, "reset": 3 },
+            "fans": [ { "name": "CPU Fan", "pwm": "pwm1_auto_point{p}_pwm" }, { "name": "GPU Fan", "pwm": "pwm2_auto_point{p}_pwm" } ],
+            "minPercent": 42 } })");
+        auto c = holder();
+        QVERIFY(c);
+        for (int fan : { 0, 1 }) QCOMPARE(code(setFan(*c, fan, 50, u"pwm%1_auto_point{p}_pwm"_s.arg(fan + 1))), u"ok"_s);
+        advance(1000);
+        QCOMPARE(file(u"pwm2_enable"_s), 1);
+        driverTakes = [this](const QString &f, const QByteArray &v) {
+            if (f.endsWith(u"_enable"_s) && v != "1") for (int n : { 1, 2 }) put(hw + u"/pwm%1_enable"_s.arg(n), "2");
+            return !f.startsWith(hw + u"/pwm2_auto"_s);
+        };
+        temp(96);
+        advance(1000);
+        for (int s = 0; s < 3; ++s, advance(1000)) {
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            QCOMPARE(file(u"pwm1_auto_point1_pwm"_s), 255);
+            QVERIFY(file(u"pwm2_enable"_s) != 1);
+        }
+        driverTakes = nullptr;
+    }
+    // NBFC is started while a client holds the fans at a speed: nothing can be written then, not even 100 % at the limit. Not
+    // left there: automatic, and the lease ends
+    void nbfcStartsMeanwhile()
+    {
+        for (const double celsius : { 50.0, 96.0 }) {
+            world();
+            auto c = holder();
+            QVERIFY(c);
+            QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+            put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+            temp(celsius);
+            advance(1000);
+            QCOMPARE(file(u"pwm1_enable"_s), 2);
+            QCOMPARE(code(c->call({ { u"op"_s, u"ping"_s } })), u"no-lease"_s);
+            QCOMPARE(code(claimBy(*c)), u"nbfc-runs"_s);
+            // At 100 % for the heat already: until it is cooler
+            world();
+            c = holder();
+            QVERIFY(c);
+            QCOMPARE(code(setFan(*c, 0, 50)), u"ok"_s);
+            temp(96);
+            advance(1000);
+            put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+            advance(2000);
+            QCOMPARE(file(u"pwm1"_s), 255);
+            QCOMPARE(file(u"pwm1_enable"_s), 1);
+            temp(60);
+            advance(2000);
+            QCOMPARE(file(u"pwm1_enable"_s), 2);
+            QVERIFY(!h->hasLease());
+        }
     }
     // solwind helper deny, or the user logging out, ends the lease
     void denyAndLogoutEndTheLease()
@@ -1208,6 +2033,7 @@ private slots:
             o.pluginDir = plugins();
             o.configFile = conf();
             o.testingDir = testing();
+            o.heldDir = held();
             o.owner = ::getuid();
             HelperServer activated(o);
             QVERIFY(activated.listenFd(::dup(fd)));
@@ -1778,6 +2604,25 @@ private slots:
         put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
         QCOMPARE(code(pass(c.get(), 1)), u"no-lease"_s);
         QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // Stopped at 100 % because one doesn't turn, and NBFC is started: not for the heat, so they are its
+        measureWorld();
+        c = measuringAt(30);
+        QVERIFY(c);
+        rpm("3000", "0");
+        QCOMPARE(pass(c.get(), 11).value(u"stopped"_s).toString(), u"standing"_s);
+        QVERIFY(bothAt(255));
+        put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+        QCOMPARE(code(pass(c.get(), 1)), u"no-lease"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // For the heat they stay until it is cooler
+        measureWorld();
+        c = measuringAt(30);
+        QVERIFY(c);
+        temp(76);
+        QCOMPARE(pass(c.get(), 1).value(u"stopped"_s).toString(), u"hot"_s);
+        put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+        pass(c.get(), 3);
+        QVERIFY(bothAt(255));
         // Stopped, and only then a 100 % that fails: the same
         measureWorld();
         c = measuringAt(30);
@@ -1872,6 +2717,7 @@ private slots:
         env.insert(u"SOLWIND_HELPER_PLUGINS"_s, plugins());
         env.insert(u"SOLWIND_HELPER_CONFIG"_s, conf());
         env.insert(u"SOLWIND_HELPER_TESTING"_s, testing());
+        env.insert(u"SOLWIND_HELPER_HELD"_s, held());
         QProcess p;
         p.setProcessEnvironment(env);
         put(hw + u"/pwm1_enable"_s, "1");
@@ -1879,6 +2725,14 @@ private slots:
         QVERIFY(p.waitForFinished(5000));
         QCOMPARE(p.exitCode(), 0);
         QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // (a plugin that may not write any more, but the helper that died had its fans)
+        plugin(hpPlugin(R"("untested")"));
+        put(held() + u"/HP/hp-wmi-fan.plugin.json"_s, hpPlugin(R"("untested")"));
+        put(hw + u"/pwm1_enable"_s, "1");
+        p.start(QStringLiteral(HELPER_BIN), { u"--hand-back"_s });
+        QVERIFY(p.waitForFinished(5000));
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QVERIFY(!noted());
         QByteArray other = hpPlugin();
         other.replace("\"HP/hp-wmi-fan\"", "\"HP/other\"");
         p.start(QStringLiteral(HELPER_BIN), { u"--install"_s });
