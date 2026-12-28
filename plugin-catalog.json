@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "serial": 1798390712,
-  "date": "2026-12-27",
+  "serial": 1798419379,
+  "date": "2026-12-28",
   "repository": "https://github.com/Solwind-app/Solwind-plugins.git",
   "plugins": [
     {
@@ -16,6 +16,28 @@
       "needs": "1.3.0",
       "sha256": "2af72b0d79ee97e0b6d175959257aa3625984bdf63a26a59543722fef84ca25c",
       "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
+    },
+    {
+      "id": "Acer/acer-wmi-fan",
+      "kind": "fan",
+      "description": "Acer Nitro and Predator fans through the kernel's acer-wmi driver's pwm1 and pwm2, on the models it has them for: automatic or full speed for now. Never tried on a real laptop",
+      "fits": {
+        "drivers": [
+          {
+            "hwmon": "acer",
+            "files": [
+              "pwm1_enable",
+              "pwm1"
+            ]
+          }
+        ],
+        "vendors": [
+          "Acer"
+        ]
+      },
+      "needs": "1.3.0",
+      "sha256": "4ff3fddd9631e941693c17a706f372668822909b22afb66294b8a4e16a220def",
+      "commit": "c3c6bfe054b781e2331577d7236e20d9b6f67e7e"
     },
     {
       "id": "Alienware/alienware-fan-boost",
