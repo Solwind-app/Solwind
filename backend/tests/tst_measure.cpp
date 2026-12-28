@@ -8,10 +8,12 @@
 #include "helper/HelperServer.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
@@ -162,10 +164,9 @@ class TstMeasure : public QObject
         opt.sleeps = [this] { return sleeping; };
         opt.wait = [this](int ms) { for (int s = 0; s < ms / 1000; ++s) second(); };
         const int rc = measure::run(opt, i18n, o, e);
-        for (int i = 0; i < 200 && h && h->hasLease(); ++i) QTest::qWait(5);
         return rc;
     }
-    // Nothing written, the fans on automatic
+    // Nothing written, the fans on automatic by the time it returns (the lock that holds a sleep back goes then)
     bool noResult(const QString &why)
     {
         const int rc = measureIt();
@@ -480,28 +481,37 @@ private slots:
         file = copy();
         QVERIFY(noResult(u"give your own file"_s));
     }
-    // A helper that doesn't know "measure" gives an ordinary lease: no speed is asked of it
+    // A helper that doesn't know "measure" gives an ordinary lease: no speed is asked of it. That it is given back is waited
+    // for, but not long
+    void olderHelper_data()
+    {
+        QTest::addColumn<int>("late");
+        QTest::newRow("answers late") << 300;
+        QTest::newRow("never") << 3600'000;
+    }
     void olderHelper()
     {
+        QFETCH(int, late);
         world();
         h.reset();
         QLocalServer old;
         QByteArrayList ops;
         connect(&old, &QLocalServer::newConnection, this, [&] {
             QLocalSocket *s = old.nextPendingConnection();
-            connect(s, &QLocalSocket::readyRead, this, [&ops, s] {
+            connect(s, &QLocalSocket::readyRead, this, [&ops, late, s] {
                 while (s->canReadLine()) {
                     ops << QJsonDocument::fromJson(s->readLine()).object().value(u"op"_s).toString().toLatin1();
-                    s->write("{\"ok\":true,\"protocol\":1}\n");
+                    QTimer::singleShot(ops.last() == "release" ? late : 0, s, [s] { s->write("{\"ok\":true,\"protocol\":1}\n"); });
                 }
             });
         });
         QLocalServer::removeServer(root() + u"/helper.sock"_s);
         QVERIFY(old.listen(root() + u"/helper.sock"_s));
+        QElapsedTimer took;
+        took.start();
         QVERIFY(noResult(u"older Solwind's"_s));
-        QTest::qWait(20);
-        QVERIFY(ops.contains("claim"));
-        QVERIFY(!ops.contains("set"));
+        QVERIFY2(took.elapsed() >= 300 && took.elapsed() < 4000, qPrintable(QString::number(took.elapsed())));
+        QCOMPARE(ops, (QByteArrayList{ "hello", "claim", "release" }));
         QCOMPARE(seconds, 0);
     }
     // ---------- the file ----------

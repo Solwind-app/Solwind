@@ -42,6 +42,7 @@ constexpr int step = 10, lowest = 30;      // % (the helper's floor is the same 
 constexpr double coolToBegin = 60;         // °C (the helper asks the same)
 constexpr double slowerThan = 0.9;         // of the RPM at a much higher speed: a fan above that at the lowest step doesn't follow
 constexpr int answerMs = 5000;             // an answer of the helper
+constexpr int releaseMs = 2000;            // that the fans are back: before a sleep, which logind holds back for 5 s
 
 using RpmList = QList<std::optional<qint64>>;    // per fan; nullopt: couldn't be read
 
@@ -80,7 +81,8 @@ private:
     QString t(const QString &s) const { return i18n.tIn(o.lang, s); }
     // No result, and why
     bool no(const QString &why) { err << why << Qt::endl; ended = u"said"_s; return false; }
-    QJsonObject answer(const std::function<void(HelperClient::Answer)> &ask);
+    QJsonObject answer(const std::function<void(HelperClient::Answer)> &ask, int ms = answerMs);
+    void release();                        // the lease ends, and the fans are back (or the helper doesn't say so in time)
     bool took(const QJsonObject &a);
     bool speed(int percent);               // every fan
     bool automatic();
@@ -102,7 +104,7 @@ private:
     void sayEnd();
 };
 
-QJsonObject Measurement::answer(const std::function<void(HelperClient::Answer)> &ask)
+QJsonObject Measurement::answer(const std::function<void(HelperClient::Answer)> &ask, int ms)
 {
     // (an answer that comes too late finds nobody)
     const auto got = std::make_shared<std::optional<QJsonObject>>();
@@ -112,10 +114,16 @@ QJsonObject Measurement::answer(const std::function<void(HelperClient::Answer)> 
         if (waiting) waiting->quit();
     });
     if (!*got) {
-        QTimer::singleShot(answerMs, &loop, &QEventLoop::quit);
+        QTimer::singleShot(ms, &loop, &QEventLoop::quit);
         loop.exec();
     }
     return got->value_or(QJsonObject{ { u"ok"_s, false }, { u"code"_s, u"no-answer"_s }, { u"error"_s, u"no answer"_s } });
+}
+
+void Measurement::release()
+{
+    // (one that didn't answer the last request won't answer this one)
+    if (client.held()) answer([&](HelperClient::Answer got) { client.release(got); }, ended == u"no-answer"_s ? 0 : releaseMs);
 }
 
 bool Measurement::took(const QJsonObject &a)
@@ -134,7 +142,7 @@ bool Measurement::begin(const QString &id, const QByteArray &sha256)
     const QJsonObject a = answer([&](HelperClient::Answer got) { client.claimToMeasure(id, sha256, got); });
     if (a.value(u"ok"_s).toBool()) {
         if (a.value(u"measuring"_s).toBool()) return true;
-        client.release();
+        release();
         return no(t(u"The fan helper that runs is an older Solwind's and can't measure: sudo systemctl restart solwind-helper"_s));
     }
     const QString code = a.value(u"code"_s).toString();
@@ -301,7 +309,7 @@ std::optional<int> Measurement::startsAgain(int percent)
     for (int tries = 0; tries < startTries && percent < 100; ++tries, percent += step) {
         // (turning again first: only that starts the helper's count from 0)
         if (tries > 0 && !full()) return std::nullopt;
-        out << t(u"  automatic: do they stop there, and start again at %1 %?"_s).arg(percent) << Qt::endl;
+        out << t(u"  Trying: automatic until they stop, then a start at %1 %"_s).arg(percent) << Qt::endl;
         if (!automatic()) return std::nullopt;
         const int n = int(d.spec().fans.size());
         const auto standing = [&] { int c = 0; for (int i = 0; i < n; ++i) c += stood(i, 2); return c; };
@@ -344,7 +352,7 @@ std::optional<int> Measurement::staysOn(int percent)
             no(t(u"A fan stops after a while, and no time is left to try %1 %"_s).arg(percent));
             return std::nullopt;
         }
-        out << t(u"  %1 % once more, for %2 seconds: do they keep turning?"_s).arg(percent).arg(staysS) << Qt::endl;
+        out << t(u"  Trying: %1 % once more, for %2 seconds"_s).arg(percent).arg(staysS) << Qt::endl;
         const Held held = hold(percent, staysS);
         if (held == Held::Turning) return percent;
         if (held == Held::Ended || !full()) return std::nullopt;
@@ -372,7 +380,7 @@ std::optional<int> Measurement::lowestSpeed()
 {
     const auto percent = result();
     if (!percent) sayEnd();
-    client.release();
+    release();
     return percent;
 }
 

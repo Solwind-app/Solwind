@@ -63,7 +63,8 @@ file of its own for every fan; and the temperature must be readable and below 60
   client puts them on automatic, against heat only what every lease has is left (rule 6 above: 100 % if all of them stand still at 75 °C or more).
 - **10 minutes** after the claim: automatic, and the lease ends (unless it is at 100 % for the heat: then once it is cool).
 - **More than 5 s between two checks**, sleep included: automatic, and the lease ends. That is when it is awake again:
-  `solwind plugin measure` itself gives the fans back before the laptop sleeps (it holds logind's sleep back for that moment).
+  `solwind plugin measure` itself asks for the fans back before the laptop sleeps, and holds logind's sleep back up to 2 s for the
+  helper's answer.
 - **NBFC started meanwhile:** automatic, and the lease ends, also after a stop for a fan that doesn't turn. Only after a stop for the
   heat the fans stay at 100 % until it is cooler.
 - **100 % that can't be written** when one of these rules asks for it (NBFC was started meanwhile): automatic, tried each second until

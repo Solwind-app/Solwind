@@ -18,6 +18,10 @@
 
 #include <tuple>
 
+#include <fcntl.h>
+#include <stdlib.h>
+#include <unistd.h>
+
 using namespace Qt::StringLiterals;
 using namespace PluginTool;
 
@@ -33,6 +37,19 @@ QByteArray entry(QByteArray extra = {}, const QByteArray &id = "HP/x")
     if (!extra.contains("\"needs\"") && !extra.contains("\"sha256\"")) extra += ", \"needs\": \"1.0.0\"";
     return "{\"id\": \"" + id + "\", \"kind\": \"keyboard\", \"description\": \"d\", \"commit\": \"" + commit.toLatin1() + "\"" + extra + "}";
 }
+// Somebody at a terminal who answers a question once it is there
+struct Typist : QIODevice
+{
+    explicit Typist(int terminal) : terminal(terminal) { open(QIODevice::WriteOnly); }
+    qint64 readData(char *, qint64) override { return -1; }
+    qint64 writeData(const char *said, qint64 n) override
+    {
+        if (QByteArrayView(said, n).contains("Type yes:")) return ::write(terminal, answer.constData(), size_t(answer.size())) > 0 ? n : -1;
+        return n;
+    }
+    int terminal;
+    QByteArray answer;
+};
 } // namespace
 
 class TstCatalog : public QObject
@@ -465,6 +482,20 @@ private slots:
         QCOMPARE(run({ u"test"_s, u"Test/fan"_s, u"off"_s }, o, i18n, out, err), 0);
         QVERIFY(!QFileInfo::exists(plugins + u"/Test/fan.testing"_s));
         QCOMPARE(run({ u"test"_s, u"Test/none"_s, u"--yes"_s }, o, i18n, out, err), 1);
+        // Asked in a terminal: what was typed before the question is no answer to it, nor a second line after the last one's
+        const int terminal = ::posix_openpt(O_RDWR | O_NOCTTY);
+        QVERIFY(::grantpt(terminal) == 0 && ::unlockpt(terminal) == 0);
+        const int typed = ::open(::ptsname(terminal), O_RDWR | O_NOCTTY), before = ::dup(0);
+        QVERIFY(typed >= 0 && ::dup2(typed, 0) == 0);
+        const auto back = qScopeGuard([&] { ::dup2(before, 0); for (int fd : { before, typed, terminal }) ::close(fd); });
+        Typist typist(terminal);
+        QTextStream asks(&typist);
+        QCOMPARE(::write(terminal, "evet\n", 5), 5);
+        for (const auto &[answer, code] : { std::pair("no\n", 1), std::pair("evet\nevet\n", 0), std::pair("no\n", 1) }) {
+            typist.answer = answer;
+            QCOMPARE(run({ u"test"_s, u"Test/fan"_s }, o, i18n, asks, err), code);
+            QCOMPARE(QFile::remove(plugins + u"/Test/fan.testing"_s), code == 0);
+        }
     }
     // solwind-plugin fetch: a JSON fan plugin of the catalog, downloaded at its commit from a repository as GitHub
     // serves it (a bare one that allows partial fetches by commit id), checked, its text only on stdout

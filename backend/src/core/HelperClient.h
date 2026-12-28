@@ -34,7 +34,8 @@ public:
     void setAuto(int fan, const QString &pwm, Answer answer);   // fan -1 (pwm ""): all
     void ping(Answer answer = nullptr);   // (without the lease: nothing is sent, no answer)
     void status(Answer answer);
-    void release();                       // the lease ends (the helper hands the fans back)
+    // The lease ends (the helper hands the fans back, then answers). Without the lease: nothing is sent, no answer
+    void release(Answer answer = nullptr);
 
 signals:
     // The lease is gone (the connection closed, the helper said there is none): the helper handed the fans back

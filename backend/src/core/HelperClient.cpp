@@ -128,10 +128,10 @@ void HelperClient::status(Answer answer)
     send({ { u"op"_s, u"status"_s } }, std::move(answer));
 }
 
-void HelperClient::release()
+void HelperClient::release(Answer answer)
 {
     if (!m_held) return;
     m_held = false;
-    send({ { u"op"_s, u"release"_s } }, nullptr);
+    send({ { u"op"_s, u"release"_s } }, std::move(answer));
     if (m_socket) m_socket->flush();
 }

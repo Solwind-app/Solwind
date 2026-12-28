@@ -36,6 +36,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <termios.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -76,6 +77,8 @@ struct Row;
 
 bool typedYes(const QString &question, QTextStream &out)
 {
+    // (typed before it was asked: no answer. Lines read ahead go with their stream; what isn't a terminal keeps its input)
+    ::tcflush(0, TCIFLUSH);
     out << question << ' ' << Qt::flush;
     QTextStream in(stdin);
     const QString a = in.readLine().trimmed().toLower();
