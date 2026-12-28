@@ -221,7 +221,7 @@ says why.
 
 ### The lowest speed
 
-(unreleased) With the plugin installed for the helper and its test running (above):
+(Solwind 1.5.0) With the plugin installed for the helper and its test running (above):
 
 ```sh
 solwind quit                                        # one program at a time drives the fans

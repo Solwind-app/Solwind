@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "serial": 1798419379,
+  "serial": 1798499078,
   "date": "2026-12-28",
   "repository": "https://github.com/Solwind-app/Solwind-plugins.git",
   "plugins": [
@@ -97,7 +97,7 @@
     {
       "id": "HP/hp-wmi-keyboard-zones",
       "kind": "keyboard",
-      "description": "HP four-zone RGB keyboard light (one LED per zone, the same color on all)",
+      "description": "HP four-zone RGB keyboard light (one LED per zone: one color, or one per zone where your Solwind offers it)",
       "fits": {
         "leds": [
           {
@@ -110,8 +110,8 @@
           }
         ]
       },
-      "sha256": "abfc9e9e1f3a11442dbe4ef48776cc3dcfcaa2550d7ada8e9400a775a10a67a6",
-      "commit": "2704674456f933cae5dcb5e41502bca415372e8b"
+      "sha256": "24eff86e081ddb77f82c544d7fdfb454e0d0aa09f7fd3c1d313588ea483f71e9",
+      "commit": "d272538d6453c37caf3f7006cd81d50dd1d349d4"
     },
     {
       "id": "HP/hp-wmi-rgb-zones",

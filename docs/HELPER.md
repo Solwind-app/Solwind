@@ -48,7 +48,7 @@ with that.
 
 ### Measuring the lowest speed
 
-(unreleased) `solwind plugin measure` ([PLUGINS.md](PLUGINS.md#the-lowest-speed)) has to write speeds below the
+(Solwind 1.5.0) `solwind plugin measure` ([PLUGINS.md](PLUGINS.md#the-lowest-speed)) has to write speeds below the
 plugin's `minPercent`: that is what it looks for. A claim with `"measure": true` allows it for that one lease. Not for every
 plugin: it must be `untested` and have a test mark, not be on one of its `unsafeBoards`, use `pwm<N>` files, and have an `rpm`
 file of its own for every fan; and the temperature must be readable and below 60 °C. Then, whatever the client does:
@@ -135,7 +135,7 @@ is `{"ok": false, "code": "...", "error": "..."}`.
 |---|---|
 | `{"op":"hello","protocol":1}`, first | `{"ok":true,"protocol":1}`; another protocol: `code` `protocol`, closed |
 | `{"op":"claim","plugin":"HP/hp-wmi-fan","sha256":"<the file solwindd read>"}` | ok, or `busy`, `not-allowed`, `no-session`, `not-trusted`, `not-found`, `nbfc-runs`, `stale-plugin` (the files differ), `bad-config` |
-| the same with `"measure":true` (unreleased) | `{"ok":true,"measuring":true}`, or also `cannot-measure`, `hot`, `wait` (with `seconds`: how long). An older helper answers without `measuring`: an ordinary lease, not a measurement |
+| the same with `"measure":true` (1.5.0) | `{"ok":true,"measuring":true}`, or also `cannot-measure`, `hot`, `wait` (with `seconds`: how long). An older helper answers without `measuring`: an ordinary lease, not a measurement |
 | `{"op":"set","fan":0,"pwm":"pwm1","percent":60}` (`pwm`: the fan's speed file, as the plugin writes it) | `{"ok":true,"pwm":153}` (the value written, in the file's own unit; `"pending":true` if it waits for the next second), or `hot`, `no-lease`, `bad-fan`, `not-trusted`, `write-failed`; measuring: `not-yet` (not every fan was seen turning at 100 %), `measure-over` |
 | `{"op":"auto","fan":0,"pwm":"pwm1"}` (`"fan":-1`: all) | ok, `hot` (rule 6) or another error |
 | `{"op":"ping"}` | `{"ok":true,"hot":false}` or `no-lease`; measuring: also `measuring`, and once a rule stopped it `stopped` (`standing`, `hot`, `no-temperature`) |
