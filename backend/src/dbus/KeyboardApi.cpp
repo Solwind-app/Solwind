@@ -1,5 +1,7 @@
 #include "KeyboardApi.h"
 
+#include "ClientHints.h"
+
 #include "core/I18n.h"
 #include "core/JsCompat.h"
 #include "core/KeyboardController.h"
@@ -28,7 +30,10 @@ QStringList hexes(const QList<QColor> &l)
 }
 } // namespace
 
-KeyboardApi::KeyboardApi(KeyboardController &kbd, const I18n &i18n, QObject *parent) : QObject(parent), m_kbd(kbd), m_i18n(i18n) {}
+KeyboardApi::KeyboardApi(KeyboardController &kbd, const I18n &i18n, ClientHints &clients, QObject *parent)
+    : QObject(parent), m_kbd(kbd), m_i18n(i18n), m_clients(clients)
+{
+}
 
 bool KeyboardApi::available() const { return m_kbd.available(); }
 bool KeyboardApi::ready() const { return m_kbd.ready(); }
@@ -91,33 +96,43 @@ QStringList KeyboardApi::noteTexts() const
 // Changes are refused once quitting has begun
 bool KeyboardApi::changeRefused()
 {
-    if (m_kbd.quitting()) {
-        if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), m_i18n.t(u"Solwind is quitting"_s));
-        return true;
-    }
-    return false;
+    if (!m_kbd.quitting()) return false;
+    refuseBlocked();                                      // "quitting"
+    return true;
+}
+// What WriteBlocked says is what the call gets
+void KeyboardApi::refuseBlocked()
+{
+    const WriteBlock b = ::writeBlocked(m_kbd, m_i18n);
+    failed(b.reason, b.code);
+}
+// Something this light can't do: without a light, why there is none, as WriteBlocked says it
+QString KeyboardApi::codeOfLack() const
+{
+    return m_kbd.available() ? QString(DBusUtil::codeUnsupported) : ::writeBlocked(m_kbd, m_i18n).code;
 }
 bool KeyboardApi::lacksLight(bool has, const QString &why)
 {
     if (m_kbd.available() && has) return false;
-    failed(m_i18n.t(m_kbd.available() ? why : u"No keyboard light found"_s));
+    failed(m_i18n.t(m_kbd.available() ? why : u"No keyboard light found"_s), codeOfLack());
     return true;
 }
 bool KeyboardApi::lacksEffects()
 {
     if (m_kbd.effectsAllowed()) return false;
-    failed(m_i18n.t(u"Effects are not available for this keyboard"_s));
+    failed(m_i18n.t(u"Effects are not available for this keyboard"_s), codeOfLack());
     return true;
 }
 bool KeyboardApi::lacksPermission()
 {
     if (m_kbd.writable()) return false;
+    const QString code = ::writeBlocked(m_kbd, m_i18n).code;   // "no-permission", "busy" while it is being given
     m_kbd.refresh();                                      // (it may have been granted meanwhile)
-    failed(kbdtext::noPermission(m_i18n));
+    failed(kbdtext::noPermission(m_i18n), code);
     return true;
 }
 QString KeyboardApi::usage(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errUsage), msg); return QString(); }
-QString KeyboardApi::failed(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), msg); return QString(); }
+QString KeyboardApi::failed(const QString &msg, const QString &code) { m_clients.refuse(*this, msg, code); return QString(); }
 
 void KeyboardApi::Refresh() { m_kbd.refresh(); }
 QString KeyboardApi::StatusText() const { return kbdtext::status(m_kbd, m_i18n); }
@@ -152,8 +167,10 @@ QString KeyboardApi::SetSource(const QString &name)
     if (!QStringList{ u"single"_s, u"multi"_s, u"theme"_s }.contains(name))
         return usage(m_i18n.t(u"Color source: single | multi | theme"_s));
     if (name == u"theme"_s && m_kbd.themeColors().isEmpty())
-        return failed(m_i18n.t(u"There are no theme colors yet. Your desktop gives them with: solwind kbd theme <#rrggbb> ... (docs/THEMES.md)"_s));
-    if (!m_kbd.setSource(name)) return failed(m_i18n.t(u"A color cycle needs several colors: multi | theme"_s));
+        return failed(m_i18n.t(u"There are no theme colors yet. Your desktop gives them with: solwind kbd theme <#rrggbb> ... (docs/THEMES.md)"_s),
+                      QString(DBusUtil::codeNoColors));
+    if (!m_kbd.setSource(name))
+        return failed(m_i18n.t(u"A color cycle needs several colors: multi | theme"_s), QString(DBusUtil::codeNoColors));
     return m_i18n.t(u"Color source: %1"_s).arg(name);
 }
 
@@ -253,17 +270,18 @@ void KeyboardApi::SetRangeF(double low, double high)
 
 bool KeyboardApi::permissionBusy()
 {
-    if (m_kbd.permBusy()) failed(m_i18n.t(u"The write permission is being changed"_s));
+    if (m_kbd.permBusy()) failed(m_i18n.t(u"The write permission is being changed"_s), QString(DBusUtil::codeBusy));
     return m_kbd.permBusy();
 }
 void KeyboardApi::GrantPermission()
 {
     if (changeRefused() || permissionBusy()) return;
     if (!m_kbd.available()) {                             // (nothing the permission would be for)
-        failed(::writeBlocked(m_kbd, m_i18n).reason);
+        refuseBlocked();
         return;
     }
     m_kbd.grantPermission();
-    if (!m_kbd.permBusy()) failed(m_kbd.error());         // (it didn't start: said why)
+    // (it didn't start, from a source folder: said why)
+    if (!m_kbd.permBusy()) failed(m_kbd.error(), QString(DBusUtil::codeUnsupported));
 }
 void KeyboardApi::RevokePermission() { if (!changeRefused() && !permissionBusy()) m_kbd.revokePermission(); }

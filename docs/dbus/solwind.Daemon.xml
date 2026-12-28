@@ -24,6 +24,10 @@
     <method name="Unwatch">
       <arg name="topic" type="s" direction="in"/>
     </method>
+    <method name="LastRefusal">
+      <arg type="a{sv}" direction="out"/>
+      <annotation name="org.qtproject.QtDBus.QtTypeName.Out0" value="QVariantMap"/>
+    </method>
     <method name="SetNotify">
       <arg name="key" type="s" direction="in"/>
       <arg name="on" type="b" direction="in"/>

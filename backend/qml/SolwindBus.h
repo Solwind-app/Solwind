@@ -45,8 +45,8 @@ public:
     QVariantList history() const { return m_client.history(); }
 
     // A method of object "daemon" | "fans" | "sensors" | "keyboard" with its arguments as they are: it doesn't wait.
-    // back (if given) is called with { ok, value (what it returned), values, error (in the user's language), errorName };
-    // without it a refusal comes as refused()
+    // back (if given) is called with { ok, value (what it returned), values, error (in the user's language), errorName,
+    // code (of a solwind.Error.Failed, else "") }; without it a refusal comes as refused()
     Q_INVOKABLE void send(const QString &object, const QString &method, const QVariantList &args = {},
                           const QJSValue &back = QJSValue());
     // A topic this UI shows ("fans": the sensors are read; "window": faster), kept when solwindd restarts
@@ -63,7 +63,8 @@ signals:
     void connectedChanged();
     void historyChanged();
     void sampled(const QVariantMap &sample);                  // a new sample of the graph
-    void refused(const QString &method, const QString &error); // a send() without `back` that solwindd refused
+    // a send() without `back` that solwindd refused
+    void refused(const QString &method, const QString &error, const QString &code);
 
 private:
     DBusMirror *map(const QString &object);

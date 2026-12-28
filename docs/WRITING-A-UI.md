@@ -71,8 +71,11 @@ Write a line to its standard input to call a method (`#0` here is the fan's `id`
 ```
 {"call": "fans.ChangeFan", "args": ["#0", {"mode": 1, "fixed": 0.4}], "id": 7}
 {"answer":7,"ok":true}                              the change is in a line before this one
-{"answer":7,"ok":false,"error":"no fan #9","errorName":"solwind.Error.Usage"}
+{"answer":7,"ok":false,"error":"no fan #9","errorName":"solwind.Error.Usage","code":""}
+{"answer":8,"ok":false,"error":"NBFC is in read-only mode, ...","errorName":"solwind.Error.Failed","code":"service-read-only"}
 ```
+
+`code` says why a change was refused (`solwind.Error.Failed`), for your program to act on: DBUS.md "Errors".
 
 It never ends by itself: it also waits for a solwindd that isn't running yet, and follows it when it comes back (a
 `daemon.Watch` you sent is kept). It ends when nobody reads its output any more. A number that isn't known is `null`;
@@ -94,8 +97,8 @@ A file that imports a module that isn't there doesn't load. If your config must 
 | `Solwind.connected` | solwindd runs and all of its state is here |
 | `Solwind.fans`, `.sensors`, `.keyboard`, `.daemon` | the objects: `Solwind.fans.Fans[0].current` |
 | `Solwind.history` | the graph, as above |
-| `Solwind.send(object, method, args, back)` | `Solwind.send("fans", "SetBoost", [15])`. Plain JavaScript values, the module knows the D-Bus types. It never waits. `back` (optional) gets `{ ok, value, values, error, errorName }` |
-| `Solwind.refused(method, error)` | a `send` without `back` that was refused |
+| `Solwind.send(object, method, args, back)` | `Solwind.send("fans", "SetBoost", [15])`. Plain JavaScript values, the module knows the D-Bus types. It never waits. `back` (optional) gets `{ ok, value, values, error, errorName, code }` |
+| `Solwind.refused(method, error, code)` | a `send` without `back` that was refused |
 | `Solwind.watch("fans", true)` | see [Say what you show](#say-what-you-show); kept when solwindd restarts |
 
 Every property is there from the start and after solwindd stopped, with an empty value (`[]`, `""`, `0`, `false`, `NaN`)
@@ -114,6 +117,8 @@ is a whole window on the module.
 2. **Check the version:** `ApiVersion` on `/solwind` (missing = 1). The "Versions" table of DBUS.md says what came when.
 3. **Say what you show** (below).
 4. **Read once, then follow** `PropertiesChanged`: it carries the new values. Don't poll.
+5. **A refused call** is `solwind.Error.Failed` with a text to show. If your program must know why, call `LastRefusal`
+   on `/solwind` on the same connection: DBUS.md "Errors" has the codes and a few lines of Python.
 
 [`examples/watch_fans.py`](examples/watch_fans.py) (Python, PyGObject) and [`examples/qt-client/`](examples/qt-client/)
 (C++, QtDBus) do all of this. [`dbus/*.xml`](dbus/) is the introspection XML for code generators. From a shell:

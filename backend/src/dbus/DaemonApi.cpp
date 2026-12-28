@@ -81,6 +81,11 @@ void DaemonApi::Unwatch(const QString &topic)
     m_hints->unwatch(message().service(), topic);
 }
 
+QVariantMap DaemonApi::LastRefusal() const
+{
+    return calledFromDBus() && m_hints ? m_hints->lastRefusal(message().service()) : QVariantMap();
+}
+
 void DaemonApi::SetNotify(const QString &key, bool on)
 {
     if (!calledFromDBus()) return;

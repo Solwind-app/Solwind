@@ -1,5 +1,7 @@
 #include "FansApi.h"
 
+#include "ClientHints.h"
+
 #include "core/FanController.h"
 #include "core/FanState.h"
 #include "core/History.h"
@@ -70,9 +72,9 @@ std::optional<QList<QVariantMap>> pointMaps(const QVariant &v)
 } // namespace
 
 FansApi::FansApi(FanPlugin &fan, const QString &pluginId, const Sensors &sensors, const SampleHistory &history, FanController &control,
-                 FanState &state, const I18n &i18n, Settings &settings, QObject *parent)
+                 FanState &state, const I18n &i18n, Settings &settings, ClientHints &clients, QObject *parent)
     : QObject(parent), m_fan(fan), m_pluginId(pluginId), m_sensors(sensors), m_history(history), m_control(control), m_state(state),
-      m_i18n(i18n), m_settings(settings)
+      m_i18n(i18n), m_settings(settings), m_clients(clients)
 {
 }
 
@@ -104,13 +106,15 @@ bool FansApi::writeRefused()
 bool FansApi::speedsRefused(int mode)
 {
     if (mode == 0 || m_fan.canSetSpeeds()) return false;
-    failed(m_i18n.t(u"This fan driver can only do automatic and max fan"_s));
+    failed(m_i18n.t(u"This fan driver can only do automatic and max fan"_s), QString(DBusUtil::codeUnsupported));
     return true;
 }
 bool FansApi::noService()
 {
     if (svc()) return false;
-    failed(m_i18n.t(u"This fan plugin has no service to control"_s));
+    // (without a fan plugin that is the reason, as WriteBlocked says)
+    failed(m_i18n.t(u"This fan plugin has no service to control"_s),
+           m_pluginId.isEmpty() ? blocked().code : QString(DBusUtil::codeUnsupported));
     return true;
 }
 
@@ -127,7 +131,7 @@ bool FansApi::refusedNow()
 {
     const WriteBlock b = blocked();
     if (b.code.isEmpty()) return false;
-    failed(b.reason);
+    failed(b.reason, b.code);
     return true;
 }
 bool FansApi::readOnly() const { return m_fan.readOnly(); }
@@ -301,14 +305,12 @@ std::optional<FanSt> FansApi::stFromClient(const QVariantMap &m, QString *why, c
 // done
 bool FansApi::changeRefused()
 {
-    if (m_control.quitting()) {
-        if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), m_i18n.t(u"Solwind is quitting"_s));
-        return true;
-    }
-    return false;
+    if (!m_control.quitting()) return false;
+    refusedNow();                             // "quitting" (without a fan plugin: that, as WriteBlocked says)
+    return true;
 }
 void FansApi::usage(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errUsage), msg); }
-void FansApi::failed(const QString &msg) { if (calledFromDBus()) sendErrorReply(QString(DBusUtil::errFailed), msg); }
+void FansApi::failed(const QString &msg, const QString &code) { m_clients.refuse(*this, msg, code); }
 
 // ---------- methods ----------
 
@@ -419,7 +421,8 @@ QString FansApi::ApplyProfile(const QString &name, bool notify)
     const FanState::Result r = m_state.applyByName(name, notify);
     if (r.usage) { usage(r.text); return QString(); }
     if (!r.ok) {
-        if (!refusedNow()) failed(r.text);
+        // (applyByName refuses for what WriteBlocked says too: the fans not read yet, the driver's blockedReason)
+        if (!refusedNow()) failed(r.text, QString(DBusUtil::codeBusy));
         return QString();
     }
     return r.text;
@@ -428,7 +431,7 @@ QString FansApi::ApplyProfile(const QString &name, bool notify)
 void FansApi::SaveProfile(const QString &name)
 {
     if (changeRefused()) return;
-    if (!m_state.restored()) return failed(m_state.notReadYet());
+    if (!m_state.restored()) return failed(m_state.notReadYet(), blocked().code);   // ("starting", or why it can't be read)
     if (const QString why = m_state.saveProfile(name); !why.isEmpty()) usage(why);
 }
 
@@ -443,7 +446,10 @@ void FansApi::SetBoost(qlonglong minutes)
     if (changeRefused() || writeRefused()) return;
     // (at most a year: minutes * 60000 stays far inside a 64-bit time)
     if (minutes > 525600 || minutes < -525600) return usage(u"minutes: -525600..525600"_s);
-    if (!m_control.setBoost(minutes)) failed(m_control.boostBlocked());
+    if (m_control.setBoost(minutes)) return;
+    // (WriteBlocked has nothing against it: only a service action that is still running)
+    const QString code = blocked().code;
+    failed(m_control.boostBlocked(), code.isEmpty() ? QString(DBusUtil::codeBusy) : code);
 }
 
 void FansApi::SetSafety(int celsius)

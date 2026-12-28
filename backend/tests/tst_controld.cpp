@@ -2,6 +2,7 @@
 // a fake notification server in this test process. Restoring saved settings, the D-Bus control methods and their
 // errors, max fan, quitting (D-Bus, SIGTERM) with the fans handed back, notifications.
 // Nothing real is touched.
+#include "LastRefusal.h"
 #include "TestEnv.h"
 #include "dbus/DBusUtil.h"
 #include "dbus/DaemonApi.h"
@@ -311,7 +312,10 @@ private slots:
         r = call(u"SetFan"_s, { 0, st(1, 0.3) });
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
         QCOMPARE(r.errorMessage(), u"NBFC is in read-only mode, fan speeds can't be written"_s);
-        QCOMPARE(call(u"SetBoost"_s, { qlonglong(5) }).errorName(), u"solwind.Error.Failed"_s);
+        QCOMPARE(codeOf(r), u"service-read-only"_s);
+        r = call(u"SetBoost"_s, { qlonglong(5) });
+        QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+        QCOMPARE(codeOf(r), u"service-read-only"_s);
         // Saved
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
@@ -362,6 +366,7 @@ private slots:
             const QDBusMessage e = call(u"ChangeFan"_s, { id, m });
             QCOMPARE(e.errorName(), u"solwind.Error.Usage"_s);
             QCOMPARE(e.errorMessage(), why);
+            QCOMPARE(e.arguments().size(), 1);                  // (the name says it all: no code)
         };
         refused(u"#7"_s, { { u"mode"_s, 0 } }, u"no fan #7"_s);
         refused(u"#0"_s, { { u"fixed"_s, 1.5 } }, u"fixed must be a number from 0 to 1"_s);
@@ -371,7 +376,9 @@ private slots:
         w->state(true, true, u"TestA"_s, 50, { { u"CPU Fan"_s }, { u"GPU Fan"_s } });
         QTRY_VERIFY_WITH_TIMEOUT(prop(u"ReadOnly"_s).toBool(), 6000);
         QCOMPARE(call(u"ChangeFan"_s, { u"#0"_s, QVariantMap{ { u"mode"_s, 0 } } }).errorName(), u"solwind.Error.Failed"_s);
-        QCOMPARE(call(u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 0 } } }).errorName(), u"solwind.Error.Failed"_s);
+        r = call(u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 0 } } });
+        QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+        QCOMPARE(codeOf(r), u"service-read-only"_s);
         QTRY_COMPARE(fan(0).value(u"state"_s).toString(), u"auto"_s);   // (Solwind doesn't drive it now)
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
@@ -451,9 +458,12 @@ private slots:
         QDBusMessage r = call(u"SetFan"_s, { 1, st(1, 0.3) });
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
         QCOMPARE(r.errorMessage(), u"Solwind is quitting"_s);
-        QCOMPARE(call(u"SetBoost"_s, { qlonglong(-1) }).errorMessage(), u"Solwind is quitting"_s);
-        QCOMPARE(call(u"ApplyProfile"_s, { u"quiet"_s, false }).errorMessage(), u"Solwind is quitting"_s);
-        QCOMPARE(kcall(u"SetColor"_s, { u"#00ff00"_s }).errorMessage(), u"Solwind is quitting"_s);   // the keyboard too
+        QCOMPARE(codeOf(r), u"quitting"_s);
+        QCOMPARE(codeOf(call(u"SetBoost"_s, { qlonglong(-1) })), u"quitting"_s);
+        QCOMPARE(codeOf(call(u"ApplyProfile"_s, { u"quiet"_s, false })), u"quitting"_s);
+        r = kcall(u"SetColor"_s, { u"#00ff00"_s });                                 // the keyboard too
+        QCOMPARE(r.errorMessage(), u"Solwind is quitting"_s);
+        QCOMPARE(codeOf(r), u"quitting"_s);
         expectExit(*p, 0);
         QVERIFY2(fanIs(0, true) && fanIs(1, true), fanState().constData());
     }
@@ -537,6 +547,7 @@ private slots:
         r = kcall(u"SetSource"_s, { u"theme"_s });
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
         QVERIFY2(r.errorMessage().contains(u"solwind kbd theme"_s), qPrintable(r.errorMessage()));
+        QCOMPARE(codeOf(r), u"no-colors"_s);
         QCOMPARE(kprop(u"Source"_s).toString(), u"single"_s);
         for (const QStringList &bad : { QStringList(), QStringList{ u"red"_s }, QStringList{ u"#ff0000"_s, u"#ff00"_s } })
             QCOMPARE(kcall(u"SetThemeColors"_s, { bad }).errorName(), u"solwind.Error.Usage"_s);
@@ -571,6 +582,10 @@ private slots:
         QCOMPARE(kcall(u"SetEffect"_s, { u"breathing"_s }).arguments().value(0).toString(), u"Effect: breathing"_s);
         QTRY_VERIFY(kprop(u"EffectActive"_s).toBool());
         QTRY_VERIFY(content(d + u"/multi_intensity"_s) != u"0 255 0"_s);   // frames
+        QCOMPARE(kcall(u"SetEffect"_s, { u"cycle"_s }).type(), QDBusMessage::ReplyMessage);
+        r = kcall(u"SetSource"_s, { u"single"_s });             // a cycle can't run on one colour
+        QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+        QCOMPARE(codeOf(r), u"no-colors"_s);
         QCOMPARE(kcall(u"SetColors"_s, { QStringList{ u"#12345"_s } }).errorName(), u"solwind.Error.Usage"_s);
         QVERIFY(kcall(u"StatusText"_s).arguments().value(0).toString().startsWith(u"Keyboard light: hp::kbd_backlight (RGB, single zone)"_s));
         // The UI's controls: no rounding to percent / 8 bits (Keyboard.qml's own setters)
@@ -619,6 +634,7 @@ private slots:
             const QDBusMessage r = kcall(method, args);
             QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
             QCOMPARE(r.errorMessage(), why);
+            QCOMPARE(codeOf(r), u"no-permission"_s);
         }
         QCOMPARE(kblocked(), (QVariantMap{ { u"code"_s, u"no-permission"_s }, { u"reason"_s, why },
                                            { u"command"_s, u"solwind kbd allow"_s }, { u"action"_s, u"GrantPermission"_s } }));
@@ -640,8 +656,21 @@ private slots:
             *err = QString::fromUtf8(c.readAllStandardError());
             return c.exitCode();
         };
-        QString out, err;
+        // While the password dialog is open (nothing is run: noexec)
         w->write(u"pkexec-noexec"_s, "126");
+        w->write(u"pkexec-wait"_s, "");
+        QCOMPARE(kcall(u"GrantPermission"_s).type(), QDBusMessage::ReplyMessage);
+        for (const QString &method : { u"GrantPermission"_s, u"RevokePermission"_s }) {
+            const QDBusMessage r = kcall(method);
+            QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+            QCOMPARE(codeOf(r), u"busy"_s);
+        }
+        QCOMPARE(codeOf(kcall(u"SetColor"_s, { u"#00ff00"_s })), u"busy"_s);   // (as WriteBlocked says)
+        QCOMPARE(kblocked().value(u"code"_s).toString(), u"busy"_s);
+        QVERIFY(QFile::remove(w->cct() + u"/pkexec-wait"_s));
+        QTRY_VERIFY(!kprop(u"PermBusy"_s).toBool());
+
+        QString out, err;
         QCOMPARE(allow(&out, &err), 1);
         QVERIFY2(out.contains(u"/etc/udev/rules.d/90-solwind.rules"_s) && out.contains(u"solwind kbd deny"_s), qPrintable(out));
         QVERIFY2(err.contains(u"Cancelled."_s), qPrintable(err));
@@ -661,6 +690,7 @@ private slots:
         const QDBusMessage r = kcall(u"GrantPermission"_s);
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
         QCOMPARE(r.errorMessage(), u"Permission can only be given from an installed Solwind. From a source folder: sudo make udev"_s);
+        QCOMPARE(codeOf(r), u"unsupported"_s);
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
     }
@@ -674,15 +704,79 @@ private slots:
         QVERIFY(kblocked().value(u"reason"_s).toString().startsWith(u"OpenRGB's server doesn't answer"_s));   // (its plugin is loaded too)
         for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{ { u"SetColorF"_s, { 0.0, 1.0, 0.0 } },
                  { u"SetBrightnessRaw"_s, { 50.0 } } })
-            QCOMPARE(kcall(method, args).errorMessage(), u"No keyboard light found"_s);
+        {
+            const QDBusMessage r = kcall(method, args);
+            QCOMPARE(r.errorMessage(), u"No keyboard light found"_s);
+            QCOMPARE(codeOf(r), u"no-light"_s);
+        }
         for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{ { u"SetSpeedF"_s, { 0.5 } },
                  { u"SetRangeF"_s, { 0.1, 0.9 } }, { u"SetColors"_s, { QStringList{ u"#112233"_s } } } })
-            QCOMPARE(kcall(method, args).errorMessage(), u"Effects are not available for this keyboard"_s);
-        QVERIFY(kcall(u"GrantPermission"_s).errorMessage().startsWith(u"OpenRGB's server doesn't answer"_s));   // (no password asked for nothing)
+        {
+            const QDBusMessage r = kcall(method, args);
+            QCOMPARE(r.errorMessage(), u"Effects are not available for this keyboard"_s);
+            QCOMPARE(codeOf(r), u"no-light"_s);
+        }
+        const QDBusMessage r = kcall(u"GrantPermission"_s);    // (no password asked for nothing)
+        QVERIFY(r.errorMessage().startsWith(u"OpenRGB's server doesn't answer"_s));
+        QCOMPARE(codeOf(r), u"no-light"_s);
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+    }
+    // What a light can't do is not the same as what it can't do now
+    void keyboardWithoutColours()
+    {
+        const QString d = w->sysRoot() + u"/sys/class/leds/msiacpi::kbd_backlight"_s;
+        FakeWorld::writeAt(d + u"/brightness"_s, "1\n");
+        FakeWorld::writeAt(d + u"/max_brightness"_s, "3\n");
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        QCOMPARE(kprop(u"Backend"_s).toString(), u"led-mono"_s);
+        for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{ { u"SetColor"_s, { u"#00ff00"_s } },
+                 { u"SetColorF"_s, { 0.0, 1.0, 0.0 } }, { u"SetEffect"_s, { u"breathing"_s } }, { u"SetSpeed"_s, { 50 } } }) {
+            const QDBusMessage r = kcall(method, args);
+            QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+            QCOMPARE(codeOf(r), u"unsupported"_s);
+        }
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+    }
+    // NBFC's service is being stopped: the fans are handed back first, and held until that is over
+    void maxFanWhileAServiceActionRuns()
+    {
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(prop(u"Restored"_s).toBool(), 8000);
+        w->write(u"pkexec-wait"_s, "");
+        QCOMPARE(call(u"StopService"_s).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY(prop(u"Holding"_s).toBool());
+        const QDBusMessage r = call(u"SetBoost"_s, { qlonglong(5) });
+        QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+        QCOMPARE(codeOf(r), u"busy"_s);
+        QVERIFY(QFile::remove(w->cct() + u"/pkexec-wait"_s));
+        QTRY_VERIFY_WITH_TIMEOUT(!prop(u"Holding"_s).toBool(), 8000);
         QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
         expectExit(*p, 0);
     }
     // The driver answers but its fans weren't read yet: "can it be changed" says so too, as a change is refused with it
+    // A refusal's code is the one WriteBlocked has at that moment
+    void stoppedServiceRefusal()
+    {
+        w->state(false, false, u"TestA"_s, 50, { { u"CPU Fan"_s }, { u"GPU Fan"_s } });
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        const auto blocked = [&] { return qdbus_cast<QVariantMap>(prop(u"WriteBlocked"_s).value<QDBusArgument>()); };
+        QTRY_COMPARE_WITH_TIMEOUT(blocked().value(u"code"_s).toString(), u"service-stopped"_s, 8000);
+        for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{
+                 { u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 1 } } } }, { u"SetBoost"_s, { qlonglong(5) } },
+                 { u"SaveProfile"_s, { u"Mine"_s } }, { u"SetGlobalOn"_s, { true } } }) {
+            const QDBusMessage r = call(method, args);
+            QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+            QCOMPARE(codeOf(r), u"service-stopped"_s);
+        }
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+    }
     void notReadYet()
     {
         w->state(true, false, u"TestA"_s, 50, {});
@@ -692,7 +786,10 @@ private slots:
         QCOMPARE(prop(u"Restored"_s).toBool(), false);
         const auto blocked = [&] { return qdbus_cast<QVariantMap>(prop(u"WriteBlocked"_s).value<QDBusArgument>()); };
         QCOMPARE(blocked().value(u"code"_s).toString(), u"starting"_s);
-        QCOMPARE(blocked().value(u"reason"_s).toString(), call(u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 1 } } }).errorMessage());
+        const QDBusMessage r = call(u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 1 } } });
+        QCOMPARE(blocked().value(u"reason"_s).toString(), r.errorMessage());
+        QCOMPARE(codeOf(r), u"starting"_s);
+        QCOMPARE(codeOf(call(u"SaveProfile"_s, { u"Mine"_s })), u"starting"_s);
         w->state(true, false, u"TestA"_s, 50, { { u"CPU Fan"_s }, { u"GPU Fan"_s } });
         QTRY_COMPARE_WITH_TIMEOUT(blocked().value(u"code"_s).toString(), QString(), 8000);
         QCOMPARE(prop(u"Restored"_s).toBool(), true);

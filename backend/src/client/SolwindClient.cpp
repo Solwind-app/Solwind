@@ -15,6 +15,7 @@ using namespace Qt::StringLiterals;
 namespace {
 const QString propsIface = u"org.freedesktop.DBus.Properties"_s;
 const QString errUsage = u"solwind.Error.Usage"_s;
+const QString errFailed = u"solwind.Error.Failed"_s;
 
 bool nobodyThere(const QString &errorName)
 {
@@ -193,6 +194,22 @@ SolwindClient::Answer SolwindClient::answer(const QDBusMessage &r)
     return a;
 }
 
+QDBusMessage SolwindClient::refusalQuery()
+{
+    QDBusMessage m = QDBusMessage::createMethodCall(solwindapi::service, u"/solwind"_s, u"solwind.Daemon"_s, u"LastRefusal"_s);
+    m.setAutoStartService(false);
+    return m;
+}
+
+// (a solwindd before API 5 doesn't know the method: no code)
+SolwindClient::Answer SolwindClient::withCode(Answer a, const QDBusMessage &refusal)
+{
+    if (refusal.type() != QDBusMessage::ReplyMessage) return a;
+    const QVariantMap why = dbusvalue::plain(refusal.arguments().value(0)).toMap();
+    if (why.value(u"reason"_s).toString() == a.error) a.code = why.value(u"code"_s).toString();
+    return a;
+}
+
 QDBusMessage SolwindClient::message(const QString &object, const QString &method, const QStringList &types, const QVariantList &args,
                                     Answer *why) const
 {
@@ -235,9 +252,19 @@ void SolwindClient::post(const QDBusMessage &msg, const Answer &why, Back back)
     QDBusMessage m = msg;
     m.setAutoStartService(false);
     auto *w = new QDBusPendingCallWatcher(m_bus.asyncCall(m, 30000), this);   // (Recommend can take a while)
-    connect(w, &QDBusPendingCallWatcher::finished, this, [w, back = std::move(back)] {
+    // Why it was refused is asked right behind it, before it is known whether it will be: solwindd answers in order, so
+    // that is about this call, and the answers still come in the order of the calls
+    auto *asked = back ? new QDBusPendingCallWatcher(m_bus.asyncCall(refusalQuery(), 30000), this) : nullptr;
+    connect(w, &QDBusPendingCallWatcher::finished, this, [w, asked, back = std::move(back)] {
         w->deleteLater();
-        if (back) back(answer(w->reply()));
+        if (!back) return;
+        const Answer a = answer(w->reply());
+        const auto finish = [asked, back, a] {
+            asked->deleteLater();
+            back(a.errorName == errFailed ? withCode(a, asked->reply()) : a);
+        };
+        if (a.errorName != errFailed || asked->isFinished()) finish();
+        else connect(asked, &QDBusPendingCallWatcher::finished, asked, finish);
     });
 }
 
@@ -277,5 +304,6 @@ SolwindClient::Answer SolwindClient::call(const QString &object, const QString &
     QDBusMessage m = message(object, method, dbusvalue::split(signature), args, &why);
     if (!why.error.isEmpty()) return why;
     m.setAutoStartService(false);
-    return answer(m_bus.call(m, QDBus::Block, 3000));
+    const Answer a = answer(m_bus.call(m, QDBus::Block, 3000));
+    return a.errorName == errFailed ? withCode(a, m_bus.call(refusalQuery(), QDBus::Block, 3000)) : a;
 }
