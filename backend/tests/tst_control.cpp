@@ -10,6 +10,7 @@
 #include <QTest>
 
 #include <cmath>
+#include <ctime>
 #include <limits>
 
 using namespace Qt::StringLiterals;
@@ -50,7 +51,7 @@ struct Rig {
     double gpu = NaN;
     explicit Rig(int fans = 2) : p(fans)
     {
-        c.now = [this] { return t; };
+        c.awake = c.withSleep = c.now = [this] { return t; };
         c.gpuTemp = [this] { return gpu; };
     }
     // One status read as the daemon handles it: read, then max fan's end, then the loop
@@ -804,6 +805,162 @@ private slots:
         r.temp(NaN); r.t += 1000; r.round();                  // the 15 s start again
         QCOMPARE(r.p.log.last(), u"spd 0 30"_s);
     }
+    // A temperature no running CPU has is no temperature: one such read moves nothing (not a curve down to its lowest
+    // speed at 0 °C, not the safety limit at 200), 15 s of it is full speed
+    void implausibleTemperature_data()
+    {
+        QTest::addColumn<double>("celsius");
+        QTest::newRow("0") << 0.0;
+        QTest::newRow("below 0") << -273.2;
+        QTest::newRow("just above 125") << 125.1;
+        QTest::newRow("far above") << 65535.0;
+    }
+    void implausibleTemperature()
+    {
+        QFETCH(double, celsius);
+        for (const FanSt &st : { fixedSt(0.5), curveSt({ { 40, 20 }, { 80, 100 } }) }) {
+            Rig r(1);
+            r.p.autoFinish = true;
+            r.temp(70);
+            r.c.applyTarget(0, st);
+            r.round();
+            const QStringList before = r.p.log;
+            r.temp(celsius);
+            r.t += 2000; r.round();
+            QCOMPARE(r.p.log, before);
+            QVERIFY(!r.c.hot(0));
+            r.temp(70);
+            r.t += 2000; r.round();
+            QCOMPARE(r.p.log, before);
+            r.temp(celsius);
+            r.t += 2000; r.round();
+            r.t += 14000; r.round();
+            QCOMPARE(r.p.log, before);
+            r.t += 1000; r.round();
+            QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+        }
+    }
+    // The kernel's own CPU temperature stands in for a plugin's impossible one, and is held to the same rule
+    void implausibleTemperatureElsewhere()
+    {
+        Rig r(1);
+        r.p.autoFinish = true;
+        double kernel = 60;
+        r.c.cpuTemp = [&] { return kernel; };
+        r.temp(0);
+        QCOMPARE(r.c.cpuNow(), 60.0);
+        r.c.applyTarget(0, curveSt({ { 40, 20 }, { 80, 100 } }));
+        QCOMPARE(r.p.log.last(), u"spd 0 60"_s);
+        kernel = 0;
+        QVERIFY(std::isnan(r.c.cpuNow()));
+        QCOMPARE(r.c.follows(0), u"none"_s);
+        r.temp(125);                                           // the hottest that counts
+        r.round();
+        QVERIFY(r.c.hot(0));
+        QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+    }
+    // The CPU's temperature gone while the GPU's is read (cool): that says nothing about the CPU. A fan held at 100 % by
+    // the safety limit stays there, any other one keeps its speed for 15 s and then runs at full speed, whatever its
+    // setting follows
+    void cpuTemperatureGoneWhileTheGpuIsRead_data()
+    {
+        QTest::addColumn<int>("which");
+        QTest::newRow("fixed") << 0;
+        QTest::newRow("curve on the CPU") << 1;
+        QTest::newRow("curve on the GPU") << 2;
+        QTest::newRow("curve on both") << 3;
+    }
+    void cpuTemperatureGoneWhileTheGpuIsRead()
+    {
+        QFETCH(int, which);
+        using D = FanController::Doing;
+        const QList<CurvePoint> pts{ { 40, 20 }, { 80, 100 } };
+        const FanSt st = which == 0 ? fixedSt(0.3) : curveSt(pts, true, 3, which == 1 ? u"cpu"_s : which == 2 ? u"gpu"_s : u"max"_s);
+        Rig r(1);
+        r.p.autoFinish = true;
+        r.temp(70);
+        r.gpu = 45;
+        r.c.applyTarget(0, st);
+        r.round();
+        const QStringList before = r.p.log;
+        const D own = which == 0 ? D::Fixed : D::Curve;
+        r.temp(NaN);                                           // one read without it, and back: nothing moves
+        r.t += 2000; r.round();
+        QCOMPARE(r.p.log, before);
+        r.temp(70);
+        r.t += 2000; r.round();
+        QCOMPARE(r.p.log, before);
+        r.temp(NaN);
+        r.t += 2000; r.round();
+        r.t += 14999; r.round();
+        QCOMPARE(r.p.log, before);
+        QCOMPARE(r.c.doing(0), own);
+        r.t += 1; r.round();
+        QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+        QCOMPARE(r.c.doing(0), D::Safety);
+        r.t += 60000; r.round();
+        QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+        r.temp(70);
+        r.t += 2000; r.round();
+        QCOMPARE(r.c.doing(0), own);
+        QVERIFY(r.p.log.last() != u"spd 0 100"_s);
+        // Held by the safety limit, then the CPU's temperature goes: held until it is read again and is cool
+        r.temp(95);
+        r.t += 2000; r.round();
+        QVERIFY(r.c.hot(0));
+        QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+        r.temp(NaN);
+        for (int n = 0; n < 12; ++n) {
+            r.t += 2000; r.round();
+            QVERIFY(r.c.hot(0));
+            QCOMPARE(r.c.doing(0), D::Safety);
+            QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+        }
+        r.temp(70);
+        r.t += 2000; r.round();
+        QVERIFY(!r.c.hot(0));
+        QVERIFY(r.p.log.last() != u"spd 0 100"_s);
+    }
+    // ... and the GPU's heat still speeds up a fan that follows both, and still sets off the safety limit
+    void gpuStillCountsWithoutTheCpu()
+    {
+        Rig r(1);
+        r.p.autoFinish = true;
+        r.temp(50);
+        r.gpu = 45;
+        r.c.applyTarget(0, curveSt({ { 40, 20 }, { 80, 100 } }, true, 3, u"max"_s));
+        QCOMPARE(r.p.log.last(), u"spd 0 40"_s);
+        r.temp(NaN);
+        r.gpu = 70;
+        r.t += 2000; r.round();
+        QCOMPARE(r.p.log.last(), u"spd 0 80"_s);
+        r.gpu = 91;
+        r.t += 2000; r.round();
+        QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+        QVERIFY(r.c.hot(0));
+    }
+    // The same while the fan ids can't be used: a fan the hand-back didn't take is held at 100 % after 15 s without the
+    // CPU's temperature, and a held one isn't let go by a cool GPU
+    void cpuTemperatureGoneWithoutUsableIds()
+    {
+        Rig r(2);
+        r.p.autoFinish = true;
+        r.gpu = 45;
+        r.p.fanList[0].id = u"json:a"_s;
+        r.p.fanList[1].id = u"json:b"_s;
+        r.temp(50);
+        r.c.applyTarget(0, fixedSt(0.3));
+        r.round();
+        r.p.ignoreAuto = true;
+        r.p.fanList[1].id = u"json:a"_s;
+        r.temp(NaN);
+        for (int n = 0; n < 10; ++n) { r.t += 2000; r.round(); }
+        QCOMPARE(r.p.fanList[0].target, 100.0);
+        QCOMPARE(r.c.doing(0), FanController::Doing::Safety);
+        for (int n = 0; n < 5; ++n) { r.t += 2000; r.round(); }
+        QCOMPARE(r.p.fanList[0].target, 100.0);
+        QCOMPARE(r.c.doing(0), FanController::Doing::Safety);
+    }
     void safetyWatchesTheGpuEvenForCpuCurves()
     {
         Rig r(1);
@@ -981,6 +1138,71 @@ private slots:
         QVERIFY(!r.c.boosting());
         QCOMPARE(ended.count(), 1);
         QVERIFY(r.p.log.contains(u"auto 0"_s) && r.p.log.contains(u"auto 1"_s));
+    }
+
+    // Max fan's end in real time: a sleep counts, the wall clock being set doesn't; clients see the end as a time of day,
+    // which moves with a clock that was set
+    void boostEndSleepAndClockChange()
+    {
+        Rig r;
+        r.p.autoFinish = true;
+        qint64 awake = 5000, withSleep = 9000, wall = 1'800'000'000'000;
+        r.c.awake = [&] { return awake; };
+        r.c.withSleep = [&] { return withSleep; };
+        r.c.now = [&] { return wall; };
+        const auto pass = [&](qint64 ms) { awake += ms; withSleep += ms; wall += ms; };
+        QVERIFY(r.c.setBoost(15));
+        const qint64 end = wall + 15 * 60000;
+        QCOMPARE(r.c.boostUntil(), end);
+        pass(60000);
+        QSignalSpy changed(&r.c, &FanController::changed);
+        r.round();
+        QCOMPARE(r.c.boostUntil(), end);
+        QCOMPARE(changed.count(), 0);                          // (clients aren't told the same end again)
+        wall += 86400000;                                      // set a day ahead: max fan goes on
+        r.round();
+        QVERIFY(r.c.boosting());
+        QCOMPARE(r.c.boostUntil(), end + 86400000);
+        QCOMPARE(changed.count(), 1);
+        wall -= 2 * 86400000LL;                                // and back
+        r.round();
+        QCOMPARE(r.c.boostUntil(), end - 86400000);
+        withSleep += 13 * 60000;                               // asleep for 13 minutes
+        wall += 13 * 60000;
+        r.round();
+        QVERIFY(r.c.boosting());
+        pass(60000);
+        r.round();
+        QVERIFY(!r.c.boosting());
+    }
+    // A sleep doesn't use up the 15 s without a temperature: right after waking up a sensor may not answer yet
+    void noTemperatureAcrossASleep()
+    {
+        Rig r(1);
+        r.p.autoFinish = true;
+        r.temp(NaN);
+        r.c.applyTarget(0, fixedSt(0.3));
+        qint64 slept = 0;
+        r.c.withSleep = r.c.now = [&] { return r.t + slept; };
+        slept = 3600000;
+        r.t += 5000; r.round();
+        QCOMPARE(r.p.log.last(), u"spd 0 30"_s);
+        r.t += 10000; r.round();                               // awake for 15 s
+        QCOMPARE(r.p.log.last(), u"spd 0 100"_s);
+    }
+    // Without a test's clock: the loop's rules by CLOCK_MONOTONIC, never by the wall clock
+    void loopClockIsNotTheWallClock()
+    {
+        FakePlugin p(1);
+        I18n i18n;
+        FanController c(p, i18n);
+        p.autoFinish = true;
+        p.driverTemp = p.fanList[0].temp = NaN;
+        timespec ts{};
+        ::clock_gettime(CLOCK_MONOTONIC, &ts);
+        const qint64 up = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        const qint64 got = c.awake();
+        QVERIFY2(got >= up && got - up < 5000, qPrintable(QString::number(got - up)));
     }
 
     // ---------- another config ----------

@@ -1,0 +1,44 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A pull request is somebody else's text: all it gets is this public repository, to read. No secrets are set here.
+permissions:
+  contents: read
+
+jobs:
+  solwind:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+      LANG: C.UTF-8
+    steps:
+      - run: pacman -Syu --noconfirm --needed cmake dbus git ninja openssh python qt6-base qt6-declarative systemd
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tests of the plugin files, and of solwindd with them, need the plugins. A change that goes with a new
+      # plugin: Solwind-plugins' branch of the same name, if it has one, else its main. (The name comes from outside:
+      # in a variable, never in the script.)
+      - env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          url=https://github.com/Solwind-app/Solwind-plugins.git
+          git ls-remote --exit-code --heads "$url" "refs/heads/$BRANCH" >/dev/null || BRANCH=main
+          echo "Solwind-plugins: $BRANCH"
+          git clone -q --depth 1 --branch "$BRANCH" "$url" Solwind-plugins
+      # make and the installation test refuse root
+      - run: |
+          useradd -m ci
+          chown -R ci:ci .
+      - name: Build
+        run: su ci -c 'cmake -S backend -B ~/build -G Ninja -DSOLWIND_PLUGINS_DIR="$PWD/Solwind-plugins" && cmake --build ~/build'
+      # (no SOLWIND_RUNTIME_DIR: it would take the place of the folder a test gives its solwindd)
+      - name: Tests
+        run: su ci -c 'XDG_CONFIG_HOME=$(mktemp -d) XDG_DATA_HOME=$(mktemp -d) ctest --test-dir ~/build -j4 --no-tests=error --output-on-failure'
+      - name: Installation test
+        run: su ci -c 'backend/tests/install-test.sh'

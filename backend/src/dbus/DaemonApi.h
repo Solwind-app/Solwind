@@ -39,7 +39,7 @@ class DaemonApi : public QObject, protected QDBusContext
 public:
     static constexpr const char *serviceName = "solwind.Daemon";
     static constexpr const char *objectPath = "/solwind";
-    static constexpr uint currentApiVersion = 4;          // docs/DBUS.md "Versions"
+    static constexpr uint currentApiVersion = 5;          // docs/DBUS.md "Versions"
 
     DaemonApi(const Paths &paths, Settings &settings, const I18n &i18n, bool settingsLoaded,
               ClientHints *hints = nullptr, QObject *parent = nullptr);
@@ -66,6 +66,9 @@ public slots:
     // as often as that needs; a client that goes away is forgotten by itself.
     Q_SCRIPTABLE void Watch(const QString &topic);
     Q_SCRIPTABLE void Unwatch(const QString &topic);
+    // (API 5) Why the caller's own last solwind.Error.Failed was sent: { code, reason (the error's text) }, {} if it got
+    // none (docs/DBUS.md, "Errors")
+    Q_SCRIPTABLE QVariantMap LastRefusal() const;
     // Notifications (settings notify.<key>): "enabled" (all of them) or "profile" (a profile changed from a terminal)
     Q_SCRIPTABLE void SetNotify(const QString &key, bool on);
     // The UI language: "tr", "en", or "" (follow the system); notifications and messages use it

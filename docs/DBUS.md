@@ -21,6 +21,47 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 | `solwind.Error.Failed` | Refused now (no fan plugin, NBFC not running or read-only, no keyboard light, no permission, quitting, ...) | 1 |
 | `org.freedesktop.DBus.Error.InvalidArgs` | `Watch` / `Unwatch` with an unknown topic | 2 |
 
+An error carries its name and one text, ready to show. **Don't take the text apart to learn why** - ask:
+
+### `LastRefusal` (API 5)
+
+`LastRefusal` on `/solwind` (`solwind.Daemon`) → `a{sv}`: why the last `solwind.Error.Failed` **your connection** got was sent.
+
+| key | |
+|---|---|
+| `code` | a word a program can act on (below) |
+| `reason` | the error's text, exactly |
+
+- `{}` if your connection was never refused. You never see another client's.
+- It is one record, the newest; a call that is taken and `solwind.Error.Usage` don't change it. If you sent another call before asking, it may be about that one: compare `reason` with the error's text. Or send `LastRefusal` right behind each call - solwindd answers in order - as Solwind's own client library does.
+- It belongs to the connection and goes with it. A command-line call (`busctl call`, `gdbus call`) is a connection of its own each time, so it can't ask about the one before: from a shell, read `WriteBlocked`, or use `solwind watch`, whose answers have the `code`.
+- A solwindd before API 5 doesn't know the method (`org.freedesktop.DBus.Error.UnknownMethod`).
+
+(It is a method, and not a second argument of the error, because some libraries lose the text of an error that has more than one: GLib 2.90 then only says `Error return with body of type “(ss)”`.)
+
+```python
+# PyGObject. bus: the connection the call is made on (Gio.bus_get_sync(Gio.BusType.SESSION))
+def call(path, iface, method, args=None):
+    return bus.call_sync("solwind.Daemon", path, iface, method, args, None, Gio.DBusCallFlags.NO_AUTO_START, 5000, None)
+
+try:
+    call("/solwind/Fans", "solwind.Fans", "SetBoost", GLib.Variant("(x)", (15,)))
+except GLib.Error as e:
+    if Gio.DBusError.get_remote_error(e) != "solwind.Error.Failed": raise
+    why = call("/solwind", "solwind.Daemon", "LastRefusal").unpack()[0]
+    print(why["code"], "-", why["reason"])  # e.g. service-stopped - The NBFC service is not running
+```
+
+The codes are those of `WriteBlocked` wherever that says why (the two tables below: [the fans'](#why-it-cant-write), [the light's](#why-the-light-cant-be-changed); the same word means the same thing), and three for refusals it has no state for:
+
+| code | refused because |
+|---|---|
+| `unsupported` | it can't be done here at all: a speed on a driver that only does automatic and max fan; a service method without a service; a color on a light without colors, a brightness on a light without one, an effect where effects aren't available; `GrantPermission` from a source folder |
+| `no-colors` | `SetSource` `theme` before any theme colors were given, or `single` while the effect is `cycle` |
+| `busy` | something is still being done, try again in a moment: `SetBoost` while a service action runs; the keyboard's permission is being given or taken back (the light's `WriteBlocked` says `busy` too) |
+
+A code of the fans' table can come from any method of `solwind.Fans` that is refused, one of the light's from `solwind.Keyboard`; `SaveProfile` says `starting` (or why the fans can't be read) before they were read. New codes may come: treat one you don't know as "not now".
+
 ## `/solwind` — `solwind.Daemon`
 
 | Property | Type | |
@@ -43,6 +84,7 @@ Signatures below are D-Bus types: `s` string, `b` boolean, `i` int32, `x` int64,
 | `SetLanguage` | s | `tr`, `en`, or `""` |
 | `SetUi` | s key, b on | key: `tray` |
 | `Quit` | | Quits cleanly: fans back to automatic control, the keyboard light on its static color. The answer comes first. |
+| `LastRefusal` | → a{sv} | (API 5) Why your last `solwind.Error.Failed` was sent: `code`, `reason`; `{}` if none (see [LastRefusal](#lastrefusal-api-5)) |
 | `ProbePlugins` | → aa{sv} drafts, as notes | (API 2) What `solwind plugin probe` finds: a JSON plugin draft for every fan driver with speed files and for the keyboard light, each `id`, `kind` (`fan` / `keyboard`), `dir` (the hwmon or LED folder), `json` (the file's text, valid), `read` (what it read, in the user's language), `verify` (what the user must check before trusting it). `notes`: drivers it couldn't describe and why. Only reads; can take a moment (allow 10 s) |
 
 ## `/solwind/Fans` — `solwind.Fans`
@@ -102,7 +144,9 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `Sampled` | a{sv} | A new graph sample (`t`, `cpu`, `gpu`, `fan`) after every read of the fans |
 | `HandedBack` | i fan, s reason | (API 2) The firmware took fans back on purpose (the fan plugin said so, e.g. after a power profile change). Their setting is Auto now and saved, so Solwind doesn't fight the firmware; `fan` -1 = all of them. A notification says it too. |
 
-**Why it can't write** (`WriteBlocked.code`), in the order they are checked:
+#### Why it can't write
+
+`WriteBlocked.code` (and [`LastRefusal`](#lastrefusal-api-5)), in the order they are checked:
 
 | code | | `command` / `action` |
 |---|---|---|
@@ -145,7 +189,7 @@ don't take them apart. `FanSettings` has no `id`: once `Restored`, its entries a
 | `linked` | on Auto, but it runs at the speed Solwind asks of the other fans (one mode for every fan) |
 | `fixed`, `curve` | it runs by its setting |
 | `boost` | max fan: 100 %, whatever its setting |
-| `safety` | 100 %, whatever its setting: at the safety limit (`SafetyHeld` has it then), or no temperature could be read for 15 s |
+| `safety` | 100 %, whatever its setting: at the safety limit (`SafetyHeld` has it then), or no CPU temperature could be read for 15 s |
 
 A setting changed while `boost` or `safety` holds the fan is taken and used afterwards. A new word may come: treat one you don't know as `auto`. `setting` is the setting it runs by (below; the Global one while
 `GlobalOn`, else its own), `{}` until `Restored`, after that always with all of its fields, whatever the mode. `followsTemp` is the temperature its curve looks at, in °C, `NaN`
@@ -205,7 +249,9 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 | `Refresh` | | Look for the light again |
 | `StatusText`, `InfoText`, `DetectionText` | → s | `solwind kbd`, `solwind kbd info`, the detection's raw lines |
 
-**Why the light can't be changed** (`WriteBlocked.code`, API 3), in the order they are checked:
+#### Why the light can't be changed
+
+`WriteBlocked.code` (API 3) and [`LastRefusal`](#lastrefusal-api-5), in the order they are checked:
 
 | code | | `command` / `action` |
 |---|---|---|
@@ -239,3 +285,4 @@ Dragging a colour wheel or a slider needs no throttling: solwindd writes the lig
 | 2 | 1.1.0 | `ApiVersion`; `apiVersion` and `fanPollMs` in `Status`; `format` and `testing` in `Plugins`; `Fans.Trust`, and changes refused while the fan plugin only reads (they were taken and did nothing before); the `HandedBack` signal; `Fans.WriteBlocked`; `Daemon.ProbePlugins`; `id`, `follows` and `linked` in `Fans`, and `SetFanById`; `SetSafety` takes 70–95 °C (was 70–100: a saved higher limit reads as 95). The observe mode (`solwindd --observe`, for running next to Solwind 0.5's window) is gone: `Mode` is always `control`, `solwind.Error.Observe` is never sent, `RuleOld` (Ccenter's rule) is always false. |
 | 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Fans.WriteBlocked` `starting`; `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when the light can't show them or there is none (they were taken, and saved, before) |
 | 4 | 1.3.0 | `Keyboard.SetThemeColors`. solwindd doesn't read Caelestia's scheme file any more: `ThemeColors` is empty and `SetSource` `theme` is refused until somebody gives colors (before, they were Caelestia's, or its default ones on every other desktop). `Fans.WriteBlocked` `unsafe-board`; `openrgb-down` in `Keyboard.Notes`. Plugins are JSON files only (`format`) |
+| 5 | unreleased | `Daemon.LastRefusal`: why a `solwind.Error.Failed` was sent, as a code. The errors themselves are as before |

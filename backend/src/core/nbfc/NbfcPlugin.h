@@ -84,7 +84,7 @@ public:
     // Set while quitting (a lost service isn't reported then)
     void setQuitting(bool on) override { m_quitting = on; }
 
-    std::function<qint64()> now;                          // the clock (tests)
+    std::function<qint64()> now;                          // Clock::awakeMs (tests set it)
 
 private:
     void set(const QString &key, const QStringList &args, const Done &done);

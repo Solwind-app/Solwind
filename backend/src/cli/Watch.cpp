@@ -95,6 +95,7 @@ private:
             else {
                 r.insert(u"error"_s, a.error);
                 r.insert(u"errorName"_s, a.errorName);
+                r.insert(u"code"_s, a.code);
             }
             write(r);
         };

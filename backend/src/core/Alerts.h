@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <limits>
+#include <optional>
 
 class FanController;
 class FanPlugin;
@@ -18,7 +19,7 @@ class Alerts : public QObject
 public:
     Alerts(FanPlugin &plugin, FanController &control, const I18n &i18n, Notifier &notifier, QObject *parent = nullptr);
 
-    std::function<qint64()> now;
+    std::function<qint64()> now;         // Clock::withSleepMs (tests set it)
 
     // After every fan driver read and every sensor round: the hottest temperature may have changed (the critical
     // warning runs only when it did)
@@ -36,5 +37,5 @@ private:
     QTimer m_critical;                   // worded 300 ms later: saved fan settings may still be on their way
     double m_critTemp = std::numeric_limits<double>::quiet_NaN();
     QString m_critWho;
-    qint64 m_lastFail = 0, m_lastRelease = 0;
+    std::optional<qint64> m_lastFail, m_lastRelease;   // when each was said last (none: not yet)
 };

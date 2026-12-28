@@ -40,10 +40,14 @@ private slots:
                 readonly property int samples: Solwind.history.length
                 property var answer: null
                 property string refused
+                property string refusedCode
+                property string answerCode
+                function startService() { Solwind.send("fans", "StartService", [], r => root.answerCode = r.code ?? "none") }
+                function startServiceQuietly() { Solwind.send("fans", "StartService", []) }
                 function fixed(i, v) { Solwind.send("fans", "ChangeFan", [Solwind.fans.Fans[i].id, { mode: 1, fixed: v }], r => root.answer = r) }
                 function curve(i) { Solwind.send("fans", "ChangeFan", [Solwind.fans.Fans[i].id, { mode: 2, curve: [{ t: 40, s: 30 }, { t: 90, s: 100 }] }]) }
                 function wrong() { Solwind.send("fans", "SetSafety", [20]) }
-                readonly property Connections c: Connections { target: Solwind; function onRefused(m, e) { root.refused = m + ": " + e } }
+                readonly property Connections c: Connections { target: Solwind; function onRefused(m, e, code) { root.refused = m + ": " + e; root.refusedCode = code ?? "none" } }
                 Component.onCompleted: Solwind.watch("fans", true)
             })", QUrl(u"file:///panel.qml"_s));
         std::unique_ptr<QObject> o(c.create());
@@ -67,6 +71,12 @@ private slots:
         QCOMPARE(p("refused").toString(), QString());
         QVERIFY(QMetaObject::invokeMethod(o.get(), "wrong"));
         QTRY_COMPARE(p("refused").toString(), u"SetSafety: the safety limit is 70..95 °C"_s);
+        QCOMPARE(p("refusedCode").toString(), QString());                    // (a wrong argument has no code)
+        // A refusal's code, in the callback's answer and in refused()
+        QVERIFY(QMetaObject::invokeMethod(o.get(), "startService"));
+        QTRY_COMPARE(p("answerCode").toString(), u"unsupported"_s);
+        QVERIFY(QMetaObject::invokeMethod(o.get(), "startServiceQuietly"));
+        QTRY_COMPARE(p("refusedCode").toString(), u"unsupported"_s);
 
         w.quit(*d);
         QTRY_COMPARE(p("connected").toBool(), false);

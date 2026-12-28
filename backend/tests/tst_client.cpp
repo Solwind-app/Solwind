@@ -2,6 +2,8 @@
 // on a private D-Bus session, a fake /sys and a JSON fan plugin. Values go in and out as a UI has them (JavaScript's
 // doubles, JSON); nothing here names a D-Bus type.
 #include "ClientWorld.h"
+
+#include <QDBusContext>
 #include "client/SolwindClient.h"
 
 #include <QSignalSpy>
@@ -58,7 +60,7 @@ class OldObject : public QObject
 public:
     bool yes() const { return true; }
 };
-class OldFans : public QObject
+class OldFans : public QObject, protected QDBusContext
 {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "solwind.Fans")
@@ -67,6 +69,7 @@ public:
     bool yes() const { return true; }
 public slots:
     QVariantList History() const { return {}; }
+    void SetBoost(qlonglong) { sendErrorReply(u"solwind.Error.Failed"_s, u"the old words"_s); }
 };
 class OldDaemon : public QObject
 {
@@ -181,6 +184,14 @@ private slots:
         QVERIFY(!a->ok);
         QCOMPARE(a->errorName, u"solwind.Error.Usage"_s);
         QCOMPARE(a->error, u"the safety limit is 70..95 °C"_s);
+        // Calls made back to back: the answers come in their order, each refusal with its own code
+        QStringList said;
+        const auto note = [&](const SolwindClient::Answer &x) { said << (x.ok ? u"ok"_s : x.code); };
+        c.send(u"fans"_s, u"StartService"_s, {}, note);
+        c.send(u"keyboard"_s, u"SetSource"_s, { u"theme"_s }, note);
+        c.send(u"fans"_s, u"BoostStatus"_s, {}, note);
+        QTRY_COMPARE(said, (QStringList{ u"unsupported"_s, u"no-colors"_s, u"ok"_s }));
+        QCOMPARE(c.call(u"fans"_s, u"StartService"_s, u""_s, {}).code, u"unsupported"_s);   // (waiting for it, too)
         // An answer that has values
         a.reset();
         c.send(u"fans"_s, u"BoostStatus"_s, {}, keep);
@@ -317,6 +328,13 @@ private slots:
         QCOMPARE(b.value(u"code"_s).toString(), u"old-solwindd"_s);
         QCOMPARE(b.value(u"command"_s).toString(), u"solwind restart"_s);
         QVERIFY(!b.value(u"reason"_s).toString().isEmpty());
+        // A refusal from it: the text as ever, no code (it has no LastRefusal)
+        std::optional<SolwindClient::Answer> a;
+        c.send(u"fans"_s, u"SetBoost"_s, { 5 }, [&](const SolwindClient::Answer &x) { a = x; });
+        QTRY_VERIFY(a);
+        QCOMPARE(a->errorName, u"solwind.Error.Failed"_s);
+        QCOMPARE(a->error, u"the old words"_s);
+        QCOMPARE(a->code, QString());
         QVERIFY(bus.unregisterService(solwindapi::service));
         QTRY_VERIFY(!c.connected());
         QCOMPARE(c.state(u"keyboard"_s).value(u"WriteBlocked"_s).toMap().value(u"code"_s).toString(), u"not-running"_s);
@@ -368,6 +386,11 @@ private slots:
         r.say("{\"call\": \"fans.ChangeFan\", \"args\": [\"#9\", {\"mode\": 0}], \"id\": 8}");
         QTRY_COMPARE(r.answer(8).value(u"error"_s).toString(), u"no fan #9"_s);
         QCOMPARE(r.answer(8).value(u"errorName"_s).toString(), u"solwind.Error.Usage"_s);
+        QCOMPARE(r.answer(8).value(u"code"_s), QJsonValue(u""_s));         // (the name says it all)
+        r.say(R"({"call": "fans.StartService", "id": 9})");
+        QTRY_VERIFY(!r.answer(9).isEmpty());
+        QCOMPARE(r.answer(9).value(u"errorName"_s).toString(), u"solwind.Error.Failed"_s);
+        QCOMPARE(r.answer(9).value(u"code"_s).toString(), u"unsupported"_s);   // (no service to start)
         r.lines.clear();
         r.say("what");
         QTRY_COMPARE(r.answer(QJsonValue()).value(u"ok"_s), QJsonValue(false));

@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QVariantMap>
 
+class ClientHints;
 class I18n;
 class KeyboardController;
 
@@ -14,7 +15,7 @@ class KeyboardController;
 // effect and permission. Changes come as PropertiesChanged. The methods check what the terminal commands checked
 // (solwind kbd ...) with the same messages, and answer the same texts ("Color: #FF0000", ...).
 // Errors: solwind.Error.Usage (a wrong argument), solwind.Error.Failed (refused now: no light, not RGB, no permission,
-// effects not available, quitting). Messages in the UI language.
+// effects not available, quitting; why, as a code: Daemon.LastRefusal). Messages in the UI language.
 class KeyboardApi : public QObject, protected QDBusContext
 {
     Q_OBJECT
@@ -65,7 +66,7 @@ class KeyboardApi : public QObject, protected QDBusContext
 
 public:
     static constexpr const char *path = "/solwind/Keyboard";
-    KeyboardApi(KeyboardController &kbd, const I18n &i18n, QObject *parent = nullptr);
+    KeyboardApi(KeyboardController &kbd, const I18n &i18n, ClientHints &clients, QObject *parent = nullptr);
 
     bool available() const;
     bool ready() const;
@@ -135,14 +136,17 @@ public slots:
 
 private:
     bool changeRefused();
+    void refuseBlocked();
+    QString codeOfLack() const;
     // What a change of the light needs; missing: refused, saying which, and true
     bool lacksLight(bool has, const QString &why);
     bool lacksEffects();
     bool lacksPermission();
     bool permissionBusy();
     QString usage(const QString &msg);
-    QString failed(const QString &msg);
+    QString failed(const QString &msg, const QString &code);
 
     KeyboardController &m_kbd;
     const I18n &m_i18n;
+    ClientHints &m_clients;                              // refuses and keeps why
 };

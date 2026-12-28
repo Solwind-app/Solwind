@@ -93,9 +93,9 @@ void KeyboardController::refresh(std::function<void()> done)
     m_readAgain = false;
     m_reading = true;
     const quint64 tag = ++m_tag;
-    m_scans.insert(tag, [this](const QString &text) {
+    m_scans.insert(tag, [this, tag](const QString &text) {
         m_reading = false;                                // (Cmd: not busy while its callback runs)
-        parse(text);
+        parse(text, tag);
         const auto cbs = m_readCurrent;
         m_readCurrent.clear();
         for (const auto &f : cbs) f();
@@ -105,7 +105,7 @@ void KeyboardController::refresh(std::function<void()> done)
     QMetaObject::invokeMethod(m_io, [io = m_io, tag] { io->scan(tag); }, Qt::QueuedConnection);
 }
 
-void KeyboardController::parse(const QString &text)
+void KeyboardController::parse(const QString &text, quint64 readTag)
 {
     m_lastScan = text;
     const KbdFound f = KeyboardParse::parse(text, m_dmi[0], m_plugins);
@@ -120,13 +120,15 @@ void KeyboardController::parse(const QString &text)
 
     const bool newLight = f.plugin && !m_plugin;
     if ((newLight || firstRead) && f.plugin && f.plugin->hasBrightness()) QTimer::singleShot(0, this, [this] { seedHwChanged(); });
+    // A brightness this read can't have seen (still waiting, or written after the read was asked) stays
+    const bool brightnessNewer = m_plugin && f.plugin && (m_pendingBrightness || m_brightTag > readTag);
     m_plugin = f.plugin;
     m_zones = f.zones;
     m_name = f.name;
     m_driver = f.driver;
     m_writable = f.writable;
     m_maxBrightness = f.maxBrightness;
-    m_brightness = f.brightness;
+    if (!brightnessNewer) m_brightness = f.brightness;
     m_brightAt = now();
     if (firstRead || newLight) m_awakeBrightness = m_brightness;
     // The light shows the chosen colour unless an effect is chosen: while one is selected (also when a write error
@@ -194,6 +196,7 @@ QString KeyboardController::colorPath(const QString &zone) const
 void KeyboardController::setBrightness(double b)
 {
     if (!hasBrightness()) return;
+    recoverAgain();
     if (!m_writable) { refresh(); return; }               // no permission: nothing changes; it may have been granted meanwhile
     const double v = js::max(0, js::min(m_maxBrightness, js::round(b)));
     m_brightness = std::isfinite(v) ? int(v) : 0;         // (callers give numbers; never int(NaN))
@@ -205,6 +208,7 @@ void KeyboardController::setBrightness(double b)
 void KeyboardController::setColor(const QColor &in)
 {
     if (!rgb()) return;
+    recoverAgain();
     if (!m_writable) { refresh(); return; }
     const QColor c = Qml::lighter(in, 1);
     m_color = Qml::rgba(c.redF(), c.greenF(), c.blueF(), 1);
@@ -254,9 +258,11 @@ QStringList KeyboardController::batch(const std::optional<QString> &color, const
 void KeyboardController::writeNext()
 {
     const QStringList pv = batch(m_pendingColor, m_pendingBrightness);
+    const bool brightness = m_pendingBrightness.has_value();
     m_pendingColor.reset();
     m_pendingBrightness.reset();
     if (!pv.isEmpty()) write(pv, nullptr);
+    if (brightness) m_brightTag = m_tag;
 }
 
 void KeyboardController::write(const QStringList &pv, std::function<void(const QString &)> done, bool frame)
@@ -297,8 +303,9 @@ void KeyboardController::writeFailed(const QString &why)
 // After a write error (the module was reloaded, the light went away, permission changed) the light is looked for
 // again: after 2, 4, 8, 16, 32 s, then every minute while it is missing. Once it's there and writable, a stopped
 // effect comes back, or the chosen colour is written again; the error goes once that works. A light that is there but
-// keeps failing is left alone after 5 tries (until a permission action); a minute without errors after a recovery
-// resets the count, and so does a light that comes back after being missing.
+// keeps failing is left alone after 5 tries, until a permission action, a wake-up or a new colour, brightness or
+// effect asked for; a minute without errors after a recovery resets the count, and so does a light that comes back after
+// being missing.
 
 void KeyboardController::scheduleRecover()
 {
@@ -307,6 +314,14 @@ void KeyboardController::scheduleRecover()
     m_recover.setInterval(int(std::min(60000.0, 2000 * std::pow(2, m_recoverTries))));
     m_recoverTries++;
     m_recover.start();
+}
+
+// Given up (5 tries, nothing is going to look again): another round
+void KeyboardController::recoverAgain()
+{
+    if (m_recoverTries < 5 || m_recover.isActive() || m_healthy.isActive()) return;
+    m_recoverTries = 0;
+    scheduleRecover();
 }
 
 void KeyboardController::tryRecover()
@@ -338,6 +353,7 @@ void KeyboardController::tryRecover()
 
 void KeyboardController::setEffect(const QString &e)
 {
+    recoverAgain();
     if (e == m_effect && !m_lostEffect) return;
     m_lostEffect = false;                                 // the user chose (also "static" after an error stopped the effect)
     if (e == u"cycle"_s && m_source == u"single"_s) setSource(u"multi"_s);   // a cycle needs more than one colour
@@ -562,6 +578,7 @@ void KeyboardController::lookAfterWake(std::function<void(const WakeLook &)> don
 void KeyboardController::afterWake(const char *how)
 {
     const int before = m_awakeBrightness;
+    recoverAgain();
     if (!m_control || !available() || !hasBrightness() || !m_writable || m_wakeReading) return;
     if (before == 0) {
         std::fprintf(stderr, "[solwind] woke up (%s): the keyboard light was off before, nothing to fix\n", how);

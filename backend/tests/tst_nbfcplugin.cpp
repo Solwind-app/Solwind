@@ -1,4 +1,4 @@
-// NbfcPlugin against the fake nbfc / pkexec / systemctl: one command queue with keys, the admin actions (the fans
+// NbfcPlugin against the fake nbfc / pkexec / systemctl: one queue of fan commands with keys, the admin actions (the fans
 // handed back first, holding, messages, quiet), a lost service, saved fixed speeds. Each test has its own fake world;
 // nothing real is run.
 #include "TestEnv.h"
@@ -9,6 +9,7 @@
 #include <QSignalSpy>
 #include <QStandardPaths>
 
+#include <ctime>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -94,6 +95,33 @@ private slots:
         QVERIFY(p->fans()[0].autoControl);
         QCOMPARE(p->fans()[1].target, 55.0);
     }
+    // A config list or a recommendation that takes long (it may take 15 s) doesn't keep a speed or the hand-back waiting
+    void fanCommandsDontWaitForLookups()
+    {
+        w->write(u"config-wait"_s, "");
+        startPlugin();
+        bool recommended = false;
+        p->recommend([&](bool, const QStringList &) { recommended = true; });
+        int answered = 0;
+        p->setPercent(0, 40, [&](bool ok, const QString &) { QVERIFY(ok); ++answered; });
+        p->releaseAll([&](bool ok, const QString &) { QVERIFY(ok); ++answered; });
+        QTRY_COMPARE(answered, 2);
+        QCOMPARE(calls(), (QStringList{ u"nbfc set -f 0 -s 40 ok"_s, u"nbfc set -a ok"_s }));
+        QCOMPARE(p->monitor().cliListCode(), -1);                // (still at it)
+        QVERIFY(!recommended);
+        QFile::remove(w->cct() + u"/config-wait"_s);
+        QTRY_VERIFY(recommended);
+        QCOMPARE(p->monitor().cliListCode(), 0);                 // (the list first, then what is matched against it)
+    }
+    // The few quiet seconds after an admin action: by the time awake, not by the wall clock
+    void clockIsNotTheWallClock()
+    {
+        startPlugin();
+        timespec ts{};
+        ::clock_gettime(CLOCK_MONOTONIC, &ts);
+        const qint64 up = ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        QVERIFY2(p->now() >= up && p->now() - up < 5000, qPrintable(QString::number(p->now() - up)));
+    }
     void failedCommandSaysWhy()
     {
         w->state(false, false, u"TestA"_s, 50, { { u"CPU Fan"_s } });
@@ -141,7 +169,7 @@ private slots:
         QTRY_VERIFY(!p->adminBusy());
         read();
         QCOMPARE(lost.count(), 0);                             // and for 5 s after it
-        p->now = [] { return QDateTime::currentMSecsSinceEpoch() + 10000; };   // later than that
+        p->now = [real = p->now] { return real() + 10000; };   // later than that
         read();
         QCOMPARE(lost.count(), 1);                             // NBFC didn't come back: now it's reported
         read();

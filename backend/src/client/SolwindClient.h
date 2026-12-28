@@ -28,6 +28,7 @@ public:
         bool ok = false;
         QVariantList values;              // what the method returned
         QString error, errorName;         // why not (in the user's language), and its D-Bus name
+        QString code = {};                // of a solwind.Error.Failed (Daemon.LastRefusal, docs/DBUS.md), else ""
     };
     using Back = std::function<void(const Answer &)>;
     enum class Link { Looking, NotRunning, Connected };
@@ -71,6 +72,9 @@ private:
     // The call as a message, or why it can't be one
     QDBusMessage message(const QString &object, const QString &method, const QStringList &types, const QVariantList &args, Answer *why) const;
     static Answer answer(const QDBusMessage &reply);
+    // LastRefusal: the call, and its code put into a refused answer
+    static QDBusMessage refusalQuery();
+    static Answer withCode(Answer a, const QDBusMessage &refusal);
     void post(const QDBusMessage &m, const Answer &why, Back back);
     // The same for this client's own reads: an answer that comes after solwindd went (m_run) is dropped
     void ask(const QDBusMessage &m, Back back);

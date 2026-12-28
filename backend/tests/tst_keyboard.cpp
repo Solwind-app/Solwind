@@ -10,6 +10,7 @@
 #include "core/KeyboardText.h"
 #include "core/Settings.h"
 
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QStandardPaths>
 
@@ -27,6 +28,13 @@ struct KeyboardProbe {
     static void stop(KeyboardController &k) { k.m_recover.stop(); }
     static int tries(const KeyboardController &k) { return k.m_recoverTries; }
     static void healthyMinuteSoon(KeyboardController &k) { k.m_healthy.setInterval(1); k.m_healthy.start(); }
+    // The I/O thread waits, as in a write that hangs in a driver, until the returned semaphore is released
+    static std::shared_ptr<QSemaphore> holdIo(KeyboardController &k)
+    {
+        auto gate = std::make_shared<QSemaphore>();
+        QMetaObject::invokeMethod(k.m_io, [gate] { gate->acquire(); }, Qt::QueuedConnection);
+        return gate;
+    }
 };
 
 // A light whose colour can't be read back (no installed plugin has one now; ASUS TUF's kbd_rgb_mode was one): the
@@ -394,6 +402,53 @@ private slots:
         QCOMPARE(k->error(), QString());
     }
 
+    // Given up after 5 tries: waking up, or the user asking for something, starts another round
+    void givenUpUntilAskedAgain_data()
+    {
+        QTest::addColumn<QString>("ask");
+        for (const char *a : { "wake", "colour", "brightness", "effect" }) QTest::newRow(a) << QString::fromLatin1(a);
+    }
+    void givenUpUntilAskedAgain()
+    {
+        QFETCH(QString, ask);
+        const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
+        saved("{\"effect\": \"cycle\", \"source\": \"multi\", \"colors\": [\"#ff0000\", \"#0000ff\"], \"speed\": 1}");
+        make();
+        QSignalSpy frames(k.get(), &KeyboardController::wroteFrame);
+        QTRY_VERIFY(frames.count() >= 2);
+        for (int i = 0; i < 5; ++i) { KeyboardProbe::schedule(*k); KeyboardProbe::stop(*k); }   // five tries used
+        QFile::remove(d + u"/multi_intensity"_s);
+        QDir().mkpath(d + u"/multi_intensity"_s);
+        QTRY_VERIFY(!k->error().isEmpty());
+        bool read = false;
+        k->refresh([&] { read = true; });                         // (after the read the error asked for)
+        QTRY_VERIFY(read);
+        QVERIFY(!KeyboardProbe::scheduled(*k));                   // given up
+        QDir(d + u"/multi_intensity"_s).removeRecursively();
+        FakeWorld::writeAt(d + u"/multi_intensity"_s, "1 2 3\n");
+        if (ask == u"wake"_s) k->wokeUp();
+        else if (ask == u"colour"_s) k->setColor(QColor::fromString(u"#00ff00"));
+        else if (ask == u"brightness"_s) k->setBrightness(100);
+        else k->setEffect(u"cycle"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(k->error().isEmpty(), 4000);
+        QCOMPARE(k->effect(), u"cycle"_s);
+        QVERIFY(!k->lostEffect());
+    }
+    // While a frame's write hangs no more are sent (they would only wait behind it); the effect goes on when it returns
+    void aHangingWriteSkipsFrames()
+    {
+        light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
+        saved("{\"effect\": \"cycle\", \"source\": \"multi\", \"colors\": [\"#ff0000\", \"#0000ff\"], \"speed\": 1}");
+        make();
+        QSignalSpy frames(k.get(), &KeyboardController::wroteFrame);
+        const auto gate = KeyboardProbe::holdIo(*k);
+        const QSemaphoreReleaser release(*gate);
+        QTest::qWait(500);
+        QVERIFY(frames.count() <= 1);
+        gate->release();
+        QTRY_VERIFY_WITH_TIMEOUT(frames.count() >= 4, 3000);
+    }
+
     // Looked at again after 2, 4, 8, 16, 32 s, then every minute; a light that is there gets 5 tries, a missing one is looked for on;
     // a healthy minute resets the count
     void recoveryTiming()
@@ -511,6 +566,40 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(content(d + u"/brightness"_s), u"200"_s, 3000);
         FakeWorld::writeAt(d + u"/brightness"_s, "0\n");
         QTRY_COMPARE_WITH_TIMEOUT(content(d + u"/brightness"_s), u"200"_s, 5000);
+    }
+
+    // ---------- a read and a brightness on its way ----------
+    // A read can't have seen a brightness that is still waiting, or was written after the read was asked
+    void aReadKeepsTheBrightnessOnItsWay_data()
+    {
+        QTest::addColumn<int>("order");
+        QTest::newRow("waiting when the read is asked") << 0;
+        QTest::newRow("asked for during the read") << 1;
+        QTest::newRow("written during the read") << 2;
+    }
+    void aReadKeepsTheBrightnessOnItsWay()
+    {
+        QFETCH(int, order);
+        const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
+        make();
+        QSignalSpy wrote(k.get(), &KeyboardController::wrote);
+        const auto gate = KeyboardProbe::holdIo(*k);
+        const QSemaphoreReleaser release(*gate);
+        bool read = false;
+        if (order == 0) k->setBrightness(100);
+        k->refresh([&] { read = true; });
+        if (order != 0) k->setBrightness(100);
+        if (order == 2) QTest::qWait(200);                       // sent: it waits behind the read
+        gate->release();
+        QTRY_VERIFY(read);
+        QCOMPARE(k->brightness(), 100);
+        QTRY_COMPARE(wrote.count(), 1);
+        QCOMPARE(content(d + u"/brightness"_s), u"100"_s);
+        read = false;
+        FakeWorld::writeAt(d + u"/brightness"_s, "50\n");        // a later read counts again (Fn)
+        k->refresh([&] { read = true; });
+        QTRY_VERIFY(read);
+        QCOMPARE(k->brightness(), 50);
     }
 
     // ---------- quitting, read-only ----------

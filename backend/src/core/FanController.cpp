@@ -2,6 +2,8 @@
 
 #include "FanId.h"
 #include "I18n.h"
+#include "fan/Clock.h"
+#include "fan/Temperature.h"
 
 #include <QDateTime>
 #include <QTimer>
@@ -19,6 +21,8 @@ constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
 FanController::FanController(FanPlugin &plugin, const I18n &i18n, QObject *parent)
     : QObject(parent), m_plugin(plugin), m_i18n(i18n)
 {
+    awake = &Clock::awakeMs;
+    withSleep = &Clock::withSleepMs;
     now = [] { return QDateTime::currentMSecsSinceEpoch(); };
     cpuTemp = gpuTemp = [] { return NaN; };
     // The firmware, or the plugin, gave fans back on purpose (a power profile change, a fan that doesn't turn): max
@@ -88,7 +92,7 @@ void FanController::refreshIds()
     if (boosting()) {                                     // (nothing would be written for it any more)
         // (not boostEnded: its notice says the fans went back to their settings; they go to automatic)
         std::fprintf(stderr, "solwindd: max fan off: the fan ids can't be used\n");
-        m_boostUntil = 0;
+        m_boost.reset();
     }
     if (owned) handBackAll();
 }
@@ -103,7 +107,7 @@ void FanController::handBackAll()
     }
     for (int i = 0; i < m_plugin.fans().size(); ++i) {
         FanRuntime &r = m_fans[keyOf(i)];
-        if (!r.target) r.releasing = Release{ now(), m_plugin.pollSeq(), 0 };
+        if (!r.target) r.releasing = Release{ awake(), m_plugin.pollSeq(), 0 };
     }
     if (m_plugin.running()) sendAuto(-1);
     emit changed();
@@ -121,12 +125,12 @@ void FanController::unkeyedFan(int i, qint64 t)
     const FanPlugin::Fan &f = m_plugin.fans()[i];
     FanRuntime &r = m_fans[keyOf(i)];
     const bool manual = !f.autoControl && !f.critical;    // (critical: the driver runs it at 100 % by itself)
-    const double H = hottest(i);
-    if (!manual || std::isfinite(H)) r.noTempSince.reset();
-    else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
+    const double C = tempOf(i), H = hottest(i);
+    if (manual) noteCpu(r, C, t);
+    else r.noTempSince.reset();
     const quint64 seen = m_plugin.statusSeq();
     if (r.heldFull) {
-        if (f.autoControl || (std::isfinite(H) && H < m_safety - safetyHyst)) {
+        if (f.autoControl || (std::isfinite(C) && H < m_safety - safetyHyst)) {
             r.heldFull = false;                           // (the driver has it, or it cooled: handed back below)
         } else {
             if (f.critical) return;
@@ -211,15 +215,16 @@ QList<int> FanController::targetFans() const
 
 double FanController::cpuNow() const
 {
-    const double p = m_plugin.temp();
-    return std::isfinite(p) ? p : cpuTemp();
+    // (a plugin isn't trusted to know which temperatures can't be: NBFC passes on what its sensor said)
+    const double p = plausibleCelsius(m_plugin.temp());
+    return std::isfinite(p) ? p : plausibleCelsius(cpuTemp());
 }
 
 // A fan's own temperature (the driver's for it), else the CPU's
 double FanController::tempOf(int i) const
 {
     const auto &f = m_plugin.fans();
-    const double t = i >= 0 && i < f.size() ? f[i].temp : NaN;
+    const double t = i >= 0 && i < f.size() ? plausibleCelsius(f[i].temp) : NaN;
     return std::isfinite(t) ? t : cpuNow();
 }
 
@@ -256,13 +261,19 @@ FanController::Doing FanController::doing(int i) const
     if (!m_idProblem.isEmpty()) return it->heldFull ? Doing::Safety : Doing::Auto;
     if (boosting()) return Doing::Boost;
     if (!it->target) return Doing::Auto;
-    if (it->hot || noTempLong(*it, now())) return Doing::Safety;
+    if (it->hot || noTempLong(*it, awake())) return Doing::Safety;
     return it->target->mode == 2 ? Doing::Curve : Doing::Fixed;
 }
 
 bool FanController::active() const
 {
     return m_plugin.running() && !m_plugin.readOnly() && !m_quitting && !m_plugin.holding() && trusted();
+}
+
+void FanController::noteCpu(FanRuntime &r, double cpu, qint64 t)
+{
+    if (std::isfinite(cpu)) r.noTempSince.reset();
+    else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
 }
 
 bool FanController::noTempLong(const FanRuntime &r, qint64 t)
@@ -325,7 +336,7 @@ void FanController::applyTarget(int idx, const FanSt &asked)
 
 // A fan handed back to automatic: confirmed by a read started after it was asked, otherwise asked again (every 4 s,
 // at most 5 times, then reported)
-void FanController::markReleasing(int i) { m_fans[keyOf(i)].releasing = Release{ now(), m_plugin.pollSeq(), 0 }; }
+void FanController::markReleasing(int i) { m_fans[keyOf(i)].releasing = Release{ awake(), m_plugin.pollSeq(), 0 }; }
 
 void FanController::checkRelease(int i, qint64 t)
 {
@@ -355,7 +366,7 @@ void FanController::control()
 {
     refreshIds();
     if (!active()) return;
-    const qint64 t = now();
+    const qint64 t = awake();
     // Ids that can't be used: no speed by setting, but every fan is still watched (unkeyedFan)
     if (!m_idProblem.isEmpty()) {
         for (int i = 0; i < m_plugin.fans().size(); ++i) {
@@ -398,22 +409,26 @@ void FanController::control()
         if (!r.target) { checkRelease(i, t); continue; }
         const FanSt st = *r.target;                       // (a copy, for the same reason as r above)
         const double T = sourceTemp(i, st.src);
-        const double H = hottest(i);
+        const double C = tempOf(i), H = hottest(i);
         double pct;
         // Safety first. It lets go only 3 °C below the limit, so a fan doesn't flip between 100% and its setting every
-        // round while the temperature hovers at the limit; an unreadable temperature keeps it
+        // round while the temperature hovers at the limit, and only by a CPU temperature: the GPU may set it, but a cool
+        // one doesn't show that the CPU cooled
         const bool wasHot = r.hot;
         if (std::isfinite(H) && H >= m_safety) r.hot = true;
-        else if (std::isfinite(H) && H < m_safety - safetyHyst) r.hot = false;
+        else if (std::isfinite(C) && H < m_safety - safetyHyst) r.hot = false;
         if (r.hot != wasHot) hotChanged = true;
-        // No temperature: a moment is normal (a read in between); for longer a curve can't follow the heat and the
-        // safety limit can't act, so the fan runs at full speed (a Fixed fan too: nothing would notice it overheat)
-        const double needed = st.mode == 1 ? H : T;
-        if (std::isfinite(needed)) r.noTempSince.reset();
-        else if (!r.noTempSince || t < *r.noTempSince) r.noTempSince = t;
+        // No CPU temperature: a moment is normal (a read in between); for longer the safety limit can't act for the CPU,
+        // so the fan runs at full speed whatever it follows (a Fixed fan too: nothing would notice it overheat)
+        noteCpu(r, C, t);
         if (r.hot || noTempLong(r, t)) { pct = 100; r.level = 100; }
         else if (st.mode == 1) { pct = st.fixed * 100; r.level.reset(); }
-        else if (std::isfinite(T)) { pct = curveLevel(i, st, T); r.level = pct; }
+        else if (std::isfinite(T)) {
+            pct = curveLevel(i, st, T);
+            // (following both, for that moment the GPU alone may only speed it up)
+            if (!std::isfinite(C) && st.src == u"max"_s && r.level) pct = std::max(pct, *r.level);
+            r.level = pct;
+        }
         else continue;                                    // (a curve keeps its last level for that moment)
         if (!std::isfinite(pct)) continue;
         const int p = int(std::clamp(std::floor(pct + 0.5), 0.0, 100.0));   // (half up)
@@ -466,10 +481,10 @@ bool FanController::setBoost(qint64 minutes)
 {
     refreshIds();
     if (minutes != 0 && !boostBlocked().isEmpty()) return false;
-    if (minutes > 0) m_boostUntil = now() + minutes * 60000;
-    else if (minutes < 0) m_boostUntil = -1;
+    if (minutes > 0) m_boost = Boost{ withSleep() + minutes * 60000, now() + minutes * 60000 };
+    else if (minutes < 0) m_boost = Boost{};
     else if (boosting()) {
-        m_boostUntil = 0;
+        m_boost.reset();
         // Each fan back to its own setting: fans without one go to automatic, Fixed/Curve ones are worked out again
         for (int i = 0; i < m_plugin.fans().size(); ++i) {
             FanRuntime &r = m_fans[keyOf(i)];
@@ -488,9 +503,17 @@ bool FanController::setBoost(qint64 minutes)
 
 void FanController::checkBoost()
 {
-    if (m_boostUntil > 0 && now() >= m_boostUntil) {
+    if (!m_boost || !m_boost->end) return;
+    const qint64 left = *m_boost->end - withSleep();
+    if (left <= 0) {
         setBoost(0);
         emit boostEnded();
+        return;
+    }
+    // The time of day was set meanwhile: the end clients see moves with it (less than a second is no such jump)
+    if (const qint64 shown = now() + left; std::abs(shown - m_boost->shown) >= 1000) {
+        m_boost->shown = shown;
+        emit changed();
     }
 }
 
@@ -524,7 +547,7 @@ void FanController::quit(std::function<void(const QuitResult &)> done)
     // A fan still being handed back counts too: one whose "auto" hasn't taken yet would otherwise stay at its last speed
     const bool own = owned() || std::any_of(m_fans.cbegin(), m_fans.cend(), [](const FanRuntime &r) { return r.releasing.has_value(); });
     for (FanRuntime &r : m_fans) r.target.reset();
-    m_boostUntil = 0;
+    m_boost.reset();
     emit changed();
     if (own && m_plugin.running() && trusted()) {
         m_plugin.releaseAll([done](bool ok, const QString &err) {

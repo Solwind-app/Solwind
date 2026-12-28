@@ -8,6 +8,7 @@
 #include <QDBusContext>
 #include <QObject>
 
+class ClientHints;
 class FanController;
 class I18n;
 class FanPlugin;
@@ -18,8 +19,8 @@ class SampleHistory;
 // D-Bus: /solwind/Fans, interface solwind.Fans - the fan plugin's state, its service and configs, the graph's history, and (control mode)
 // the fans' settings, profiles, max fan, the safety limit and the service actions. Changes come as
 // PropertiesChanged; every new graph sample also as Sampled.
-// Errors: solwind.Error.Usage (a wrong argument: exit 2 in the terminal), solwind.Error.Failed (refused now: exit 1).
-// Messages are in the UI language.
+// Errors: solwind.Error.Usage (a wrong argument: exit 2 in the terminal), solwind.Error.Failed (refused now: exit 1; why,
+// as a code: Daemon.LastRefusal). Messages are in the UI language.
 class FansApi : public QObject, protected QDBusContext
 {
     Q_OBJECT
@@ -77,7 +78,7 @@ public:
     static constexpr const char *path = "/solwind/Fans";
     // fan: the active fan plugin (NoFanPlugin if none is installed), pluginId its plugin's id ("" = none)
     FansApi(FanPlugin &fan, const QString &pluginId, const Sensors &sensors, const SampleHistory &history, FanController &control,
-            FanState &state, const I18n &i18n, Settings &settings, QObject *parent = nullptr);
+            FanState &state, const I18n &i18n, Settings &settings, ClientHints &clients, QObject *parent = nullptr);
 
     QString plugin() const { return m_pluginId; }
     bool hasService() const;
@@ -172,7 +173,7 @@ private:
     // A setting asked for by a client, if it can be taken now (else refused, saying why: nullopt)
     std::optional<FanSt> accepted(const QVariantMap &raw, const FanSt &from = FanState::autoSt());
     void usage(const QString &msg);
-    void failed(const QString &msg);
+    void failed(const QString &msg, const QString &code);
 
     FanPlugin &m_fan;
     QString m_pluginId;
@@ -184,4 +185,5 @@ private:
     FanState &m_state;
     const I18n &m_i18n;
     Settings &m_settings;
+    ClientHints &m_clients;                                // refuses and keeps why
 };

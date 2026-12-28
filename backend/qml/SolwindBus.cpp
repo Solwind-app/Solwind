@@ -57,14 +57,14 @@ void SolwindBus::watch(const QString &topic, bool on) { m_client.watch(topic, on
 QVariantMap SolwindBus::toMap(const SolwindClient::Answer &a)
 {
     if (a.ok) return { { u"ok"_s, true }, { u"value"_s, a.values.value(0) }, { u"values"_s, a.values } };
-    return { { u"ok"_s, false }, { u"error"_s, a.error }, { u"errorName"_s, a.errorName } };
+    return { { u"ok"_s, false }, { u"error"_s, a.error }, { u"errorName"_s, a.errorName }, { u"code"_s, a.code } };
 }
 
 SolwindClient::Back SolwindBus::toBack(const QString &method, const QJSValue &back)
 {
     return [this, method, back](const SolwindClient::Answer &a) {
         if (!back.isCallable()) {
-            if (!a.ok) emit refused(method, a.error);
+            if (!a.ok) emit refused(method, a.error, a.code);
             return;
         }
         if (!m_engine) return;

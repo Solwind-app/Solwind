@@ -98,6 +98,30 @@ private slots:
         }
     }
 
+    // A CPU sensor that answers without measuring is left out, and another one of the CPU's tells
+    void implausibleCpuTemperature()
+    {
+        for (const char *bad : { "0\n", "-5000\n", "125001\n", "4294967295\n" }) {
+            FakeWorld one;
+            one.hwmon(0, "acpitz", { { 1, "", bad }, { 2, "", "40000\n" } });
+            one.hwmon(1, "coretemp", { { 1, "Package id 0", bad }, { 2, "Core 0", "71000\n" } });
+            Paths p;
+            p.sysRoot = one.sysRoot();
+            SensorParser shown;
+            shown.parse(SensorReader::round(p, false), 0);
+            QCOMPARE(shown.cpu(), 71.0);
+            one.hwmon(1, "coretemp", { { 2, "Core 0", bad } });
+            shown.parse(SensorReader::round(p, false), 0);
+            QCOMPARE(shown.cpu(), 40.0);
+            one.hwmon(0, "acpitz", { { 2, "", bad } });
+            shown.parse(SensorReader::round(p, false), 0);
+            QVERIFY(std::isnan(shown.cpu()));
+            one.hwmon(1, "coretemp", { { 1, "Package id 0", "125000\n" } });
+            shown.parse(SensorReader::round(p, false), 0);
+            QCOMPARE(shown.cpu(), 125.0);
+        }
+    }
+
     void nvidiaNotAGpuRound()
     {
         w.write(u"calls.log"_s, "");

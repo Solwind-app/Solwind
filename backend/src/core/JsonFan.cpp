@@ -7,13 +7,13 @@
 #include "FanId.h"
 #include "HelperClient.h"
 
+#include "fan/Clock.h"
 #include "plugins/Sysfs.h"
 
 #include <QFileInfo>
 #include <QRegularExpression>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -50,7 +50,7 @@ JsonFan::JsonFan(QString id, JsonFanSpec spec, const PluginHost &host, QObject *
     m_stillReads = QList<int>(m_spec.fans.size(), 0);
     m_lowest = QList<int>(m_spec.fans.size(), m_spec.minPercent);
     m_linked = QList<bool>(m_spec.fans.size(), false);
-    now = [] { return qint64(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); };
+    now = &Clock::awakeMs;
     m_mode = QList<FanDriver::Mode>(m_spec.fans.size(), FanDriver::Mode::Automatic);
     m_timer.setInterval(5000);
     connect(&m_timer, &QTimer::timeout, this, &JsonFan::poll);
@@ -245,9 +245,9 @@ QList<int> JsonFan::notTurning()
     const QList<int> run = m_drv.runsAt(m_pct);
     const qint64 t = now();
     for (int i = 0; i < m_pct.size(); ++i) {
-        // By what was asked and accepted, not by what the speed file reads: hp-wmi works pwm<N> out from the RPM, so a
-        // fan that doesn't turn reads 0 there too
-        const bool still = manual(i) && run[i] >= 50 && m_drv.rpm(i) == 0;
+        // By the speed it was given (never below the lowest one it takes; -1: it's on automatic), not by what the speed
+        // file reads: hp-wmi works pwm<N> out from the RPM, so a fan that doesn't turn reads 0 there too
+        const bool still = manual(i) && run[i] >= 0 && std::max(run[i], m_drv.lowestPercent(i)) >= 50 && m_drv.rpm(i) == 0;
         if (!still) { m_stillSince[i].reset(); m_stillReads[i] = 0; continue; }
         if (!m_stillSince[i] || t < *m_stillSince[i]) { m_stillSince[i] = t; m_stillReads[i] = 0; }
         ++m_stillReads[i];

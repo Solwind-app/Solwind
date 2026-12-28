@@ -1,12 +1,15 @@
 // solwindd as a process: D-Bus name, Status/Quit, single instance, clean quit on signals, and (phase 2) the read-only
 // Sensors / Fans objects, client hints and change signals. Runs only on a private session bus (ctest starts it
 // under dbus-run-session) and in a fake world (fake nbfc, /sys, NBFC files); refuses to run on the user's own bus.
+#include "LastRefusal.h"
 #include "TestEnv.h"
+#include "dbus/ClientHints.h"
 #include "dbus/DBusUtil.h"
 #include "dbus/DaemonApi.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusContext>
 #include <QDBusArgument>
 #include <QDBusInterface>
 #include <QDBusMetaType>
@@ -55,6 +58,17 @@ QVariant getProperty(const QString &objPath, const QString &iface, const QString
     return v;
 }
 } // namespace
+
+// Refuses every call, as the daemon's objects do
+class Refuser : public QObject, protected QDBusContext
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "test.Refuser")
+public:
+    ClientHints *hints = nullptr;
+public slots:
+    Q_SCRIPTABLE void No() { hints->refuse(*this, u"why"_s, u"busy"_s); }
+};
 
 class TstDaemon : public QObject
 {
@@ -489,7 +503,7 @@ private slots:
         // (by priority: HP's zone plugins are asked before the single light, as the old built-in order)
         QCOMPARE(ids, (QStringList{ u"HP/hp-wmi-keyboard-zones"_s, u"HP/hp-wmi-rgb-zones"_s, u"HP/hp-wmi-keyboard"_s, u"MSI/msi-ec-keyboard"_s,
                                     u"NBFC/nbfc"_s, u"HP/hp-wmi-fan"_s, u"MSI/msi-fan"_s, u"OpenRGB/openrgb"_s, u"ASUS/asus-fan-curve"_s,
-                                    u"Alienware/alienware-fan-boost"_s, u"Lenovo/lenovo-wmi-fan"_s }));
+                                    u"Acer/acer-wmi-fan"_s, u"Alienware/alienware-fan-boost"_s, u"Lenovo/lenovo-wmi-fan"_s }));
         QCOMPARE(list[4].value(u"kind"_s).toString(), u"fan"_s);
         QCOMPARE(list[4].value(u"brand"_s).toString(), u"NBFC"_s);
         QCOMPARE(list[4].value(u"file"_s).toString(), QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.plugin.json"_s);
@@ -535,12 +549,15 @@ private slots:
         QDBusMessage r = fans.call(u"SetBoost"_s, qlonglong(5));
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
         QCOMPARE(r.errorMessage(), u"No fan plugin is installed"_s);
-        for (const QDBusMessage &m : { fans.call(u"SetFan"_s, 0, QVariantMap{ { u"mode"_s, 0 } }), fans.call(u"SetGlobalOn"_s, true),
-                                       fans.call(u"ApplyProfile"_s, u"quiet"_s, false) })
-            QCOMPARE(m.errorMessage(), u"No fan plugin is installed"_s);
+        QCOMPARE(codeOf(r), u"no-plugin"_s);                               // (Daemon.LastRefusal, docs/DBUS.md)
+        for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{
+                 { u"SetFan"_s, { 0, QVariantMap{ { u"mode"_s, 0 } } } }, { u"SetGlobalOn"_s, { true } },
+                 { u"ApplyProfile"_s, { u"quiet"_s, false } }, { u"SaveProfile"_s, { u"Mine"_s } } })
+            QCOMPARE(codeOf(fans.callWithArgumentList(QDBus::Block, method, args)), u"no-plugin"_s);
         r = fans.call(u"StartService"_s);
         QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
         QCOMPARE(r.errorMessage(), u"This fan plugin has no service to control"_s);
+        QCOMPARE(codeOf(r), u"no-plugin"_s);
         r = fans.call(u"Recommend"_s);
         QCOMPARE(r.type(), QDBusMessage::ReplyMessage);
         QCOMPARE(r.arguments().value(0).toBool(), false);
@@ -557,6 +574,9 @@ private slots:
         r = QDBusInterface(service, kbdPath, kbdIface).call(u"StatusText"_s);
         QCOMPARE(r.arguments().value(0).toString(),
                  u"Found the keyboard light hp::kbd_backlight (driver hp-wmi), but no installed plugin supports it."_s);
+        r = QDBusInterface(service, kbdPath, kbdIface).call(u"SetColor"_s, u"#00ff00"_s);
+        QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+        QCOMPARE(codeOf(r), u"no-plugin"_s);                               // (as WriteBlocked says)
         // (readings go on without a fan plugin)
         QDBusInterface daemon(service, path, service);
         QVERIFY(daemon.call(u"Watch"_s, u"fans"_s).type() == QDBusMessage::ReplyMessage);
@@ -724,6 +744,8 @@ private slots:
             const QDBusMessage r = fans.call(u"SetFan"_s, 0, st);
             QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
             QVERIFY2(r.errorMessage().contains(u"solwind plugin test Test/jfan"_s), qPrintable(r.errorMessage()));
+            QCOMPARE(codeOf(r), u"untested"_s);
+            QCOMPARE(codeOf(fans.call(u"StartService"_s)), u"unsupported"_s);
             QCOMPARE(read(hw + u"/pwm1_enable"_s), QByteArray("2"));
             const QVariantMap f = getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Fans"_s).value<VariantMapList>().value(0);
             QCOMPARE(f.value(u"min"_s).toInt(), 20);           // the plugin's minPercent
@@ -747,6 +769,91 @@ private slots:
         expectCleanExit(*p);
         QCOMPARE(read(hw + u"/pwm1_enable"_s), QByteArray("2"));   // handed back when it quit
         QVERIFY(QDir(hw).removeRecursively());
+    }
+
+    // A driver that only does automatic and max fan (msi-ec's cooler boost): a speed is "unsupported", not "not now"
+    void maxFanOnlyRefusesSpeeds()
+    {
+        QTemporaryDir d, cfg;
+        const QString boost = m_world.sysRoot() + u"/sys/devices/platform/msi-ec/cooler_boost"_s;
+        FakeWorld::writeAt(boost, "off\n");
+        FakeWorld::writeAt(d.path() + u"/Test/full.plugin.json"_s, R"({"solwind": 1, "id": "Test/full", "kind": "fan", "version": "1",
+            "fan": {"trust": "untested", "platform": "msi-ec", "zeroIsAutomatic": true,
+                    "fans": [{"name": "All fans", "pwm": "cooler_boost"}]}})");
+        FakeWorld::writeAt(d.path() + u"/Test/full.testing"_s, "");
+        QProcessEnvironment env;
+        env.insert(u"SOLWIND_PLUGIN_PATH"_s, d.path());
+        env.insert(u"XDG_CONFIG_HOME"_s, cfg.path());
+        auto p = start(env);
+        QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(getProperty(u"/solwind/Fans"_s, u"solwind.Fans"_s, u"Restored"_s).toBool(), 8000);
+        QDBusInterface fans(service, u"/solwind/Fans"_s, u"solwind.Fans"_s);
+        for (const auto &[method, args] : QList<std::pair<QString, QVariantList>>{
+                 { u"ChangeAllFans"_s, { QVariantMap{ { u"mode"_s, 1 } } } }, { u"ApplyProfile"_s, { u"quiet"_s, false } } }) {
+            const QDBusMessage r = fans.callWithArgumentList(QDBus::Block, method, args);
+            QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+            QCOMPARE(codeOf(r), u"unsupported"_s);
+        }
+        QVERIFY(signalProcess(*p, SIGTERM));
+        expectCleanExit(*p);
+        QVERIFY(QDir(QFileInfo(boost).path()).removeRecursively());
+    }
+
+    // Daemon.LastRefusal is about the asking connection's own calls; the error stays as it was (the text, nothing else)
+    void lastRefusalIsTheCallersOwn()
+    {
+        QTemporaryDir none, cfg;
+        QProcessEnvironment env;
+        env.insert(u"SOLWIND_PLUGIN_PATH"_s, none.path());
+        env.insert(u"XDG_CONFIG_HOME"_s, cfg.path());
+        auto p = start(env);
+        QTRY_VERIFY_WITH_TIMEOUT(nameOwned(), 5000);
+        {
+            QDBusConnection other = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"refused-client"_s);
+            QCOMPARE(lastRefusal(), QVariantMap());                       // never refused
+            QDBusInterface fans(service, u"/solwind/Fans"_s, u"solwind.Fans"_s);
+            const QDBusMessage mine = fans.call(u"SetBoost"_s, qlonglong(5));
+            QCOMPARE(mine.errorName(), u"solwind.Error.Failed"_s);
+            QCOMPARE(mine.arguments(), QVariantList{ mine.errorMessage() });
+            const QVariantMap kept{ { u"code"_s, u"no-plugin"_s }, { u"reason"_s, mine.errorMessage() } };
+            QCOMPARE(lastRefusal(), kept);
+            QCOMPARE(lastRefusal(other), QVariantMap());
+            const QDBusMessage theirs = QDBusInterface(service, u"/solwind/Keyboard"_s, u"solwind.Keyboard"_s, other)
+                                            .call(u"SetSource"_s, u"theme"_s);
+            QCOMPARE(codeOf(theirs, other), u"no-colors"_s);
+            QCOMPARE(lastRefusal(), kept);
+            // Neither a wrong argument nor a call that is taken changes it
+            QCOMPARE(fans.call(u"SetSafety"_s, 20).errorName(), u"solwind.Error.Usage"_s);
+            QCOMPARE(fans.call(u"SetBoost"_s, qlonglong(0)).type(), QDBusMessage::ReplyMessage);
+            QCOMPARE(lastRefusal(), kept);
+        }
+        QDBusConnection::disconnectFromBus(u"refused-client"_s);
+        QVERIFY(signalProcess(*p, SIGTERM));
+        expectCleanExit(*p);
+    }
+
+    // What is kept about a client goes with its connection, whether it also watched something or not
+    void refusalsAreDroppedWithTheConnection()
+    {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        ClientHints hints(bus);
+        Refuser refuser;
+        refuser.hints = &hints;
+        QVERIFY(bus.registerObject(u"/refuser"_s, &refuser, QDBusConnection::ExportScriptableSlots));
+        for (const bool watched : { false, true }) {
+            QString name;
+            {
+                QDBusConnection client = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"gone-client"_s);
+                name = client.baseService();
+                if (watched) hints.watch(name, u"fans"_s);
+                client.asyncCall(QDBusMessage::createMethodCall(bus.baseService(), u"/refuser"_s, u"test.Refuser"_s, u"No"_s));
+                QTRY_VERIFY(!hints.lastRefusal(name).isEmpty());
+                if (watched) hints.unwatch(name, u"fans"_s);                // (still followed, for the refusal)
+            }
+            QDBusConnection::disconnectFromBus(u"gone-client"_s);
+            QTRY_COMPARE(hints.lastRefusal(name), QVariantMap());
+        }
+        bus.unregisterObject(u"/refuser"_s);
     }
 
     // systemd's watchdog (WatchdogSec=): "WATCHDOG=1" to $NOTIFY_SOCKET while the main thread runs; not for a

@@ -463,6 +463,36 @@ private slots:
         advance(2000);
         QCOMPARE(file(u"pwm1_enable"_s), 2);
     }
+    // A temperature no running CPU has is none, by the same rule as solwindd's: one such read changes nothing, 15 s of it
+    // is 100 %
+    void implausibleTemperature()
+    {
+        for (const double bad : { 0.0, -40.0, 126.0 }) {
+            world();
+            auto c = holder();
+            QVERIFY(c);
+            const auto ping = [&] { QVERIFY(c->call({ { u"op"_s, u"ping"_s } }).value(u"ok"_s).toBool()); };
+            QCOMPARE(code(setFan(*c, 0, 60)), u"ok"_s);
+            temp(bad);
+            advance(1000);
+            QCOMPARE(file(u"pwm1"_s), 153);
+            temp(70);
+            advance(1000);
+            QCOMPARE(file(u"pwm1"_s), 153);
+            temp(bad);
+            ping();
+            advance(7000);
+            ping();
+            advance(7000);
+            ping();
+            QCOMPARE(file(u"pwm1"_s), 153);
+            advance(2100);
+            QCOMPARE(file(u"pwm1"_s), 255);
+            temp(70);
+            advance(1000);
+            QCOMPARE(file(u"pwm1"_s), 153);
+        }
+    }
     // Once the hard limit lets go, the speed asked (a Fixed one, never sent again) is written again
     void backToTheAskedSpeed()
     {

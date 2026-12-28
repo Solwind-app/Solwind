@@ -170,8 +170,8 @@ def fixed():
     out.append({"settings": sv({"fans": {"0": S(), "1": S(mode=2)}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F] + NT + [R, F, {"op": "clock", "ms": 14999}, R, F, {"op": "clock", "ms": 1}, R, F,
                                         {"op": "clock", "ms": 5000}, R, F] + T(50) + [R, F, R]})
-    # A Fixed fan whose own temperature is gone while the GPU's is read: the safety limit still sees heat, so it stays
-    # at its setting (a Curve fan following the CPU goes to full speed after 15 s)
+    # The CPU's temperature is gone while the GPU's is read: that tells nothing about the CPU, so a Fixed fan goes to full
+    # speed after 15 s as a Curve fan does
     out.append({"settings": sv({"fans": {"0": S(), "1": S(mode=2)}}), "sim": sim2(), "clock0": CLOCK0,
                 "steps": [R, F, {"op": "simFan", "fan": 0, "temp": None}, {"op": "simFan", "fan": 1, "temp": None},
                           {"op": "gpu", "v": 60}, R, F, {"op": "clock", "ms": 16000}, R, F, {"op": "clock", "ms": 1000}, R, F]})

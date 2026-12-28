@@ -80,7 +80,7 @@ private:
     void helperChange(int fan, int pct, const Done &done);
     void claim();                          // the lease, if it isn't held or asked for
     QString helperReason() const;          // why the helper doesn't take speeds now
-    // Fans asked to turn that read 0 RPM for notTurningMs: their position (they are given back by the caller)
+    // Fans given half their speed or more that read 0 RPM for notTurningMs: their position (they are given back by the caller)
     QList<int> notTurning();
     bool manual(int fan) const;            // it runs at a speed Solwind set, as far as the driver tells
     void finish(const Done &done, const QString &error);

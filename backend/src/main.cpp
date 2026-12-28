@@ -102,10 +102,10 @@ private:
     SampleHistory m_history;
     KeyboardController m_keyboard{ m_paths, m_settings, m_i18n };
     SleepWatch m_sleep{ QDBusConnection::systemBus() };
-    KeyboardApi m_keyboardApi{ m_keyboard, m_i18n };
+    KeyboardApi m_keyboardApi{ m_keyboard, m_i18n, m_hints };
     DaemonApi m_api{ m_paths, m_settings, m_i18n, m_loaded, &m_hints };
     SensorsApi m_sensorsApi{ m_sensors };
-    FansApi m_fansApi{ m_fan, m_fanPluginId, m_sensors, m_history, m_fans, m_fanState, m_i18n, m_settings };
+    FansApi m_fansApi{ m_fan, m_fanPluginId, m_sensors, m_history, m_fans, m_fanState, m_i18n, m_settings, m_hints };
     // What clients were last told; from connectParts() on (a publisher starts with the values of that moment)
     struct Published { PropertyPublisher sensors, fans, keyboard, daemon; };
     std::optional<Published> m_told;

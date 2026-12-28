@@ -15,6 +15,13 @@ namespace DBusUtil {
 inline constexpr char16_t errUsage[] = u"solwind.Error.Usage";
 inline constexpr char16_t errFailed[] = u"solwind.Error.Failed";
 
+// Why a Failed was sent, as a code a program can act on (Daemon.LastRefusal, docs/DBUS.md "Errors"). It is a
+// WriteBlocked code (core/WriteBlocked.h, which has its own) wherever that says why; these are the refusals it has no
+// state for. ("busy" is also the keyboard's WriteBlocked code: the same thing, something is still being done)
+inline constexpr char16_t codeUnsupported[] = u"unsupported";   // never here: this light, fan driver or installation
+inline constexpr char16_t codeNoColors[] = u"no-colors";        // the colour source hasn't the colours it needs
+inline constexpr char16_t codeBusy[] = u"busy";                 // again in a moment
+
 // Registers the D-Bus types above (before any object is registered)
 void registerTypes();
 
