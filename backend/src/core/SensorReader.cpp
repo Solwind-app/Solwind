@@ -3,14 +3,18 @@
 #include "fan/Temperature.h"
 
 #include <QByteArrayList>
+#include <QMap>
 #include <QProcess>
+#include <QSet>
 #include <QStandardPaths>
 
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace Qt::StringLiterals;
@@ -125,6 +129,37 @@ QByteArray run(const QString &prog, const QStringList &args, int timeoutMs, int 
 const QByteArrayList cardDrivers = { "i915", "xe", "amdgpu", "nouveau" };
 const QByteArrayList cpuDrivers = { "coretemp", "k10temp", "zenpower", "acpitz" };
 
+// One fdinfo text as drmClients() lines: nothing for a client that was seen already, or for a driver whose counters
+// aren't known here (i915_drm_client.c, amdgpu_fdinfo.c, xe_drm_client.c)
+void addClient(const QByteArray &fdinfo, QSet<QByteArray> &seen, QByteArray &out)
+{
+    struct Engine { QByteArray busy, total, capacity = "1"; };
+    QByteArray driver, client;
+    QMap<QByteArray, Engine> engines;
+    for (const QByteArray &line : fdinfo.split('\n')) {
+        const qsizetype c = line.indexOf(':');
+        if (c < 0 || !line.startsWith("drm-")) continue;
+        const QByteArray key = line.left(c);
+        const QByteArray value = line.mid(c + 1).trimmed().split(' ').first();   // (a unit may follow: "12 ns")
+        if (key == "drm-driver") driver = value;
+        else if (key == "drm-client-id") client = value;
+        else if (key.startsWith("drm-engine-capacity-")) engines[key.mid(20)].capacity = value;
+        else if (key.startsWith("drm-engine-")) engines[key.mid(11)].busy = value;
+        else if (key.startsWith("drm-cycles-")) engines[key.mid(11)].busy = value;
+        else if (key.startsWith("drm-total-cycles-")) engines[key.mid(17)].total = value;
+    }
+    const bool cycles = driver == "xe";
+    if (!(cycles || driver == "i915" || driver == "amdgpu") || client.isEmpty() || seen.contains(client)) return;
+    seen.insert(client);
+    timespec t{};
+    ::clock_gettime(CLOCK_MONOTONIC, &t);
+    out += "drm|" + client + '|' + QByteArray::number(qint64(t.tv_sec) * 1000000000 + t.tv_nsec) + '\n';
+    for (auto e = engines.cbegin(); e != engines.cend(); ++e) {
+        if (e->busy.isEmpty() || (cycles && e->total.isEmpty())) continue;
+        out += "drm|" + client + '|' + e.key() + '|' + e->busy + '|' + e->total + '|' + e->capacity + '\n';
+    }
+}
+
 } // namespace
 
 QString round(const Paths &paths, bool gpu, const Options &opt)
@@ -206,6 +241,44 @@ QString round(const Paths &paths, bool gpu, const Options &opt)
         if (!smiTemp.isEmpty() && !smiUsage.isEmpty()) out += "usage|gpu|" + smiUsage + '\n';
     }
     return QString::fromUtf8(out);
+}
+
+QString drmClients(const Paths &paths, const QString &pciAddress, const std::atomic<bool> *stop)
+{
+    if (pciAddress.isEmpty()) return QString();
+    const QByteArray card = paths.sys(u"/bus/pci/devices/"_s + pciAddress).toLocal8Bit();
+    // Reading an xe client's fdinfo takes a runtime PM reference: it would wake a sleeping card
+    const QByteArray rs = readLine(card + "/power/runtime_status").value;
+    if (rs == "suspended" || rs == "suspending") return QString();
+    QByteArrayList nodes;
+    for (const char *kind : { "card", "renderD" })
+        for (const QByteArray &n : glob(card + "/drm", kind)) nodes << "/dev/dri/" + n;
+    if (nodes.isEmpty()) return QString();
+
+    QByteArray out;
+    QSet<QByteArray> seen;
+    const QByteArray proc = paths.proc(QString()).toLocal8Bit();
+    const uid_t me = ::getuid();
+    const auto stopped = [stop] { return stop && *stop; };
+    for (const QByteArray &pid : glob(proc, "")) {
+        if (stopped()) return QString();
+        if (pid[0] < '1' || pid[0] > '9') continue;
+        const QByteArray process = proc + '/' + pid;
+        struct stat st;
+        if (::stat(process.constData(), &st) != 0 || st.st_uid != me) continue;
+        DIR *fds = ::opendir((process + "/fd").constData());
+        if (!fds) continue;                        // gone, or the kernel doesn't let us look into it
+        while (const dirent *e = ::readdir(fds)) {
+            if (stopped()) break;
+            // Only the link is looked at; fdinfo is read for this card's files alone
+            char target[64];
+            const ssize_t length = ::readlinkat(::dirfd(fds), e->d_name, target, sizeof target);
+            if (length <= 0 || !nodes.contains(QByteArray::fromRawData(target, length))) continue;
+            addClient(slurp(process + "/fdinfo/" + e->d_name).bytes, seen, out);
+        }
+        ::closedir(fds);
+    }
+    return stopped() ? QString() : QString::fromUtf8(out);
 }
 
 QString hwInfo(const Paths &paths, const std::atomic<bool> *stop)

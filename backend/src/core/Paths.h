@@ -16,6 +16,8 @@ struct Paths {
     static Paths fromEnvironment();
     // sys("/class/leds") -> /sys/class/leds, or <root>/sys/class/leds
     QString sys(const QString &path) const { return sysRoot + QStringLiteral("/sys") + path; }
+    // proc("/123/fd") -> /proc/123/fd, or <root>/proc/123/fd (the sensors' scan of this user's processes)
+    QString proc(const QString &path) const { return sysRoot + QStringLiteral("/proc") + path; }
     // nbfc("/etc/nbfc/nbfc.json"): an NBFC file, under nbfcRoot in tests
     QString nbfc(const QString &path) const { return nbfcRoot + path; }
     // udev("/etc/udev/rules.d/90-solwind.rules"): a udev rule file, under udevRoot in tests

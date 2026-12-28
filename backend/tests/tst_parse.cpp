@@ -148,6 +148,52 @@ private slots:
         QCOMPARE(p.hw.gpu, u"Radeon"_s);
         QCOMPARE(p.hw.igpu, QString());
     }
+    // The iGPU's usage: what its clients' engine counters did since the round before
+    void igpuUsage()
+    {
+        SensorParser p;
+        p.parseHw(u"gpu|0x8086|0000:00:02.0|[Iris]\ngpu|0x10de|0000:01:00.0|NVIDIA X\n"_s);
+        QCOMPARE(p.hw.igpuAddress, u"0000:00:02.0"_s);
+        const auto usage = [&](const QString &lines) {
+            p.parseDrm(lines);
+            p.parse(QString(), 0);
+            for (const Reading &r : p.readings)
+                if (r.label != u"iGPU"_s && !std::isnan(r.usage)) return -1.0;       // nobody else's
+            return p.readings.last().usage;
+        };
+        // (times in ns: 1000 per round, so a busy delta of 10 is 1 %)
+        QVERIFY(std::isnan(usage(u"drm|1|1000\ndrm|1|render|500||1\ndrm|1|video|0||2\n"_s)));   // nothing to compare with
+        // The busiest engine, not the sum: render 25 %, video 300 of 2 engines' 1000 = 15 %
+        QCOMPARE(usage(u"drm|1|2000\ndrm|1|render|750||1\ndrm|1|video|300||2\n"_s), 25.0);
+        // Clients add up; a new one has nothing to compare with yet
+        QCOMPARE(usage(u"drm|1|3000\ndrm|1|render|850||1\ndrm|2|3000\ndrm|2|render|90000||1\n"_s), 10.0);
+        QCOMPARE(usage(u"drm|1|4000\ndrm|1|render|950||1\ndrm|2|4000\ndrm|2|render|90200||1\n"_s), 30.0);
+        // A client that has gone takes nothing with it (and nothing negative)
+        QCOMPARE(usage(u"drm|1|5000\ndrm|1|render|1000||1\n"_s), 5.0);
+        // A counter that goes back counts as standing still until it is past the larger value again
+        QCOMPARE(usage(u"drm|1|6000\ndrm|1|render|400||1\n"_s), 0.0);
+        QCOMPARE(usage(u"drm|1|7000\ndrm|1|render|1100||1\n"_s), 10.0);
+        // More than the time that passed (counters catching up): 100
+        QCOMPARE(usage(u"drm|1|8000\ndrm|1|render|9000||1\n"_s), 100.0);
+        QVERIFY(std::isnan(usage(u"drm|1|8000\ndrm|1|render|9500||1\n"_s)));      // no time has passed
+        // No client (a sleeping card, nobody looks), then back: not compared with what was before
+        QVERIFY(std::isnan(usage(QString())));
+        QVERIFY(std::isnan(usage(u"drm|1|10000\ndrm|1|render|9900||1\n"_s)));
+        QCOMPARE(usage(u"drm|1|11000\ndrm|1|render|9950||1\n"_s), 5.0);
+        p.deactivate();
+        QVERIFY(std::isnan(p.readings.last().usage));
+        QVERIFY(std::isnan(usage(u"drm|1|90000\ndrm|1|render|9960||1\n"_s)));     // off in between
+        // xe: cycles against the GPU's own total, whatever the time says
+        QVERIFY(std::isnan(usage(u"drm|3|1\ndrm|3|rcs|100|5000|1\ndrm|3|ccs|0|5000|4\n"_s)));
+        QCOMPARE(usage(u"drm|3|2\ndrm|3|rcs|160|5200|1\ndrm|3|ccs|400|5200|4\n"_s), 50.0);
+        QVERIFY(std::isnan(usage(u"drm|3|3\ndrm|3|rcs|170|5200|1\n"_s)));         // the total didn't move
+        // amdgpu names an engine only once it was used: before that it was 0
+        QVERIFY(std::isnan(usage(u"drm|4|1000\n"_s)));
+        QCOMPARE(usage(u"drm|4|2000\ndrm|4|gfx|120||1\n"_s), 12.0);
+        // ... and one that is missing for a round (the driver moves its time around) keeps what it had
+        QCOMPARE(usage(u"drm|4|3000\ndrm|4|dec|10||1\n"_s), 1.0);
+        QCOMPARE(usage(u"drm|4|4000\ndrm|4|gfx|170||1\ndrm|4|dec|10||1\n"_s), 2.5);      // 50 over two rounds
+    }
     void round()
     {
         SensorParser p;

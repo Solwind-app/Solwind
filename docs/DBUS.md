@@ -207,10 +207,19 @@ Read while a client watches `fans`, while Solwind drives fans, or while notifica
 
 | Property | Type | |
 |---|---|---|
-| `Readings` | aa{sv} | One per tile: `label` (CPU, GPU, iGPU), `model`, `threads`, `value` (°C), `note` (`asleep`, `error`, `nosensor` or `""`), `usage` (%, NaN if not known) |
+| `Readings` | aa{sv} | One per tile: `label` (CPU, GPU, iGPU), `model`, `threads`, `value` (°C), `note` (`asleep`, `error`, `nosensor` or `""`), `usage` (%, NaN if not known; see below for the iGPU's) |
 | `Cpu`, `Gpu`, `HasGpu` | d, d, b | |
 | `Hardware` | a{sv} | `cpu`, `cores`, `gpu`, `igpu` (names) |
 | `Rpms`, `RpmWorks` | ad, b | The first fan driver's fan speeds; it has reported one above 0 |
+
+**The iGPU's `usage`** (up to Solwind 1.4.0 always `NaN`) is read only while a client watches `fans`, so it takes two
+readings, a few seconds, to appear. It comes from the usage counters the kernel keeps per program that uses the card
+(`/proc/<pid>/fdinfo`, drivers i915, xe and amdgpu), and it is that of the busiest of the card's engines (3D, copy, video
+and so on; where a card has two video engines, one of them working flat out reads as 50 %). solwindd runs as you, without
+extra privileges, so **it counts your own programs only**, and only those the kernel lets it look into: what other users'
+programs, a login screen or a program with extra privileges do on the card is missing, and so is what a program did just
+before it closed. The number can be lower than what a tool run as root shows. `NaN`: not known (nothing to compare with
+yet, the card sleeps, or its driver doesn't say).
 
 ## `/solwind/Keyboard` — `solwind.Keyboard`
 

@@ -83,6 +83,55 @@ private slots:
         FakeWorld::writeAt(power.arg(1), "active\n");
         QCOMPARE(lines().mid(1, 2), (QStringList{ u"amdgpu|edge|45000"_s, u"fan|amdgpu|1|900"_s }));
     }
+    // A card's DRM clients among the processes' file descriptors: once per client, only that card's, nothing while it sleeps
+    void drmClientsOfOneCard()
+    {
+        FakeWorld one;
+        Paths p;
+        p.sysRoot = one.sysRoot();
+        const QString igpu = u"0000:00:02.0"_s;
+        one.pci(igpu, "0x8086", "0x030000", "active");
+        one.drmNodes(igpu, { u"card1"_s, u"renderD128"_s });
+        const QByteArray i915 = "pos:\t0\ndrm-driver:\ti915\ndrm-client-id:\t7\ndrm-pdev:\t0000:00:02.0\n"
+                                "drm-total-system0:\t12 KiB\n"
+                                "drm-engine-render:\t5000 ns\ndrm-engine-video:\t40 ns\ndrm-engine-capacity-video:\t2\n";
+        one.fd(100, 3, "/dev/dri/renderD128", i915);
+        one.fd(100, 4, "/dev/dri/renderD128", i915);                       // the same client again (dup)
+        one.fd(200, 9, "/dev/dri/card1", i915);                            // ... and in another process
+        one.fd(200, 5, "/dev/dri/renderD129", "drm-driver:\ti915\ndrm-client-id:\t8\ndrm-engine-render:\t1 ns\n");   // another card
+        one.fd(200, 6, "/dev/null", "drm-driver:\ti915\ndrm-client-id:\t9\ndrm-engine-render:\t1 ns\n");
+        one.fd(200, 7, "/dev/dri/card1", "drm-driver:\tsomething\ndrm-client-id:\t10\ndrm-engine-render:\t1 ns\n");   // unknown
+        one.fd(200, 8, "/dev/dri/card1", "pos:\t0\nflags:\t02\n");         // says nothing
+        const auto lines = [&] {
+            QStringList out = SensorReader::drmClients(p, igpu).split(u'\n', Qt::SkipEmptyParts);
+            // (drm|client|time: the time is the real clock's)
+            for (QString &l : out)
+                if (l.count(u'|') == 2) l = l.section(u'|', 0, 1) + (l.section(u'|', 2).toLongLong() > 0 ? u"|t"_s : u"|?"_s);
+            out.sort();
+            return out;
+        };
+        QCOMPARE(lines(), (QStringList{ u"drm|7|render|5000||1"_s, u"drm|7|t"_s, u"drm|7|video|40||2"_s }));
+
+        // xe counts GPU cycles, with the total next to them
+        one.fd(300, 3, "/dev/dri/renderD128",
+               "drm-driver:\txe\ndrm-client-id:\t11\ndrm-cycles-rcs:\t30\ndrm-total-cycles-rcs:\t900\ndrm-engine-capacity-rcs:\t3\n");
+        QCOMPARE(lines().filter(u"|11|"_s), (QStringList{ u"drm|11|rcs|30|900|3"_s, u"drm|11|t"_s }));
+        // amdgpu names an engine only once the client has used it
+        one.fd(301, 3, "/dev/dri/renderD128", "drm-driver:\tamdgpu\ndrm-client-id:\t12\n");
+        QCOMPARE(lines().filter(u"|12|"_s), QStringList{ u"drm|12|t"_s });
+
+        // Asleep (or going to sleep): nothing is read, reading an xe client's fdinfo would wake it
+        for (const char *state : { "suspended\n", "suspending\n" }) {
+            FakeWorld::writeAt(one.sysRoot() + u"/sys/bus/pci/devices/"_s + igpu + u"/power/runtime_status"_s, state);
+            QCOMPARE(SensorReader::drmClients(p, igpu), QString());
+        }
+        FakeWorld::writeAt(one.sysRoot() + u"/sys/bus/pci/devices/"_s + igpu + u"/power/runtime_status"_s, "unsupported\n");
+        QVERIFY(!lines().isEmpty());
+        QCOMPARE(SensorReader::drmClients(p, u"0000:99:00.0"_s), QString());   // no such card
+        QCOMPARE(SensorReader::drmClients(p, QString()), QString());
+        const std::atomic<bool> stop{ true };                              // quitting: the look ends
+        QCOMPARE(SensorReader::drmClients(p, igpu, &stop), QString());
+    }
     // The CPU temperature a fan plugin and the fan helper go by comes from the same drivers as the one that is shown
     void cpuDriversOfTheFansAndOfTheReadings()
     {

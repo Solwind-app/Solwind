@@ -383,6 +383,11 @@ private slots:
 
     void readingsOverDBus()
     {
+        const QString igpu = u"0000:00:02.0"_s;
+        m_world.pci(igpu, "0x8086", "0x030000", "active");
+        m_world.drmNodes(igpu, { u"renderD128"_s });
+        m_world.write(u"lspci/0000:00:02.0"_s, "Device:\tRaptor Lake-P [Iris Xe Graphics]\n");
+        m_world.fd(100, 3, "/dev/dri/renderD128", "drm-driver:\ti915\ndrm-client-id:\t7\ndrm-engine-render:\t5000 ns\n");
         std::unique_ptr<QProcess> p;
         startAndWait(p);
         const QString fans = u"/solwind/Fans"_s, sens = u"/solwind/Sensors"_s;
@@ -407,6 +412,20 @@ private slots:
         QCOMPARE(sig, u"aa{sv}"_s);
         QCOMPARE(r[0].value(u"label"_s).toString(), u"CPU"_s);
         QVERIFY(r[0].contains(u"usage"_s));
+        // The iGPU's usage is looked for only while a client watches the fans
+        const auto igpuUsage = [&] {
+            for (const QVariantMap &row : getProperty(sens, u"solwind.Sensors"_s, u"Readings"_s).value<VariantMapList>())
+                if (row.value(u"label"_s) == u"iGPU"_s) return row.value(u"usage"_s).toDouble();
+            return -1.0;                                      // no such row
+        };
+        QVERIFY(std::isnan(igpuUsage()));
+        QDBusInterface api(service, path, service);
+        QCOMPARE(api.call(u"Watch"_s, u"fans"_s).type(), QDBusMessage::ReplyMessage);
+        QTRY_COMPARE_WITH_TIMEOUT(igpuUsage(), 0.0, 12000);   // known, and idle
+        QCOMPARE(api.call(u"Unwatch"_s, u"fans"_s).type(), QDBusMessage::ReplyMessage);
+        QTRY_VERIFY_WITH_TIMEOUT(std::isnan(igpuUsage()), 8000);
+        QDir(m_world.sysRoot() + u"/sys/bus/pci/devices/"_s + igpu).removeRecursively();
+        QDir(m_world.sysRoot() + u"/proc"_s).removeRecursively();
         QCOMPARE(getProperty(sens, u"solwind.Sensors"_s, u"Rpms"_s, &sig).value<DoubleList>(), (DoubleList{ 3100, 3400 }));
         QCOMPARE(sig, u"ad"_s);
         // RPM next to NBFC's fans (the driver has as many fans as NBFC)

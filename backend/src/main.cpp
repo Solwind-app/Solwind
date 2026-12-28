@@ -321,6 +321,7 @@ void Daemon::pace()
     const bool fast = m_hints.has(u"window"_s) || m_fans.controlling();
     m_fan.setFast(fast);
     m_sensors.setFast(fast);
+    m_sensors.setWatched(m_hints.has(u"fans"_s));  // the iGPU's usage costs a look through this user's processes
     m_sensors.setActive(m_hints.has(u"fans"_s) || m_fans.needsSensors() || m_settings.notifyOn(u"enabled"_s));
 }
 

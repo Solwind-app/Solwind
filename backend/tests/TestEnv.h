@@ -15,7 +15,9 @@
 #include <QTest>
 
 #include <csignal>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 // A signal to that one process. Never kill(0, ...): a process that has gone has no id (0), and 0 means the whole
 // process group - the test itself included
@@ -91,6 +93,10 @@ public:
                                    { QStringLiteral("critical"), f.critical } });
         const QJsonObject s{ { QStringLiteral("running"), running }, { QStringLiteral("readOnly"), readOnly }, { QStringLiteral("config"), config },
                              { QStringLiteral("temp"), temp }, { QStringLiteral("ignoreAuto"), QJsonArray() }, { QStringLiteral("fans"), fs } };
+        // Under the fake's lock, as its own writes are: a `nbfc set` the daemon still runs would otherwise save the
+        // state it read before this one over it
+        QFile lock(cct() + QStringLiteral("/lock"));
+        QVERIFY(lock.open(QIODevice::WriteOnly) && ::flock(lock.handle(), LOCK_EX) == 0);
         write(QStringLiteral("state.json"), QJsonDocument(s).toJson());
     }
 
@@ -115,6 +121,23 @@ public:
         writeAt(d + QStringLiteral("/vendor"), vendor + '\n');
         writeAt(d + QStringLiteral("/class"), cls + '\n');
         if (!rs.isEmpty()) writeAt(d + QStringLiteral("/power/runtime_status"), rs + '\n');
+    }
+
+    // ---------- fake /proc (under the fake /sys's root) and DRM ----------
+    // The /dev/dri nodes of a PCI device
+    void drmNodes(const QString &addr, const QStringList &nodes) const
+    {
+        for (const QString &n : nodes) QDir().mkpath(sysRoot() + QStringLiteral("/sys/bus/pci/devices/") + addr + QStringLiteral("/drm/") + n);
+    }
+    // A file descriptor of process <pid>: what it links to, and what its fdinfo says
+    void fd(int pid, int n, const QByteArray &target, const QByteArray &fdinfo) const
+    {
+        const QString p = sysRoot() + QStringLiteral("/proc/%1").arg(pid);
+        QDir().mkpath(p + QStringLiteral("/fd"));
+        const QByteArray link = QFile::encodeName(p + QStringLiteral("/fd/%1").arg(n));
+        ::unlink(link.constData());
+        QVERIFY(::symlink(target.constData(), link.constData()) == 0);
+        writeAt(p + QStringLiteral("/fdinfo/%1").arg(n), fdinfo);
     }
 
     // ---------- environment ----------
