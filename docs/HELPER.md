@@ -12,7 +12,7 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
 1. **Only the plugin's files and values.** Only the files a root-owned fan plugin in `/etc/solwind/plugins`
    names, in its driver's folder (checked again before every write). Speeds only as a percentage of the file's top
    value (`pwmMax`, or the driver's `fan<N>_max` for an RPM target), never below the plugin's `minPercent` or the
-   driver's `fan<N>_min`; a value that means automatic is never written as a speed. Mode files only its `manual` /
+   driver's `fan<N>_min` (one exception: *Measuring the lowest speed* below); a value that means automatic is never written as a speed. Mode files only its `manual` /
    `auto` / `reset`.
 2. **The fans go back when the client goes.** The writing connection holds a *lease*. When it closes (the kernel
    closes it however the process dies) or sends no ping for 15 s, every fan goes back to automatic. solwindd pings only
@@ -35,8 +35,35 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
 **The trust boundary is the user, not the program.** Any program of an allowed user can claim the lease while nobody
 holds it (for example while solwindd restarts); while solwindd holds it, others get `busy` (and while another program holds it, solwindd does: `WriteBlocked` `helper-busy` names it). What such a program can do
 is what solwindd can: speeds between the plugin's `minPercent` and 100 %, on that plugin's files only, under the
-helper's temperature limit, and the fans go back to automatic when it goes. Allow only users whose programs you trust
+helper's temperature limit, and the fans go back to automatic when it goes. While an untested plugin's test mark lasts, it
+can also measure, with speeds down to 30 % under the rules of the next section. Allow only users whose programs you trust
 with that.
+
+### Measuring the lowest speed
+
+(unreleased) `solwind plugin measure` ([PLUGINS.md](PLUGINS.md#the-lowest-speed)) has to write speeds below the
+plugin's `minPercent`: that is what it looks for. A claim with `"measure": true` allows it for that one lease. Not for every
+plugin: it must be `untested` and have a test mark, not be on one of its `unsafeBoards`, use `pwm<N>` files, and have an `rpm`
+file of its own for every fan; and the temperature must be readable and below 60 °C. Then, whatever the client does:
+
+- **Never below 30 %** (or the plugin's own `minPercent`, if that is lower), and below `minPercent` only after every fan
+  was seen turning at 100 % in this lease.
+- **A fan that doesn't turn** (or whose RPM can't be read) for 10 s in all while it has a speed: 100 %. A speed it had at any
+  moment since the last check counts, also if it is on automatic by then. On automatic the seconds don't go on, but only a
+  fan seen turning in 3 checks in a row starts again from 0.
+- **75 °C** (or `limit`, if lower), or no temperature for 3 s, on automatic too: 100 % until it is below 60 °C (3 °C below `limit`, if that is lower), then
+  automatic, and the lease ends. Not any more after a stop for a fan that doesn't turn: the fans are at 100 % then, and if the
+  client puts them on automatic, against heat only what every lease has is left (rule 6 above: 100 % if all of them stand still at 75 °C or more).
+- **10 minutes** after the claim: automatic, and the lease ends (unless it is at 100 % for the heat: then once it is cool).
+- **More than 5 s between two checks**, sleep included: automatic, and the lease ends.
+- **100 % that can't be written** when one of these rules asks for it (NBFC was started meanwhile): automatic, tried each second until
+  it took, and the lease ends. The fans aren't left at the speed measured.
+- **One at a time, and a minute between two**: a claim to measure while a measurement goes on is `busy`, one within 60 s after the last one
+  ended is `wait`, whoever asks (a new measurement starts all these seconds again). Only a restarted helper forgets it.
+
+After one of the first two stops only 100 % and automatic are taken (`measure-over`); the measurement itself never refuses
+those two. The other rules above hold as always. The lower floor ends with the lease: the next claim gets
+the plugin's `minPercent`. The seconds and minutes are design values, not measured on a fan.
 
 Anything wrong with `helper.conf` or the plugin file (missing, invalid, a link, not owned by root, writable by others):
 nobody writes and the fans go back to automatic. At most one write a second (newer speeds wait and replace older
@@ -87,11 +114,12 @@ is `{"ok": false, "code": "...", "error": "..."}`.
 |---|---|
 | `{"op":"hello","protocol":1}`, first | `{"ok":true,"protocol":1}`; another protocol: `code` `protocol`, closed |
 | `{"op":"claim","plugin":"HP/hp-wmi-fan","sha256":"<the file solwindd read>"}` | ok, or `busy`, `not-allowed`, `no-session`, `not-trusted`, `not-found`, `nbfc-runs`, `stale-plugin` (the files differ), `bad-config` |
-| `{"op":"set","fan":0,"pwm":"pwm1","percent":60}` (`pwm`: the fan's speed file, as the plugin writes it) | `{"ok":true,"pwm":153}` (the value written, in the file's own unit; `"pending":true` if it waits for the next second), or `hot`, `no-lease`, `bad-fan`, `not-trusted`, `write-failed` |
+| the same with `"measure":true` (unreleased) | `{"ok":true,"measuring":true}`, or also `cannot-measure`, `hot`, `wait` (with `seconds`: how long). An older helper answers without `measuring`: an ordinary lease, not a measurement |
+| `{"op":"set","fan":0,"pwm":"pwm1","percent":60}` (`pwm`: the fan's speed file, as the plugin writes it) | `{"ok":true,"pwm":153}` (the value written, in the file's own unit; `"pending":true` if it waits for the next second), or `hot`, `no-lease`, `bad-fan`, `not-trusted`, `write-failed`; measuring: `not-yet` (not every fan was seen turning at 100 %), `measure-over` |
 | `{"op":"auto","fan":0,"pwm":"pwm1"}` (`"fan":-1`: all) | ok, `hot` (rule 6) or another error |
-| `{"op":"ping"}` | `{"ok":true,"hot":false}` or `no-lease` |
+| `{"op":"ping"}` | `{"ok":true,"hot":false}` or `no-lease`; measuring: also `measuring`, and once a rule stopped it `stopped` (`standing`, `hot`, `no-temperature`) |
 | `{"op":"release"}` | every fan to automatic, the lease ends |
-| `{"op":"status"}` | the holder (`uid`, `pid`, `exe`, `plugin`, `hot`, `written`, `testingEndsInMs`) for an allowed user or the holder; others get only whether the fans are held |
+| `{"op":"status"}` | the holder (`uid`, `pid`, `exe`, `plugin`, `hot`, `written`, `testingEndsInMs`, `measuring` in a measurement) for an allowed user or the holder; others get only whether the fans are held |
 
 Limits: 64 connections, 4 per user; a connection without the lease that says nothing for 60 s is closed, and so is one
 that leaves 64 KiB of answers unread.

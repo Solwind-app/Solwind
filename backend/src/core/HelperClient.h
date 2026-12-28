@@ -27,9 +27,12 @@ public:
     // Connects if needed, greets, claims; answer: the claim's answer (ok, or code / error; "no-helper" if there is no
     // helper to connect to, "disconnected" if the connection closed before the answer)
     void claim(const QString &plugin, const QByteArray &sha256, Answer answer);
+    // The same to measure the plugin's lowest speed (docs/HELPER.md "Measuring"): only an answer with "measuring": true is
+    // a measurement, a helper that doesn't know it yet gives an ordinary lease
+    void claimToMeasure(const QString &plugin, const QByteArray &sha256, Answer answer);
     void set(int fan, const QString &pwm, int percent, Answer answer);
     void setAuto(int fan, const QString &pwm, Answer answer);   // fan -1 (pwm ""): all
-    void ping();
+    void ping(Answer answer = nullptr);   // (without the lease: nothing is sent, no answer)
     void status(Answer answer);
     void release();                       // the lease ends (the helper hands the fans back)
 
@@ -38,6 +41,7 @@ signals:
     void lost(const QString &why);
 
 private:
+    void claim(const QJsonObject &req, Answer answer);
     void send(const QJsonObject &req, Answer answer);
     void connected();
     void read();

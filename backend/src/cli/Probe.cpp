@@ -137,7 +137,7 @@ int probe::runProbe(const Paths &paths, const QString &outDir, const QString &la
         }
         err << t(u"Written: %1"_s).arg(path) << Qt::endl;
     }
-    err << Qt::endl << t(u"Next: go through the items to check, then solwind plugin check <file>. A fan plugin: set minPercent, then solwind helper install <file> and solwind helper test <Brand>/<name>. A keyboard plugin: put it in ~/.local/share/solwind/plugins/<Brand>/ and solwind restart (docs/PLUGINS.md)."_s) << Qt::endl;
+    err << Qt::endl << t(u"Next: go through the items to check, then solwind plugin check <file>. A fan plugin: solwind helper install <file> and solwind helper test <Brand>/<name>, then solwind plugin measure <file> for its minPercent. A keyboard plugin: put it in ~/.local/share/solwind/plugins/<Brand>/ and solwind restart (docs/PLUGINS.md)."_s) << Qt::endl;
     return 0;
 }
 

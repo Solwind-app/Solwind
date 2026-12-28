@@ -31,8 +31,8 @@ solwind plugin check ~/drafts/ASUS/asus-fan.plugin.json
 
 `probe` writes what the files say and lists apart what it couldn't know. Before you use a fan draft:
 
-- **`minPercent`** is 100 in the draft, so the fans never run slower than full speed. Find the lowest speed your fans
-  really run at (set a speed, watch the RPM) and lower it to that.
+- **`minPercent`** is 100 in the draft, so the fans never run slower than full speed. Leave it: `solwind plugin measure`
+  finds the lowest speed your fans really run at, once the plugin is installed (*The lowest speed* below).
 - **`auto`** (for `pwm<N>` files) is the mode file's value when you ran `probe`. Run it with nothing driving the fans (Solwind quit, no
   other fan program); otherwise it writes 2 and says so.
 - **`rpm`** pairs `fan<N>_input` with `pwm<N>`, the usual pairing but not a rule: set one fan faster than the other
@@ -209,12 +209,37 @@ says why.
 **On the real laptop**, plugged in, watching the temperature and RPM (`sensors`, or `watch -n1 cat
 /sys/class/hwmon/hwmon*/fan*_input`), check each:
 
-1. `solwind fan all fixed 30`, then `fixed 80`: the RPM follows, both ways.
+1. `solwind fan all fixed 30`, then `fixed 80`: the RPM follows, both ways. (Never below `minPercent`: with the draft's 100
+   it can't follow. Measure first, *The lowest speed* below.)
 2. `solwind fan all auto`: the firmware takes over again.
 3. `solwind quit`: back to automatic.
 4. A crash: `kill -KILL $(pidof solwindd)`: back to automatic at once.
 
 `solwind helper test <id> off` when you are done.
+
+### The lowest speed
+
+(unreleased) With the plugin installed for the helper and its test running (above):
+
+```sh
+solwind quit                                        # one program at a time drives the fans
+solwind plugin measure ./asus-fan.plugin.json       # the file you installed
+```
+
+It says what it does and asks. Then all fans run at 100 %, and 10 % slower every 15 seconds, at the lowest down to 30 %, while
+it reads their RPM; a single 0 RPM and that speed is out. The result is one step above the slowest speed at which all of them
+turned, so never below 40. If automatic lets them stop, it also tries whether they start again at that speed. Where it didn't
+see every fan start from a standstill, the result is at least 50: solwindd hands back a fan that stands still at 50 % or more,
+and below that nobody would notice. At the end the result is held for 2 more minutes, for a fan that stops only after a
+while; if one does, a step more is tried. After your yes it changes the number of `minPercent` in the file
+and nothing else; `trust` stays `untested`. Install the file again for the helper to use it.
+
+Leave the laptop plugged in, idle and awake for the 3 to 10 minutes, and listen: Ctrl+C gives the fans back at any time. If a
+fan stops, all go to 100 % at once; at 75 °C too. The fan helper watches this by itself
+([HELPER.md](HELPER.md#measuring-the-lowest-speed)); after a measurement it allows the next one a minute later.
+
+There is no result when a fan doesn't follow the speeds, doesn't turn again, or its RPM can't be read. It works for `pwm<N>`
+files with an `rpm` file of its own for every fan. Without `rpm` leave `minPercent` at 100: nobody would notice a fan that stands still.
 
 **Without real fans**, against a fake `/sys` and a D-Bus session of its own (in a Solwind-plugins checkout):
 

@@ -102,6 +102,9 @@ Kullanım: solwind [komut]
                      neyin kontrol edilmesi gerektiğini söyler
   plugin check <dosya>
                      Bir eklenti dosyasını Solwind'in okuduğu gibi kontrol et ve bu laptopta ne bulduğunu göster
+  plugin measure <dosya>
+                     Denenen bir fan eklentisinin fanlarının döndüğü en düşük hızı bul (fanlara yazar, önce sorar) ve
+                     istersen dosyaya minPercent olarak yaz
   helper allow | deny Fan yardımcısı (solwind-helper, root): kullanıcının fan hızı yazmasına izin ver / izni kaldır
   helper install <dosya | Marka/ad>
                      Fan eklentisini fan yardımcısı için kur (/etc/solwind/plugins; önce kontrol edilir);
@@ -170,6 +173,9 @@ Usage: solwind [command]
                      has to be checked
   plugin check <file>
                      Check a plugin file the way Solwind reads it, and show what it finds on this laptop
+  plugin measure <file>
+                     Find the lowest speed the fans of a plugin being tested run at (it writes to the fans, and asks
+                     first), and write it into the file as minPercent if you want
   helper allow | deny The fan helper (solwind-helper, root): let your user write fan speeds / take that back
   helper install <file | Brand/name>
                      Install a fan plugin for the fan helper (/etc/solwind/plugins; checked first);

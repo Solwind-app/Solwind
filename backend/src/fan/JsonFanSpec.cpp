@@ -270,6 +270,13 @@ JsonFanSpec::Trust JsonFanSpec::trustHere(const Paths &paths) const
     return driverKnowsBoards || testedHere(paths) ? Trust::WriteTested : Trust::Untested;
 }
 
+bool JsonFanSpec::everyFanShowsItsRpm() const
+{
+    QStringList files;
+    for (const Fan &f : fans) if (!f.rpm.isEmpty() && !files.contains(f.rpm)) files << f.rpm;
+    return files.size() == fans.size();
+}
+
 bool JsonFanSpec::testedHere(const Paths &paths) const { return testedBoards.contains(sysfs::dmi(paths, u"board_name"_s)); }
 
 bool JsonFanSpec::unsafeHere(const Paths &paths) const { return unsafeBoards.contains(sysfs::dmi(paths, u"board_name"_s)); }

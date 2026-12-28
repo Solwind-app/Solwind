@@ -926,6 +926,7 @@ private slots:
         QCOMPARE(lease.value(u"plugin"_s).toString(), u"HP/hp-wmi-fan"_s);
         QCOMPARE(lease.value(u"written"_s).toArray(), (QJsonArray{ 153, 153 }));
         // Not allowed (here: the list emptied, before the next check ends the lease): only whether they are held
+        h->tick();                                                  // (the check is done for this second)
         config("{\"allow\": []}");
         QCOMPARE(watcher.call({ { u"op"_s, u"status"_s } }).value(u"lease"_s), QJsonValue(true));
         config("{\"allow\": [" + QByteArray::number(::getuid()) + "]}");
@@ -1304,6 +1305,564 @@ private slots:
             QCOMPARE(admin({ u"--install"_s }, json), 1);
         }
     }
+
+private:
+    // ---------- measuring the lowest speed (claim's "measure") ----------
+    // An untested plugin as a draft has it (minPercent 100, "rpm" for both fans), being tested, both fans turning
+    void measureWorld(const QByteArray &minPercent = "100", const QByteArray &trust = R"("untested")")
+    {
+        world();
+        plugin(hpPlugin(trust).replace("\"pwm\": \"pwm1\"", "\"pwm\": \"pwm1\", \"rpm\": \"fan1_input\"")
+                              .replace("\"pwm\": \"pwm2\"", "\"pwm\": \"pwm2\", \"rpm\": \"fan2_input\"")
+                              .replace("\"minPercent\": 42", "\"minPercent\": " + minPercent));
+        rpm("3000", "3000");
+        mark(boot - 1000);
+    }
+    void rpm(const QByteArray &one, const QByteArray &two)
+    {
+        put(hw + u"/fan1_input"_s, one);
+        put(hw + u"/fan2_input"_s, two);
+    }
+    QJsonObject measureBy(Client &c)
+    {
+        return c.call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/hp-wmi-fan"_s }, { u"sha256"_s, QString::fromLatin1(sha()) }, { u"measure"_s, true } });
+    }
+    std::unique_ptr<Client> greeted()
+    {
+        auto c = std::make_unique<Client>();
+        return c->open(sock) && c->hello().value(u"ok"_s).toBool() ? std::move(c) : nullptr;
+    }
+    // Both clocks go on, a check a second, and the client pings (each 5 s, and at the end); its last answer
+    QJsonObject pass(Client *c, int seconds)
+    {
+        QJsonObject a;
+        for (int s = 0; s < seconds; ++s) {
+            t += 1000;
+            boot += 1'000'000'000;
+            h->tick();
+            if (c && (s % 5 == 4 || s == seconds - 1)) a = c->call({ { u"op"_s, u"ping"_s } });
+        }
+        return a;
+    }
+    // Long enough after a measurement for the next one
+    void minute() { boot += 60'000'000'000; }
+    static QJsonObject automatic(Client &c) { return c.call({ { u"op"_s, u"auto"_s }, { u"fan"_s, -1 } }); }
+    // Measuring, seen turning at 100 %, then both fans at this speed
+    std::unique_ptr<Client> measuringAt(int percent)
+    {
+        auto c = greeted();
+        if (!c || !measureBy(*c).value(u"measuring"_s).toBool()) return nullptr;
+        for (int p : { 100, percent }) {
+            for (int fan : { 0, 1 }) if (code(setFan(*c, fan, p)) != u"ok"_s) return nullptr;
+            pass(c.get(), 1);
+        }
+        return c;
+    }
+    bool bothAt(int pwm) const { return file(u"pwm1_enable"_s) == 1 && file(u"pwm1"_s) == pwm && file(u"pwm2"_s) == pwm; }
+
+private slots:
+    void measureClaim_data()
+    {
+        QTest::addColumn<QByteArray>("trust");
+        QTest::addColumn<QByteArray>("change");                 // of the plugin: "<from>><to>"
+        QTest::addColumn<double>("celsius");                    // (0: no temperature)
+        QTest::addColumn<bool>("marked");
+        QTest::addColumn<QString>("answer");
+        const QByteArray untested = R"("untested")";
+        QTest::newRow("untested, being tested") << untested << QByteArray() << 50.0 << true << u"ok"_s;
+        QTest::newRow("not being tested") << untested << QByteArray() << 50.0 << false << u"not-trusted"_s;
+        QTest::newRow("an unsafe board") << QByteArray(R"("untested", "unsafeBoards": ["8BBD"])") << QByteArray() << 50.0 << true << u"not-trusted"_s;
+        QTest::newRow("tested on this board") << QByteArray(R"("writeTested", "testedBoards": ["8BBD"])") << QByteArray() << 50.0 << true << u"cannot-measure"_s;
+        QTest::newRow("tested on another board") << QByteArray(R"("writeTested", "testedBoards": ["9999"])") << QByteArray() << 50.0 << true << u"cannot-measure"_s;
+        QTest::newRow("a fan without rpm") << untested << QByteArray(R"(, "rpm": "fan2_input">)") << 50.0 << true << u"cannot-measure"_s;
+        QTest::newRow("two fans, one rpm") << untested << QByteArray(R"(fan2_input>fan1_input)") << 50.0 << true << u"cannot-measure"_s;
+        QTest::newRow("60 C") << untested << QByteArray() << 60.0 << true << u"hot"_s;
+        QTest::newRow("59 C") << untested << QByteArray() << 59.0 << true << u"ok"_s;
+        QTest::newRow("no temperature") << untested << QByteArray() << 0.0 << true << u"cannot-measure"_s;
+    }
+    void measureClaim()
+    {
+        QFETCH(QByteArray, trust);
+        QFETCH(QByteArray, change);
+        QFETCH(double, celsius);
+        QFETCH(bool, marked);
+        QFETCH(QString, answer);
+        measureWorld("100", trust);
+        if (!change.isEmpty()) {
+            QFile f(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QByteArray before = f.readAll();
+            f.close();
+            const qsizetype cut = change.lastIndexOf('>');
+            plugin(QByteArray(before).replace(change.left(cut), change.mid(cut + 1)));
+            QVERIFY(read(f.fileName()) != before.trimmed());
+        }
+        temp(celsius);
+        if (!marked) QFile::remove(testing() + u"/HP/hp-wmi-fan"_s);
+        auto c = greeted();
+        QVERIFY(c);
+        const QJsonObject a = measureBy(*c);
+        QCOMPARE(code(a), answer);
+        QCOMPARE(a.value(u"measuring"_s).toBool(), answer == u"ok"_s);
+        QCOMPARE(h->hasLease(), answer == u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    void measureOnlyPwm()
+    {
+        measureWorld();
+        plugin(R"({ "solwind": 1, "id": "HP/hp-wmi-fan", "kind": "fan", "version": "1.0.0", "fan": { "trust": "untested", "hwmon": { "name": "hp" },
+            "zeroIsAutomatic": true, "minPercent": 40, "fans": [ { "name": "CPU Fan", "pwm": "fan1_target", "rpm": "fan1_input" } ] } })");
+        put(hw + u"/fan1_target"_s, "0");
+        put(hw + u"/fan1_min"_s, "1600");
+        put(hw + u"/fan1_max"_s, "5000");
+        auto c = greeted();
+        QVERIFY(c);
+        QCOMPARE(code(measureBy(*c)), u"cannot-measure"_s);
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+    }
+    // Below the plugin's minPercent only when measuring, only once both fans turned at 100 %, and never below 30 %
+    void measureFloor()
+    {
+        measureWorld();
+        auto c = greeted();
+        QVERIFY(c);
+        // (an ordinary claim, and one that says something else than true: the plugin's floor)
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        QCOMPARE(setFan(*c, 0, 30).value(u"pwm"_s).toInt(), 255);
+        QVERIFY(measureBy(*c).value(u"measuring"_s).toBool());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(code(setFan(*c, 0, 30)), u"not-yet"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        rpm("3000", "0");
+        for (int fan : { 0, 1 }) QCOMPARE(code(setFan(*c, fan, 100)), u"ok"_s);
+        pass(c.get(), 3);
+        QCOMPARE(code(setFan(*c, 0, 30)), u"not-yet"_s);
+        QVERIFY(bothAt(255));
+        rpm("3000", "3000");
+        pass(c.get(), 1);
+        // (30 % of 255 is 76.5)
+        for (int percent : { 30, 29, 1, 0 }) {
+            for (int fan : { 0, 1 }) QCOMPARE(setFan(*c, fan, percent).value(u"pwm"_s).toInt(), 77);
+            pass(c.get(), 1);
+            QVERIFY(bothAt(77));
+        }
+        // The same client's ordinary claim after it, and the next client's: the plugin's floor again
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(setFan(*c, 0, 30).value(u"pwm"_s).toInt(), 255);
+        c.reset();
+        QTRY_VERIFY(!h->hasLease());
+        minute();
+        c = measuringAt(30);
+        QVERIFY(c);
+        QVERIFY(bothAt(77));
+        c.reset();
+        QTRY_VERIFY(!h->hasLease());
+        c = holder();
+        QVERIFY(c);
+        t += 1000;
+        QCOMPARE(setFan(*c, 0, 30).value(u"pwm"_s).toInt(), 255);
+    }
+    // Only a true boolean asks for a measurement: anything else is an ordinary lease, with the plugin's floor
+    void measureOnlyWhenTrue()
+    {
+        measureWorld();
+        auto c = greeted();
+        QVERIFY(c);
+        for (const QJsonValue &v : { QJsonValue(1), QJsonValue(u"true"_s), QJsonValue(QJsonArray{ true }), QJsonValue(QJsonValue::Null) }) {
+            const QJsonObject a = c->call({ { u"op"_s, u"claim"_s }, { u"plugin"_s, u"HP/hp-wmi-fan"_s },
+                                            { u"sha256"_s, QString::fromLatin1(sha()) }, { u"measure"_s, v } });
+            QVERIFY(a.value(u"ok"_s).toBool());
+            QVERIFY(!a.contains(u"measuring"_s));
+            QCOMPARE(setFan(*c, 0, 0).value(u"pwm"_s).toInt(), 255);
+        }
+    }
+    // A plugin that may go lower than 30 % keeps its own floor while it is measured
+    void measureNeverRaisesTheFloor()
+    {
+        measureWorld("20");
+        auto c = measuringAt(20);
+        QVERIFY(c);
+        QVERIFY(bothAt(51));
+        QCOMPARE(setFan(*c, 0, 0).value(u"pwm"_s).toInt(), 51);
+    }
+    // A fan with a speed that doesn't turn (or whose RPM can't be read) for 10 s: 100 %, and then nothing slower
+    void measureStanding_data()
+    {
+        QTest::addColumn<QByteArray>("one");
+        QTest::addColumn<QByteArray>("two");
+        QTest::newRow("one stands") << QByteArray("1200") << QByteArray("0");
+        QTest::newRow("both stand") << QByteArray("0") << QByteArray("0");
+        QTest::newRow("not readable") << QByteArray("1200") << QByteArray("x");
+    }
+    void measureStanding()
+    {
+        QFETCH(QByteArray, one);
+        QFETCH(QByteArray, two);
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        rpm(one, two);
+        QVERIFY(pass(c.get(), 9).value(u"measuring"_s).toBool());
+        QVERIFY(bothAt(77));
+        const QJsonObject a = pass(c.get(), 1);
+        QVERIFY(bothAt(255));
+        QCOMPARE(a.value(u"measuring"_s), QJsonValue(false));
+        QCOMPARE(a.value(u"stopped"_s).toString(), u"standing"_s);
+        // Turning again changes nothing: only 100 % and automatic are taken
+        rpm("5000", "5000");
+        pass(c.get(), 5);
+        QVERIFY(bothAt(255));
+        QCOMPARE(code(setFan(*c, 0, 99)), u"measure-over"_s);
+        QCOMPARE(code(setFan(*c, 0, 100)), u"ok"_s);
+        QCOMPARE(code(automatic(*c)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        QCOMPARE(code(setFan(*c, 0, 30)), u"measure-over"_s);
+        QCOMPARE(code(setFan(*c, 0, 100)), u"ok"_s);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        // Ten minutes after the start it is over also like this
+        pass(c.get(), 600);
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // Before it was seen turning at 100 %: the same for the speeds the plugin allows anyway; at 100 % it stays there
+    void measureStandingFromTheStart()
+    {
+        measureWorld("42");
+        rpm("3000", "0");
+        auto c = greeted();
+        QVERIFY(c);
+        QVERIFY(measureBy(*c).value(u"measuring"_s).toBool());
+        for (int fan : { 0, 1 }) QCOMPARE(code(setFan(*c, fan, 100)), u"ok"_s);
+        QVERIFY(pass(c.get(), 30).value(u"measuring"_s).toBool());
+        QVERIFY(bothAt(255));
+        for (int fan : { 0, 1 }) QCOMPARE(code(setFan(*c, fan, 60)), u"ok"_s);
+        pass(c.get(), 5);
+        QVERIFY(bothAt(153));
+        QCOMPARE(pass(c.get(), 6).value(u"stopped"_s).toString(), u"standing"_s);
+        QVERIFY(bothAt(255));
+    }
+    // On automatic a fan may stand still. A moment there doesn't start the 10 s again: only turning does, 3 checks in a row
+    void measureStandingOnAutomatic()
+    {
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        QCOMPARE(code(automatic(*c)), u"ok"_s);
+        rpm("0", "0");
+        QVERIFY(pass(c.get(), 30).value(u"measuring"_s).toBool());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        for (int i = 0; i < 4; ++i) {
+            for (int fan : { 0, 1 }) setFan(*c, fan, 30);
+            pass(c.get(), 4);
+            automatic(*c);
+            pass(c.get(), 1);
+        }
+        QCOMPARE(c->call({ { u"op"_s, u"ping"_s } }).value(u"stopped"_s).toString(), u"standing"_s);
+    }
+    void measureTurningAgain_data()
+    {
+        QTest::addColumn<int>("turns");                         // seconds, between 8 s of standing still
+        QTest::addColumn<bool>("goesOn");
+        QTest::newRow("a moment") << 1 << false;
+        QTest::newRow("two checks") << 2 << false;
+        QTest::newRow("three checks") << 3 << true;
+    }
+    void measureTurningAgain()
+    {
+        QFETCH(int, turns);
+        QFETCH(bool, goesOn);
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        for (int i = 0; i < 3; ++i) {
+            rpm("0", "0");
+            pass(c.get(), 8);
+            rpm("900", "900");
+            pass(c.get(), turns);
+        }
+        QCOMPARE(c->call({ { u"op"_s, u"ping"_s } }).value(u"measuring"_s).toBool(), goesOn);
+        QVERIFY(bothAt(goesOn ? 77 : 255));
+    }
+    // A client that has a speed only between the checks, and is on automatic at each of them: the fans had the speed
+    void measureBetweenTheChecks()
+    {
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        automatic(*c);
+        rpm("0", "0");
+        int s = 0;
+        for (; s < 30 && file(u"pwm1"_s) != 255; ++s) {
+            pass(nullptr, 1);
+            setFan(*c, 0, 30);
+            c->call({ { u"op"_s, u"ping"_s } });
+            if (file(u"pwm1"_s) != 255) automatic(*c);
+        }
+        QVERIFY2(s >= 9 && s <= 11, qPrintable(QString::number(s)));
+        QCOMPARE(c->call({ { u"op"_s, u"ping"_s } }).value(u"stopped"_s).toString(), u"standing"_s);
+        QVERIFY(bothAt(255));
+    }
+    // A new measurement would start every rule again: none while one goes on, and none in the minute after it, whoever asks
+    void measureAgain()
+    {
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        QCOMPARE(code(measureBy(*c)), u"busy"_s);
+        QVERIFY(bothAt(77));
+        rpm("0", "0");
+        QCOMPARE(pass(c.get(), 10).value(u"stopped"_s).toString(), u"standing"_s);
+        QCOMPARE(code(measureBy(*c)), u"busy"_s);
+        QVERIFY(bothAt(255));
+        rpm("3000", "3000");
+        QCOMPARE(code(c->call({ { u"op"_s, u"release"_s } })), u"ok"_s);
+        const QJsonObject a = measureBy(*c);
+        QCOMPARE(code(a), u"wait"_s);
+        QCOMPARE(a.value(u"seconds"_s).toInt(), 60);
+        // (an ordinary lease isn't a measurement, and ending one doesn't count)
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        pass(c.get(), 30);
+        c.reset();
+        QTRY_VERIFY(!h->hasLease());
+        c = greeted();
+        QVERIFY(c);
+        pass(c.get(), 29);
+        QCOMPARE(measureBy(*c).value(u"seconds"_s).toInt(), 1);
+        QVERIFY(!h->hasLease());
+        pass(c.get(), 1);
+        QVERIFY(measureBy(*c).value(u"measuring"_s).toBool());
+        // Left for an ordinary lease it has ended too
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        QCOMPARE(code(measureBy(*c)), u"wait"_s);
+        QVERIFY(h->hasLease());
+    }
+    // With a mode file per fan: the one on automatic may stand still next to one that is measured
+    void measureOneOnAutomatic()
+    {
+        measureWorld();
+        QByteArray json = read(plugins() + u"/HP/hp-wmi-fan.plugin.json"_s);
+        plugin(json.replace("pwm1_enable", "pwm{n}_enable"));
+        put(hw + u"/pwm2_enable"_s, "2");
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        QCOMPARE(code(c->call({ { u"op"_s, u"auto"_s }, { u"fan"_s, 1 }, { u"pwm"_s, u"pwm2"_s } })), u"ok"_s);
+        rpm("900", "0");
+        QVERIFY(pass(c.get(), 30).value(u"measuring"_s).toBool());
+        QCOMPARE(file(u"pwm2_enable"_s), 2);
+        QCOMPARE(file(u"pwm1"_s), 77);
+        rpm("0", "0");
+        QCOMPARE(pass(c.get(), 11).value(u"stopped"_s).toString(), u"standing"_s);
+        QCOMPARE(file(u"pwm1"_s), 255);
+        QCOMPARE(file(u"pwm2"_s), 255);
+    }
+    // 75 °C (or helper.conf's lower limit), or no temperature for 3 s: 100 % until it is cool, then automatic
+    void measureHeat_data()
+    {
+        QTest::addColumn<QByteArray>("limit");
+        QTest::addColumn<double>("fine");
+        QTest::addColumn<double>("hot");                        // (0: none)
+        QTest::addColumn<int>("seconds");
+        QTest::addColumn<QString>("why");
+        QTest::newRow("75 C") << QByteArray("95") << 74.9 << 75.0 << 1 << u"hot"_s;
+        QTest::newRow("a lower limit") << QByteArray("70") << 69.9 << 70.0 << 1 << u"hot"_s;
+        QTest::newRow("no temperature") << QByteArray("95") << 74.9 << 0.0 << 4 << u"no-temperature"_s;
+    }
+    void measureHeat()
+    {
+        QFETCH(QByteArray, limit);
+        QFETCH(double, fine);
+        QFETCH(double, hot);
+        QFETCH(int, seconds);
+        QFETCH(QString, why);
+        measureWorld();
+        config("{\"allow\": [" + QByteArray::number(::getuid()) + "], \"limit\": " + limit + "}");
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        temp(fine);
+        QVERIFY(pass(c.get(), 5).value(u"measuring"_s).toBool());
+        temp(hot);
+        if (seconds > 1) {
+            QVERIFY(pass(c.get(), seconds - 1).value(u"measuring"_s).toBool());
+            QVERIFY(bothAt(77));
+        }
+        QCOMPARE(pass(c.get(), 1).value(u"stopped"_s).toString(), why);
+        QVERIFY(bothAt(255));
+        QVERIFY(code(setFan(*c, 0, 60)) != u"ok"_s);
+        QCOMPARE(code(setFan(*c, 0, 100)), u"ok"_s);
+        // (not back at 60 °C, nor after the ten minutes: it would only get hot again)
+        temp(60);
+        pass(c.get(), 610);
+        QVERIFY(bothAt(255));
+        temp(59);
+        QCOMPARE(code(pass(c.get(), 1)), u"no-lease"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // Automatic isn't refused for it
+        minute();
+        c = measuringAt(30);
+        QVERIFY(c);
+        temp(hot);
+        pass(c.get(), seconds);
+        QVERIFY(bothAt(255));
+        QCOMPARE(code(automatic(*c)), u"ok"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // On automatic the same: whether the fans turn there or not, and a client can't hide behind it
+    void measureHeatOnAutomatic_data()
+    {
+        QTest::addColumn<double>("celsius");
+        QTest::addColumn<int>("seconds");
+        QTest::addColumn<QString>("why");
+        QTest::newRow("75 C") << 75.0 << 1 << u"hot"_s;
+        QTest::newRow("no temperature") << 0.0 << 4 << u"no-temperature"_s;
+    }
+    void measureHeatOnAutomatic()
+    {
+        QFETCH(double, celsius);
+        QFETCH(int, seconds);
+        QFETCH(QString, why);
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        QCOMPARE(code(automatic(*c)), u"ok"_s);
+        QVERIFY(pass(c.get(), 5).value(u"measuring"_s).toBool());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        temp(celsius);
+        QCOMPARE(pass(c.get(), seconds).value(u"stopped"_s).toString(), why);
+        QVERIFY(bothAt(255));
+        rpm("5000", "5000");
+        temp(59);
+        pass(c.get(), 2);
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // A rule stops the measurement and 100 % can't be written: not left at the speed measured but automatic, and that again
+    // each second until it took
+    void measureStopNotWritten()
+    {
+        for (const bool standing : { true, false }) {
+            measureWorld();
+            auto c = measuringAt(30);
+            QVERIFY(c);
+            if (standing) rpm("0", "0");
+            else temp(76);
+            put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+            QCOMPARE(code(pass(c.get(), standing ? 10 : 1)), u"no-lease"_s);
+            QVERIFY(!h->hasLease());
+            QCOMPARE(file(u"pwm1_enable"_s), 2);
+        }
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        temp(76);
+        for (const char *f : { "/pwm1", "/pwm1_enable" }) QFile::setPermissions(hw + QLatin1String(f), QFile::ReadOwner);
+        QCOMPARE(code(pass(c.get(), 3)), u"no-lease"_s);
+        QVERIFY(bothAt(77));
+        QFile::setPermissions(hw + u"/pwm1_enable"_s, QFile::ReadOwner | QFile::WriteOwner);
+        pass(c.get(), 1);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // The same for fans that were at 100 % for a standstill in the heat when the measurement began
+        measureWorld();
+        c = holder();
+        QVERIFY(c);
+        c.reset();
+        QTRY_VERIFY(!h->hasLease());
+        rpm("0", "0");
+        temp(80);
+        pass(nullptr, 7);
+        QVERIFY(bothAt(255));
+        temp(59);
+        c = greeted();
+        QVERIFY(c && measureBy(*c).value(u"measuring"_s).toBool());
+        temp(76);
+        put(root() + u"/run/nbfc_service.pid"_s, QByteArray::number(::getpid()));
+        QCOMPARE(code(pass(c.get(), 1)), u"no-lease"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // Stopped, and only then a 100 % that fails: the same
+        measureWorld();
+        c = measuringAt(30);
+        QVERIFY(c);
+        temp(76);
+        QCOMPARE(pass(c.get(), 1).value(u"stopped"_s).toString(), u"hot"_s);
+        QFile::setPermissions(hw + u"/pwm1"_s, QFile::ReadOwner);
+        QCOMPARE(code(setFan(*c, 0, 100)), u"write-failed"_s);
+        QCOMPARE(code(pass(c.get(), 1)), u"no-lease"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    void measureTenMinutes()
+    {
+        measureWorld();
+        auto c = measuringAt(30);                               // (2 s of them)
+        QVERIFY(c);
+        pass(c.get(), 597);
+        QVERIFY(h->hasLease());
+        QVERIFY(bothAt(77));
+        pass(c.get(), 1);
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+    // More than 5 s between two checks, of the clock that counts a sleep: automatic, whoever comes first when it is awake
+    void measureSleep()
+    {
+        const QJsonObject ping{ { u"op"_s, u"ping"_s } };
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        boot += 4'000'000'000;                                  // (and the second of the check itself)
+        QCOMPARE(code(pass(c.get(), 1)), u"ok"_s);
+        QVERIFY(bothAt(77));
+        boot += 5'100'000'000;                                  // the timer
+        h->tick();
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        minute();
+        c = measuringAt(30);
+        QVERIFY(c);
+        boot += 5'100'000'000;                                  // a request
+        QCOMPARE(code(setFan(*c, 0, 40)), u"no-lease"_s);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // An ordinary lease outlives a sleep
+        QCOMPARE(code(claimBy(*c)), u"ok"_s);
+        boot += 60'000'000'000;
+        h->tick();
+        QCOMPARE(code(c->call(ping)), u"ok"_s);
+    }
+    // The client dies or hangs, its test ends, the helper itself dies: automatic
+    void measureEnds()
+    {
+        measureWorld();
+        auto c = measuringAt(30);
+        QVERIFY(c);
+        c->s.abort();
+        QTRY_VERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        minute();
+        c = measuringAt(30);
+        QVERIFY(c);
+        pass(nullptr, 14);
+        QVERIFY(bothAt(77));
+        pass(nullptr, 1);
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        minute();
+        c = measuringAt(30);
+        QVERIFY(c);
+        QFile::remove(testing() + u"/HP/hp-wmi-fan"_s);         // (solwind helper test ... off)
+        pass(c.get(), 1);
+        QVERIFY(!h->hasLease());
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+        // Killed: what it leaves is on manual, and the one ExecStopPost starts finds it
+        mark(boot - 1000);
+        put(hw + u"/pwm1_enable"_s, "1");
+        put(hw + u"/pwm1"_s, "77");
+        HelperOptions o = adminOptions();
+        o.paths.nbfcRoot = root();
+        HelperServer after(o);
+        after.boottime = [this] { return boot; };
+        QCOMPARE(after.handBackLeftManual().size(), 1);
+        QCOMPARE(file(u"pwm1_enable"_s), 2);
+    }
+
     // The program itself, as the service and the launcher run it (environment instead of the real folders)
     void theProgram()
     {

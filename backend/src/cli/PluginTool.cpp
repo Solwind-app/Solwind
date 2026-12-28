@@ -3,6 +3,7 @@
 #include "CatalogStore.h"
 #include "ToolProcess.h"
 #include "core/I18n.h"
+#include "Measure.h"
 #include "Probe.h"
 #include "core/JsonPlugin.h"
 #include "core/PluginLoader.h"
@@ -11,6 +12,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -21,6 +23,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QTimer>
 
 #include <algorithm>
 #include <cstdio>
@@ -65,6 +68,14 @@ constexpr int kAskMs = 10000;
 
 struct HelperPlugin;
 struct Row;
+
+bool typedYes(const QString &question, QTextStream &out)
+{
+    out << question << ' ' << Qt::flush;
+    QTextStream in(stdin);
+    const QString a = in.readLine().trimmed().toLower();
+    return a == u"yes"_s || a == u"evet"_s;
+}
 
 class Runner
 {
@@ -621,10 +632,7 @@ int Runner::setTesting(const QString &id, bool on, bool yes)
         << t(u"Test it plugged in, watching the temperatures and the fan speeds (RPM). Stop it with: solwind plugin test %1 off"_s).arg(id) << Qt::endl;
     if (!yes) {
         if (!::isatty(0)) return fail(t(u"Not asked in a terminal: add --yes to confirm"_s));
-        out << t(u"Test it? Type yes:"_s) << ' ' << Qt::flush;
-        QTextStream in(stdin);
-        const QString a = in.readLine().trimmed().toLower();
-        if (a != u"yes"_s && a != u"evet"_s) { out << t(u"Nothing changed."_s) << Qt::endl; return 1; }
+        if (!typedYes(t(u"Test it? Type yes:"_s), out)) { out << t(u"Nothing changed."_s) << Qt::endl; return 1; }
     }
     QFile m(marker);
     if (!m.open(QIODevice::WriteOnly)) return fail(t(u"Can't change %1"_s).arg(marker));
@@ -641,7 +649,7 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
     const QString cmd = args.value(0);
     const QStringList rest = args.mid(1);
     auto usage = [&] {
-        err << i18n.tIn(options.lang, u"Usage: solwind plugin list [--offline] | install <name> | install --source <folder> <name> | update [<name>...] | remove <name> | enable <name> | disable <name> | test <name> [off] | probe [--out <folder>] | check <file>"_s)
+        err << i18n.tIn(options.lang, u"Usage: solwind plugin list [--offline] | install <name> | install --source <folder> <name> | update [<name>...] | remove <name> | enable <name> | disable <name> | test <name> [off] | probe [--out <folder>] | check <file> | measure <file>"_s)
             << Qt::endl;
         return 2;
     };
@@ -660,6 +668,16 @@ int run(const QStringList &args, const Options &options, const I18n &i18n, QText
         return probe::runProbe(paths, rest[1], options.lang, i18n, out, err);
     if (cmd == u"check"_s && rest.size() == 1)
         return probe::runCheck(paths, rest[0], PluginLoader::helperFolder(), options.lang, i18n, out, err);
+    if (cmd == u"measure"_s && rest.size() == 1) {
+        if (!::isatty(0)) {
+            err << i18n.tIn(options.lang, u"Only in a terminal: it asks before it begins"_s) << Qt::endl;
+            return 1;
+        }
+        return measure::run({ .paths = paths, .file = rest[0], .helperDir = PluginLoader::helperFolder(), .lang = options.lang,
+                              .yes = [&out](const QString &question) { return typedYes(question, out); },
+                              .wait = [](int ms) { QEventLoop l; QTimer::singleShot(ms, &l, &QEventLoop::quit); l.exec(); } },
+                            i18n, out, err);
+    }
     if (cmd == u"fetch"_s && rest.size() == 1) {
         // (what it says goes to err: out is the plugin's text only)
         Runner quiet(options, i18n, err, err);

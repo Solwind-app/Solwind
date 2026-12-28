@@ -57,6 +57,18 @@ constexpr double maxLimit = 95, hyst = 3;
 // in under half a minute). Standing still at stillHot °C for stillMs: 100 % until below cooled °C
 constexpr qint64 watchMs = 180000, stillMs = 5000;
 constexpr double stillHot = 75, cooled = 60;
+// Measuring the lowest safe speed of an untested plugin (claim's "measure", solwind plugin measure): the plugin's
+// minPercent gives way down to measureFloor % (never a higher floor than its own), and until the measurement ends these
+// hold whatever the client does. A fan given a speed that doesn't turn for measureStillMs in all (only measureTurns checks
+// in a row that see it turn set that back), or stillHot °C, or no temperature for measureNoTempMs, on automatic too: 100 %.
+// measureMs after its start, or a gap of more than measureGapMs between two checks (the computer slept, the helper hung):
+// automatic. The next measurement, whoever's, begins measurePauseMs after the last one at the earliest: a new one starts
+// all of these again. All in CLOCK_BOOTTIME, which counts a sleep. The times are design values, chosen for these reasons
+// and not measured on a fan: a fan needs seconds to start from a standstill; one reading that fails is no reason yet; the
+// whole measurement takes some minutes; the checks are a second apart
+constexpr int measureFloor = 30;
+constexpr qint64 measureStillMs = 10000, measureNoTempMs = 3000, measureMs = 600000, measureGapMs = 5000, measurePauseMs = 60000;
+constexpr int measureTurns = 3;
 constexpr int maxLine = 4096, maxClients = 64, maxPerUid = 4;
 constexpr qint64 maxOutput = 64 * 1024;   // replies a client doesn't read: closed beyond this
 constexpr qint64 idleMs = 60000;           // a connection without the lease that says nothing for this long is closed
@@ -112,6 +124,12 @@ private:
     bool handBackAll(FanDriver &d);            // every mode file to automatic; false: one write failed
     void retryHandBacks();                     // the ones that failed, again (each second, until they took)
     void hotRule();
+    // Measuring (helper::measureFloor): the claim's own conditions (empty, or the refusal), its rules, once a second
+    QJsonObject cannotMeasure(const FanDriver &d, double limit) const;
+    void measureRule();
+    void stopMeasuring(const QString &code, const QString &why);   // 100 %, and the plugin's own lowest speed again
+    void applyOrEnd();                         // never left at a measured speed: what can't be written ends the lease
+    bool measureGap();                         // too long since the last check: the lease has ended, the fans are back
     double temperature(const FanDriver &d) const;   // what the plugin goes by, °C; NaN if it can't be read or can't be true
     // Watches fans that are the firmware's again (helper::watchMs)
     struct Standstill {
@@ -131,6 +149,7 @@ private:
     class QSocketNotifier *m_notifier = nullptr;
     QList<Client *> m_clients;
     std::unique_ptr<Lease> m_lease;
+    std::optional<qint64> m_measured;          // ms of CLOCK_BOOTTIME: the last measurement ended
     QTimer m_timer;
     qint64 m_lastCheck = -1;                   // when the files were checked last (tick)
     std::vector<std::unique_ptr<FanDriver>> m_handBacks;   // hand-backs that failed: tried again

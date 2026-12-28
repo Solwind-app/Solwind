@@ -275,7 +275,7 @@ QList<plugindraft::Draft> plugindraft::fans(const Paths &paths, QStringList *not
             d.verify << t(u"\"temperature\": no CPU temperature found (coretemp / k10temp / zenpower): the safety limit can't work without one"_s);
         }
         if (way->minPercent == 100)
-            d.verify << t(u"\"minPercent\": 100 in the draft (the fans never go slower than full speed while Solwind drives them). Find the lowest speed your fans really run at, and lower it to that: it can't be read from the files"_s);
+            d.verify << t(u"\"minPercent\": 100 in the draft (the fans never go slower than full speed while Solwind drives them). Find the lowest speed your fans really run at, and lower it to that: it can't be read from the files (solwind plugin measure <file> finds it if every fan has its \"rpm\")"_s);
         d.verify << t(u"\"match\": only this board (%1). Another laptop with the same driver needs its board added, after it was tried there"_s).arg(board.isEmpty() ? u"?"_s : board);
         // (pieces joined, not .arg(): a label read from the driver could hold a "%1")
         QString json = u"{\n    \"solwind\": 1,\n    \"id\": "_s + q(d.id) + u",\n    \"kind\": \"fan\",\n"_s

@@ -147,7 +147,8 @@ install(TARGETS solwindd RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 set(SOLWIND_PLUGIN_TOOL "${CMAKE_CURRENT_SOURCE_DIR}/src/cli")
 set(SOLWIND_PLUGIN_TOOL_SOURCES ${SOLWIND_PLUGIN_TOOL}/PluginTool.cpp ${SOLWIND_PLUGIN_TOOL}/Catalog.cpp
     ${SOLWIND_PLUGIN_TOOL}/CatalogStore.cpp
-    ${SOLWIND_PLUGIN_TOOL}/ToolProcess.cpp ${SOLWIND_PLUGIN_TOOL}/Probe.cpp)
+    ${SOLWIND_PLUGIN_TOOL}/ToolProcess.cpp ${SOLWIND_PLUGIN_TOOL}/Probe.cpp
+    ${SOLWIND_PLUGIN_TOOL}/Measure.cpp)
 add_executable(solwind-plugin src/cli/plugin_main.cpp ${SOLWIND_PLUGIN_TOOL_SOURCES})
 target_link_libraries(solwind-plugin PRIVATE solwind_core)
 

@@ -104,6 +104,8 @@ struct JsonFanSpec {
         const Trust t = trustHere(paths);
         return t == Trust::WriteTested || (testing && t == Trust::Untested);
     }
+    // Every fan has an "rpm" file and none another fan's: a fan that stands still can't hide behind one that turns
+    bool everyFanShowsItsRpm() const;
     bool sharedMode() const { return !zeroIsAutomatic && !modeFile.contains(QLatin1String("{n}")); }
     QString modeOf(int fan) const
     {

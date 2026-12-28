@@ -87,13 +87,23 @@ void HelperClient::closed(const QString &why)
 
 void HelperClient::claim(const QString &plugin, const QByteArray &sha256, Answer answer)
 {
+    claim({ { u"op"_s, u"claim"_s }, { u"plugin"_s, plugin }, { u"sha256"_s, QString::fromLatin1(sha256) } }, std::move(answer));
+}
+
+void HelperClient::claimToMeasure(const QString &plugin, const QByteArray &sha256, Answer answer)
+{
+    claim({ { u"op"_s, u"claim"_s }, { u"plugin"_s, plugin }, { u"sha256"_s, QString::fromLatin1(sha256) }, { u"measure"_s, true } },
+          std::move(answer));
+}
+
+void HelperClient::claim(const QJsonObject &req, Answer answer)
+{
     m_claiming = true;
-    send({ { u"op"_s, u"claim"_s }, { u"plugin"_s, plugin }, { u"sha256"_s, QString::fromLatin1(sha256) } },
-         [this, answer = std::move(answer)](const QJsonObject &a) {
-             m_claiming = false;
-             m_held = a.value(u"ok"_s).toBool();
-             if (answer) answer(a);
-         });
+    send(req, [this, answer = std::move(answer)](const QJsonObject &a) {
+        m_claiming = false;
+        m_held = a.value(u"ok"_s).toBool();
+        if (answer) answer(a);
+    });
 }
 
 void HelperClient::set(int fan, const QString &pwm, int percent, Answer answer)
@@ -108,9 +118,9 @@ void HelperClient::setAuto(int fan, const QString &pwm, Answer answer)
     send(req, std::move(answer));
 }
 
-void HelperClient::ping()
+void HelperClient::ping(Answer answer)
 {
-    if (m_held) send({ { u"op"_s, u"ping"_s } }, nullptr);
+    if (m_held) send({ { u"op"_s, u"ping"_s } }, std::move(answer));
 }
 
 void HelperClient::status(Answer answer)

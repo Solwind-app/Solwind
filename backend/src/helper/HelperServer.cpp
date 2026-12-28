@@ -2,7 +2,9 @@
 // whole numbers by the plugin's rules), only for a client whose uid the root-owned config allows, only from plugin files
 // root owns and nobody else can change. Anything it can't check (a broken config, a changed or unsafe plugin file) means
 // no writing and the fans back to automatic, never "go on with the defaults". One exception, towards the safe side: fans it
-// gave back that stand still in the heat get 100 % for a while, without a client (rest(), watchResting()).
+// gave back that stand still in the heat get 100 % for a while, without a client (rest(), watchResting()). And one towards
+// the other side, only for an untested plugin while its user tests it: a client that measures may go below the plugin's
+// minPercent, not below helper::measureFloor, under rules of its own (measureRule()).
 #include "HelperServer.h"
 
 #include "fan/JsonFanSpec.h"
@@ -139,6 +141,25 @@ struct HelperServer::Lease {
     std::optional<qint64> noTempSince;
     Standstill still;              // while every fan is on automatic
     bool rescue = false;           // hot because they stood still there: until it is cool, not only below the limit
+    // The client measures the lowest speed. It lives and ends with the lease, like the lower floor in drv's spec: the next
+    // claim reads the plugin's file again
+    struct Measure {
+        qint64 began, checked;     // ms of CLOCK_BOOTTIME (checked: the last look, measureRule)
+        int minPercent;            // the plugin's own
+        struct Fan {
+            qint64 stillMs = 0;    // how long it has had a speed without turning
+            int turned = 0;        // checks in a row that saw it turn
+            bool given = false;    // it had a speed at some moment since the last check, whatever it has now
+        };
+        QList<Fan> fans;
+        bool low = false;          // every fan was seen turning at 100 %: from then on speeds below minPercent, down to the floor
+        std::optional<qint64> noTempSince;
+        QString stopped;           // the rule that stopped it ("standing", "hot", "no-temperature"): only 100 % and automatic then
+        // A speed (runsAt) at which a fan has to turn. (At 100 % from the start it can't be helped, and nothing below
+        // minPercent is written before it turns)
+        bool mustTurn(int runs) const { return runs >= 0 && (low || runs < 100); }
+    };
+    std::optional<Measure> measure;
 };
 
 HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(parent), m_opt(std::move(options))
@@ -283,6 +304,7 @@ QJsonObject HelperServer::handle(Client *c, const QJsonObject &req)
         c->greeted = true;
         return ok({ { u"protocol"_s, helper::protocol } });
     }
+    measureGap();                                         // (awake again, a request can come before the next tick)
     if (op == u"claim"_s) return claim(c, req);
     if (op == u"set"_s) return set(c, req, false);
     if (op == u"auto"_s) return set(c, req, true);
@@ -299,7 +321,12 @@ QJsonObject HelperServer::handle(Client *c, const QJsonObject &req)
         // (a client whose lease the helper ended learns it here, not only at its next speed)
         if (!holder) return fail(u"no-lease"_s, u"this connection holds no lease"_s);
         m_lease->lastPing = now();
-        return ok({ { u"hot"_s, m_lease->hot } });
+        QJsonObject a{ { u"hot"_s, m_lease->hot } };
+        if (m_lease->measure) {
+            a.insert(u"measuring"_s, m_lease->measure->stopped.isEmpty());
+            if (!m_lease->measure->stopped.isEmpty()) a.insert(u"stopped"_s, m_lease->measure->stopped);
+        }
+        return ok(a);
     }
     if (op == u"release"_s) {
         if (!holder) return fail(u"no-lease"_s, u"this connection holds no lease"_s);
@@ -372,8 +399,11 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
     auto drv = std::make_unique<FanDriver>(*spec, m_opt.paths);
     if (drv->dir().isEmpty()) return fail(u"not-found"_s, u"the driver of %1 isn't there"_s.arg(id));
     if (spec->conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return fail(u"nbfc-runs"_s, u"the NBFC service runs"_s);
+    const bool measure = req.value(u"measure"_s).toBool();
+    if (measure)
+        if (const QJsonObject refused = cannotMeasure(*drv, conf->limit); !refused.isEmpty()) return refused;
     if (m_lease) {                                        // (the same client claims again: a fresh lease)
-        if (m_lease->plugin == id && m_lease->sha256 == sha) { m_lease->lastPing = now(); return ok(); }
+        if (m_lease->plugin == id && m_lease->sha256 == sha && !measure && !m_lease->measure) { m_lease->lastPing = now(); return ok(); }
         endLease(u"claimed again"_s);
     }
     auto l = std::make_unique<Lease>();
@@ -400,11 +430,16 @@ QJsonObject HelperServer::claim(Client *c, const QJsonObject &req)
         if (r.full) { l->hot = l->rescue = true; l->pct.fill(100); }
         return true;
     });
+    if (measure) {
+        const qint64 at = boottime() / 1000000;
+        l->measure = Lease::Measure{ .began = at, .checked = at, .minPercent = spec->minPercent, .fans = QList<Lease::Measure::Fan>(n),
+                                     .noTempSince = {}, .stopped = {} };
+    }
     l->drv = std::move(drv);
     l->lastPing = now();
     m_lease = std::move(l);
-    log(u"uid %1 (pid %2) holds the fans of %3"_s.arg(c->uid).arg(c->pid).arg(id));
-    return ok();
+    log(u"uid %1 (pid %2) holds the fans of %3%4"_s.arg(c->uid).arg(c->pid).arg(id, measure ? u" to measure their lowest speed"_s : QString()));
+    return ok(measure ? QJsonObject{ { u"measuring"_s, true } } : QJsonObject{});
 }
 
 bool HelperServer::mayWriteNow() const
@@ -441,6 +476,12 @@ QJsonObject HelperServer::set(Client *c, const QJsonObject &req, bool toAuto)
     const QJsonValue pv = req.value(u"percent"_s);
     const double p = pv.toDouble(-1);
     if (!pv.isDouble() || p != std::floor(p) || p < 0 || p > 100) return fail(u"bad-request"_s, u"percent must be 0-100"_s);
+    // (100 % is never refused for the measurement, nor automatic above)
+    if (l.measure && p < 100) {
+        if (!l.measure->stopped.isEmpty()) return fail(u"measure-over"_s, u"the measurement was stopped (%1): only 100 % or automatic"_s.arg(l.measure->stopped));
+        if (!l.measure->low && p < l.measure->minPercent)
+            return fail(u"not-yet"_s, u"below %1 % only once every fan was seen turning at 100 %"_s.arg(l.measure->minPercent));
+    }
     if (l.hot && p < 100) return fail(u"hot"_s, u"at the temperature limit only 100 % is written"_s);
     if (spec.conflictsNbfc && sysfs::nbfcRuns(m_opt.paths)) return fail(u"nbfc-runs"_s, u"the NBFC service runs"_s);
     l.drv->relocate();                                    // (an RPM target's range is read from the driver's folder)
@@ -477,6 +518,8 @@ QString HelperServer::apply()
     case FanDriver::Problem::WriteFailed: break;
     }
     const QList<int> run = d.runsAt(l.pct);
+    if (l.measure)
+        for (int i = 0; i < run.size(); ++i) if (l.measure->mustTurn(run[i])) l.measure->fans[i].given = true;
     for (int i = 0; i < run.size(); ++i) l.written[i] = error.isEmpty() && run[i] >= 0 ? d.valueOf(i, run[i]).value_or(-1) : -1;
     if (!error.isEmpty()) log(u"writing %1 failed: %2"_s.arg(l.plugin, error));
     else {
@@ -501,6 +544,7 @@ void HelperServer::endLease(const QString &why)
 {
     if (!m_lease) return;
     std::unique_ptr<Lease> l = std::move(m_lease);
+    if (l->measure) m_measured = boottime() / 1000000;
     if (l->rescue) {
         log(u"the fans of %1 stay at 100 % until it is cooler: %2"_s.arg(l->plugin, why));
         m_resting.push_back({ std::move(l->drv), {}, true });
@@ -610,6 +654,103 @@ void HelperServer::watchResting()
     });
 }
 
+// ---------- measuring the lowest speed ----------
+
+QJsonObject HelperServer::cannotMeasure(const FanDriver &d, double limit) const
+{
+    const auto no = [](const QString &why) { return fail(u"cannot-measure"_s, why); };
+    const JsonFanSpec &s = d.spec();
+    // (that it is being tested, and not on one of its unsafeBoards, is mayWrite()'s, asked before)
+    if (s.trust != JsonFanSpec::Trust::Untested) return no(u"only an untested plugin is measured"_s);
+    if (s.speed != JsonFanSpec::Speed::Pwm) return no(u"only the speed of pwm<N> files is measured"_s);
+    if (!s.everyFanShowsItsRpm()) return no(u"every fan needs an \"rpm\" file of its own: nothing else shows that one stands still"_s);
+    if (m_lease && m_lease->measure) return fail(u"busy"_s, u"a measurement is going on"_s);
+    if (const qint64 left = m_measured ? *m_measured + helper::measurePauseMs - boottime() / 1000000 : 0; left > 0) {
+        QJsonObject a = fail(u"wait"_s, u"the last measurement ended less than a minute ago"_s);
+        a.insert(u"seconds"_s, (left + 999) / 1000);
+        return a;
+    }
+    const double t = temperature(d);
+    if (!std::isfinite(t)) return no(u"the temperature can't be read"_s);
+    if (t >= std::min(helper::cooled, limit - helper::hyst)) return fail(u"hot"_s, u"too warm to begin (%1 °C)"_s.arg(t));
+    return {};
+}
+
+bool HelperServer::measureGap()
+{
+    if (!m_lease || !m_lease->measure || boottime() / 1000000 - m_lease->measure->checked <= helper::measureGapMs) return false;
+    endLease(u"no check for more than 5 s while measuring (a sleep?)"_s);
+    return true;
+}
+
+void HelperServer::stopMeasuring(const QString &code, const QString &why)
+{
+    Lease &l = *m_lease;
+    log(u"%1: measuring stopped, 100 %: %2"_s.arg(l.plugin, why));
+    l.measure->stopped = code;
+    l.drv->spec().minPercent = l.measure->minPercent;
+    l.pct.fill(100);
+    l.asked.fill(100);
+    applyOrEnd();
+}
+
+void HelperServer::applyOrEnd()
+{
+    const QString error = apply();
+    if (error.isEmpty()) return;
+    m_lease->rescue = false;                              // (they don't run at 100 %: nothing to stay at)
+    endLease(u"measuring: "_s + error);                   // (automatic, and that again each second until it took)
+}
+
+void HelperServer::measureRule()
+{
+    Lease &l = *m_lease;
+    Lease::Measure &m = *l.measure;
+    FanDriver &d = *l.drv;
+    const qint64 at = boottime() / 1000000, passed = at - std::exchange(m.checked, at);
+    QString error;
+    const auto conf = config(&error);
+    if (!conf) { endLease(u"the config can't be used: "_s + error); return; }
+    d.relocate();
+    const double t = temperature(d);
+    if (!m.stopped.isEmpty()) {
+        // For the heat: until it is cool, like fans that stood still on automatic. For a fan that doesn't turn: until the
+        // client lets go or the time is over
+        if (m.stopped != u"standing"_s ? t < std::min(helper::cooled, conf->limit - helper::hyst) : at - m.began >= helper::measureMs)
+            endLease(u"the measurement is over"_s);
+        else if (!l.lastError.isEmpty()) applyOrEnd();
+        return;
+    }
+    if (at - m.began >= helper::measureMs) { endLease(u"the measurement took 10 minutes"_s); return; }
+    // (on automatic too: a client that goes there just before each check would never be seen in the heat)
+    if (t >= std::min(helper::stillHot, conf->limit)) { stopMeasuring(u"hot"_s, u"%1 °C"_s.arg(t)); return; }
+    if (std::isfinite(t)) m.noTempSince.reset();
+    else if (at - *(m.noTempSince = m.noTempSince.value_or(at)) >= helper::measureNoTempMs) {
+        stopMeasuring(u"no-temperature"_s, u"the temperature can't be read"_s);
+        return;
+    }
+    // (an RPM that can't be read counts as a fan that doesn't turn. On automatic that is normal: its time doesn't go on, but
+    // only turning sets it back, or a client could keep a fan still by going to automatic for a moment)
+    const QList<int> run = d.runsAt(l.pct);
+    bool all = true;
+    for (int i = 0; i < run.size(); ++i) {
+        Lease::Measure::Fan &f = m.fans[i];
+        const bool turns = d.rpm(i).value_or(0) > 0, now = m.mustTurn(run[i]), given = std::exchange(f.given, now) || now;
+        all = all && turns;
+        f.turned = turns ? f.turned + 1 : 0;
+        if (f.turned >= helper::measureTurns) f.stillMs = 0;
+        else if (!turns && given) f.stillMs += passed;
+    }
+    if (!m.low && all && l.lastError.isEmpty() && std::all_of(run.begin(), run.end(), [](int p) { return p == 100; })) {
+        m.low = true;
+        m.fans.fill({ .given = true });
+        d.spec().minPercent = std::min(m.minPercent, helper::measureFloor);
+        return;
+    }
+    const auto still = std::find_if(m.fans.begin(), m.fans.end(), [](const auto &f) { return f.stillMs >= helper::measureStillMs; });
+    if (still != m.fans.end()) stopMeasuring(u"standing"_s, u"%1 doesn't turn"_s.arg(d.spec().fans[still - m.fans.begin()].name));
+}
+
 // ---------- the timers ----------
 
 void HelperServer::hotRule()
@@ -704,6 +845,7 @@ void HelperServer::tick()
         return;
     }
     if (at - m_lease->lastPing >= helper::leaseMs) { endLease(u"no ping for 15 s"_s); return; }
+    if (measureGap()) return;
     // The files (test mark, config, temperature) once a second
     if (m_lastCheck < 0 || at - m_lastCheck >= 1000 || at < m_lastCheck) {
         m_lastCheck = at;
@@ -716,6 +858,8 @@ void HelperServer::tick()
         const auto conf = config(&error);
         if (conf && !conf->allow.contains(uint(m_lease->client->uid))) { endLease(u"its user isn't allowed any more"_s); return; }
         if (!sessionOpen(m_lease->client->uid)) { endLease(u"its user logged out"_s); return; }
+        if (m_lease->measure) measureRule();
+        if (!m_lease) return;
         hotRule();
         if (!m_lease) return;
         if (m_lease->handBack && handBackAll(*m_lease->drv)) {
@@ -736,6 +880,7 @@ QJsonObject HelperServer::status() const
     for (int w : l.written) written << w;
     QJsonObject lease{ { u"uid"_s, qint64(l.client->uid) }, { u"pid"_s, qint64(l.client->pid) }, { u"exe"_s, exe },
                        { u"plugin"_s, l.plugin }, { u"hot"_s, l.hot }, { u"written"_s, written } };
+    if (l.measure) lease.insert(u"measuring"_s, l.measure->stopped.isEmpty());
     qint64 ends = 0;
     if (testingMark(l.plugin, &ends)) lease.insert(u"testingEndsInMs"_s, ends);
     o.insert(u"lease"_s, lease);

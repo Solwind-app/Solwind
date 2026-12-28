@@ -26,6 +26,10 @@ public:
         Other,                             // neither value of the spec (pwm<N>_enable 0: full speed)
     };
 
+    // %: solwindd takes a fan given this speed or more that reads 0 RPM for a stopped one and hands it back
+    // (JsonFan::notTurning). Below it nobody notices, so solwind plugin measure offers less only where it saw every fan start
+    static constexpr int mustTurnFrom = 50;
+
     FanDriver(JsonFanSpec spec, Paths paths);
     // The spec's driver folder on this laptop ("" if it isn't there, or the DMI match fails)
     static QString find(const JsonFanSpec &spec, const Paths &paths);
