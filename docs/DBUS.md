@@ -228,6 +228,7 @@ yet, the card sleeps, or its driver doesn't say).
 | `Available`, `Ready` | b | A light was found; the first look is done |
 | `Backend` | s | The kind of light (the keyboard plugin's): `led-rgb`, `hp-zoned`, `hp-rgbzones`, `led-mono`, `openrgb`, or `""` (none, or no plugin takes it) |
 | `Name`, `Driver`, `Kernel`, `Zones` | s, s, s, i | |
+| `ZoneNames`, `ZoneColors` | as, as | (API 6) A color per zone, see [Zones](#zones-api-6): where each zone is, and its `#RRGGBB`. `ZoneNames` is empty where there is one color for the whole keyboard (one zone, not RGB, no light); `ZoneColors` is empty while every zone has `Color` |
 | `Dmi` | a{sv} | `vendor`, `product`, `family`, `board` |
 | `Notes` | as | `legion-usb`, `rog-usb`, `openrgb-down` (1.3.0: the OpenRGB plugin is there and OpenRGB's server doesn't answer; the user starts it), `hp-none`, `no-plugin` (a light was found, but no installed plugin takes it; `NoteTexts` names it) |
 | `Rgb`, `HasBrightness`, `EffectsAllowed`, `Tested` | b | What this light can do; effects only where tested |
@@ -236,7 +237,7 @@ yet, the card sleeps, or its driver doesn't say).
 | `Error` | s | The last write error |
 | `BrightnessPercent` | i | (API 3) 0–100, as `SetBrightness` takes it |
 | `MaxBrightness`, `Brightness` | i | In the light's own steps (`SetBrightnessRaw`) |
-| `Color`, `ColorF` | s, ad | The chosen color: `#RRGGBB`, and unrounded r, g, b (0–1) |
+| `Color`, `ColorF` | s, ad | The chosen color: `#RRGGBB`, and unrounded r, g, b (0–1). While `ZoneColors` isn't empty the static light shows those instead; effects still use it |
 | `Effect`, `Source` | s | `static` / `breathing` / `cycle`; `single` / `multi` / `theme` |
 | `Colors` | as | The color list of `Source` `multi` |
 | `ThemeColors`, `ThemeCount` | as, i | The desktop theme's colors as an effect shows them (empty: nobody gave any yet); how many of them it takes (3–6) |
@@ -246,7 +247,8 @@ yet, the card sleeps, or its driver doesn't say).
 
 | Method | Arguments → answer | |
 |---|---|---|
-| `SetColor` | s → s | `#rrggbb`. The light shows it while `Effect` is `static`, and as the breath's color while `Source` is `single`; with `multi` or `theme` it is kept for later. A light that is off turns on |
+| `SetColor` | s → s | `#rrggbb`. The light shows it while `Effect` is `static`, and as the breath's color while `Source` is `single`; with `multi` or `theme` it is kept for later. A light that is off turns on. Every zone gets it: `ZoneColors` becomes empty (`SetColorF` too) |
+| `SetZoneColors` | as → s | (API 6) One `#rrggbb` or `rrggbb` per zone, as many as `ZoneNames` and in that order, all at once. Kept over a restart. The light shows them while `Effect` is `static`; a light that is off turns on. Refused: `solwind.Error.Usage` for another number of colors or a wrong one, `solwind.Error.Failed` with `unsupported` where `ZoneNames` is empty |
 | `SetBrightness`, `SetSpeed` | i → s | Percent |
 | `SetRange` | i low, i high → s | Percent |
 | `SetEffect`, `SetSource` | s → s | `theme` uses the colors `SetThemeColors` gave: refused (`solwind.Error.Failed`) before there are any |
@@ -257,6 +259,20 @@ yet, the card sleeps, or its driver doesn't say).
 | `GrantPermission`, `RevokePermission` | | The udev rule for the user; asks for the admin password. It answers at once: `PermBusy` until it is over, then `Error` or a new `Writable` (`solwind kbd allow` / `deny` wait for that) |
 | `Refresh` | | Look for the light again |
 | `StatusText`, `InfoText`, `DetectionText` | → s | `solwind kbd`, `solwind kbd info`, the detection's raw lines |
+
+#### Zones (API 6)
+
+On an RGB light with more than one zone, `ZoneNames` says where each one is, and `ZoneColors` and `SetZoneColors` use the
+same order: **left to right** where Solwind knows every zone's place, else as the lights were found. A name it doesn't
+know is `""`. The kernel's `kbd_zoned_backlight-<name>` lights say their own name
+([leds-class](https://docs.kernel.org/leds/leds-class.html)). HP's numbered zones (`kbd_backlight_zone0`–`3`,
+`rgb_zones/zone00`–`03`) don't; on HP's four-zone keyboards they are `left` (2), `wasd` (3), `center` (1) and `right` (0),
+as the driver
+[hp-wmi-fan-and-backlight-control](https://github.com/TUXOV/hp-wmi-fan-and-backlight-control/blob/0.0.4/hp-wmi.c) names
+them and [victus-control](https://github.com/Batuhan4/victus-control/blob/8859f1b5a52166a687e49cc07d743ef0378b8b94/backend/src/effects.cpp)
+orders them. **Not tried on a real four-zone keyboard.**
+
+Effects color the whole keyboard at once; the zones' colors are back with `static`.
 
 #### Why the light can't be changed
 
@@ -271,7 +287,7 @@ yet, the card sleeps, or its driver doesn't say).
 | `busy` | the permission is being given or taken back | |
 | `no-permission` | the user may not write it yet | `solwind kbd allow` / action `GrantPermission` |
 
-What this light can't do at all is in `Rgb`, `HasBrightness` and `EffectsAllowed`. New codes may come, as for the fans.
+What this light can't do at all is in `Rgb`, `HasBrightness`, `EffectsAllowed` and `ZoneNames`. New codes may come, as for the fans.
 
 Dragging a colour wheel or a slider needs no throttling: solwindd writes the light at most every 80 ms (one zone) or
 250 ms (more), the newest value.
@@ -295,3 +311,4 @@ Dragging a colour wheel or a slider needs no throttling: solwindd writes the lig
 | 3 | 1.2.0 | `state`, `setting`, `followsTemp` and `min` in `Fans`; `ChangeFan`, `ChangeAllFans`; a dragged setting reaches the fans at most every 250 ms. `Fans.WriteBlocked` `starting`; `Keyboard.WriteBlocked`, `BrightnessPercent`; `SetColors`, `SetColorF`, `SetBrightnessRaw`, `SetSpeedF`, `SetRangeF` and `GrantPermission` are refused when the light can't show them or there is none (they were taken, and saved, before) |
 | 4 | 1.3.0 | `Keyboard.SetThemeColors`. solwindd doesn't read Caelestia's scheme file any more: `ThemeColors` is empty and `SetSource` `theme` is refused until somebody gives colors (before, they were Caelestia's, or its default ones on every other desktop). `Fans.WriteBlocked` `unsafe-board`; `openrgb-down` in `Keyboard.Notes`. Plugins are JSON files only (`format`) |
 | 5 | 1.4.0 | `Daemon.LastRefusal`: why a `solwind.Error.Failed` was sent, as a code. The errors themselves are as before |
+| 6 | not released yet | A color per zone of an RGB keyboard: `Keyboard.ZoneNames`, `ZoneColors`, `SetZoneColors`. `Sensors.Readings` has the iGPU's `usage` (it was always `NaN`) |

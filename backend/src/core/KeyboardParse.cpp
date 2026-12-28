@@ -11,6 +11,41 @@ using namespace Qt::StringLiterals;
 
 namespace {
 struct Usb { QString vid, pid, name; };
+
+// Which part of the keyboard a zone light is, if its name says it: the kernel's zoned names do (leds-class.rst), HP's
+// numbers do by the driver's table (WMI zone 0 right, 1 centre, 2 left, 3 WASD); "" otherwise
+QString zoneName(const KbdLight &l)
+{
+    const QString function = l.name.mid(l.name.lastIndexOf(u':') + 1);
+    const QString zoned = u"kbd_zoned_backlight-"_s;
+    if (function.startsWith(zoned)) return function.mid(zoned.size());
+    if (l.driver != u"hp-wmi"_s) return {};
+    static const QRegularExpression hp(u"\\A(?:kbd_backlight_zone|hp-wmi/rgb_zones/zone0)([0-3])\\z"_s);
+    const QRegularExpressionMatch m = hp.match(function);
+    const QStringList table{ u"right"_s, u"center"_s, u"left"_s, u"wasd"_s };
+    return m.hasMatch() ? table[m.captured(1).toInt()] : QString();
+}
+
+// The order colours are given in: left to right when every zone's place is known, else as detection found them
+void orderZones(const QList<KbdLight> &lights, KbdFound &r)
+{
+    static const QStringList leftToRight{ u"left"_s, u"wasd"_s, u"center"_s, u"middle"_s, u"right"_s };
+    QStringList names;
+    QList<qsizetype> order;
+    for (const KbdLight &l : lights) {
+        order << names.size();
+        names << zoneName(l);
+    }
+    if (std::all_of(names.begin(), names.end(), [](const QString &n) { return leftToRight.contains(n); }))
+        std::stable_sort(order.begin(), order.end(), [&](qsizetype a, qsizetype b) {
+            return leftToRight.indexOf(names[a]) < leftToRight.indexOf(names[b]);
+        });
+    r.zonePlace.resize(order.size());
+    for (qsizetype place = 0; place < order.size(); ++place) {
+        r.zoneNames << names[order[place]];
+        r.zonePlace[order[place]] = place;
+    }
+}
 }
 
 KbdCandidates KeyboardParse::candidates(const QString &text)
@@ -89,6 +124,7 @@ KbdFound KeyboardParse::parse(const QString &text, const QString &prevVendor, co
         if (!use.isEmpty()) { r.plugin = pl; break; }
     }
     for (const KbdLight &l : use) r.zones << l.path;
+    orderZones(use, r);
     if (!use.isEmpty() && !c.rgbZones.isEmpty() && use[0].path == c.rgbZones[0].path) r.name = u"hp-wmi rgb_zones ×%1"_s.arg(use.size());
     else if (use.size() > 1) {
         static const QRegularExpression suffix(u"(-[^-]*|_zone[0-9]+)\\z"_s);

@@ -41,6 +41,8 @@ QString KeyboardApi::backend() const { return m_kbd.backend(); }
 QString KeyboardApi::name() const { return m_kbd.name(); }
 QString KeyboardApi::driver() const { return m_kbd.driver(); }
 int KeyboardApi::zones() const { return int(m_kbd.zones().size()); }
+QStringList KeyboardApi::zoneNames() const { return m_kbd.zoneNames(); }
+QStringList KeyboardApi::zoneColors() const { return m_kbd.zoneColors(); }
 QVariantMap KeyboardApi::dmi() const
 {
     const QStringList d = m_kbd.dmi();
@@ -148,6 +150,23 @@ QString KeyboardApi::SetColor(const QString &hex)
     if (lacksPermission()) return QString();
     m_kbd.setColor(QColor::fromString(color));
     return m_i18n.t(u"Color: %1"_s).arg(Qml::hex(m_kbd.color()));
+}
+
+QString KeyboardApi::SetZoneColors(const QStringList &colors)
+{
+    if (changeRefused()) return QString();
+    if (lacksLight(m_kbd.rgb(), notRgb)) return QString();
+    const qsizetype zones = m_kbd.zoneNames().size();
+    if (zones == 0)
+        return failed(m_i18n.t(u"This keyboard light has one color for the whole keyboard"_s), QString(DBusUtil::codeUnsupported));
+    QStringList chosen;
+    for (const QString &c : colors) chosen << colorOf(c);
+    if (chosen.size() != zones || chosen.contains(QString()))
+        return usage(m_i18n.t(u"This keyboard has %1 zones: give %1 colors like #rrggbb, in this order: %2"_s)
+                         .arg(zones).arg(kbdtext::zoneList(m_kbd)));
+    if (lacksPermission()) return QString();
+    m_kbd.setZoneColors(chosen);
+    return kbdtext::zoneColors(m_kbd, m_i18n);
 }
 
 QString KeyboardApi::SetEffect(const QString &name)

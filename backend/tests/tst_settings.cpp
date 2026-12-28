@@ -206,6 +206,22 @@ private slots:
         QCOMPARE(k.themeCount, 5);                            // Math.round(4.5)
         QCOMPARE(k.color, u"#b557ff"_s);
         QCOMPARE(k.theme, (QStringList{ u"#a0b0c0"_s, u"#102030"_s }));
+        QCOMPARE(k.zoneColors, QStringList());
+    }
+    // A colour per zone is taken whole or not at all: one wrong entry would move every colour after it to another zone
+    void kbdZoneColours()
+    {
+        const auto read = [](const QByteArray &zoneColors) {
+            QTemporaryDir tmp;
+            writeFile(tmp.path() + u"/settings.json"_s, "{\"kbd\": {\"zoneColors\": " + zoneColors + "}}");
+            Settings s(tmp.path());
+            s.load();
+            return s.kbd().zoneColors;
+        };
+        QCOMPARE(read("[\"#AABBCC\", \"#000001\"]"), (QStringList{ u"#AABBCC"_s, u"#000001"_s }));
+        QCOMPARE(read("[\"#AABBCC\", \"red\", \"#000001\"]"), QStringList());
+        QCOMPARE(read("[\"#AABBCC\", 5]"), QStringList());
+        QCOMPARE(read("\"#AABBCC\""), QStringList());
     }
 
     // ---------- saving and removing profiles ----------

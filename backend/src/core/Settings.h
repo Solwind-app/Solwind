@@ -55,6 +55,7 @@ struct KbdSettings {
     QStringList theme;             // the desktop theme's colours as they were last given, "#rrggbb", the main one first
     int themeCount = 3;            // 3..6 of them are used
     QString color;                 // "#rrggbb" or ""
+    QStringList zoneColors;        // "#rrggbb" per zone, as KeyboardController::zoneNames orders them; empty: every zone has color
 };
 
 // ~/.config/solwind/settings.json. Everything read is validated where it is read; everything else in the file is

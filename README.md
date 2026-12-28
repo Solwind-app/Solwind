@@ -63,7 +63,7 @@ What Solwind drives comes from plugins, one for each kind of hardware. **The lis
 | Acer Aspire E5-573G | `NBFC/nbfc` with the `Acer Aspire E5-575G` config | | Tested |
 | Other laptops with an [NBFC](https://github.com/nbfc-linux/nbfc-linux) config | `NBFC/nbfc` | | Driver only |
 | Other HP Victus / OMEN boards the [hp-wmi driver](#fans-through-a-kernel-driver) controls fans on, single-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard` | Driver only |
-| HP Victus / OMEN, four-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard-zones`, or `HP/hp-wmi-rgb-zones` for other modules: one color on all zones | Fans: driver only; keyboard: no |
+| HP Victus / OMEN, four-zone RGB | `HP/hp-wmi-fan` (or `NBFC/nbfc`) | `HP/hp-wmi-keyboard-zones`, or `HP/hp-wmi-rgb-zones` for other modules: one color, or one per zone with `solwind kbd zones` (not tried on a real one) | Fans: driver only; keyboard: no |
 | ASUS laptops whose driver has custom fan curves (`asus_custom_fan_curve`) | `ASUS/asus-fan-curve`: automatic or full speed for now | | Driver only |
 | Lenovo Legion with the kernel's `lenovo-wmi-other` driver (Linux 7.0 or newer) | `Lenovo/lenovo-wmi-fan` | | Driver only |
 | Alienware and Dell G with the kernel's `alienware-wmi` driver (Linux 6.16 or newer) | `Alienware/alienware-fan-boost` | | Driver only |

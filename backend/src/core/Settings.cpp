@@ -373,6 +373,10 @@ KbdSettings Settings::kbd() const
     r.min = lo;
     r.max = hi;
     r.color = isHexColor(k.value(u"color"_s)) ? k.value(u"color"_s).toString() : QString();
+    // (all or nothing: one entry left out would move every colour after it to another zone)
+    const QJsonArray zones = k.value(u"zoneColors"_s).toArray();
+    if (std::all_of(zones.begin(), zones.end(), [](const QJsonValue &c) { return isHexColor(c); }))
+        for (const QJsonValue &c : zones) r.zoneColors << c.toString();
     return r;
 }
 

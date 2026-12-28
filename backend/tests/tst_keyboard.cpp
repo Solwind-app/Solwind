@@ -97,6 +97,28 @@ class TstKeyboard : public QObject
         QFile f(path);
         return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : u"<unreadable>"_s;
     }
+    // HP's four zone lights under these names (the function part), each with its own starting colour
+    QStringList zoneLights(const QStringList &names, const QString &driver = u"hp-wmi"_s)
+    {
+        QStringList out;
+        for (const QString &n : names) out << light(n, driver, u"100"_s, u"1 2 3"_s);
+        return out;
+    }
+    // The rgb_zones files of other hp-wmi modules
+    QString rgbZoneFiles()
+    {
+        const QString z = w->sysRoot() + u"/sys/devices/platform/hp-wmi/rgb_zones/"_s;
+        for (const char *n : { "zone00", "zone01", "zone02", "zone03" }) FakeWorld::writeAt(z + QString::fromLatin1(n), "010203\n");
+        QDir().mkpath(w->sysRoot() + u"/sys/bus/platform/drivers/hp-wmi"_s);
+        QFile::link(w->sysRoot() + u"/sys/bus/platform/drivers/hp-wmi"_s, w->sysRoot() + u"/sys/devices/platform/hp-wmi/driver"_s);
+        return z;
+    }
+    static QStringList contents(const QStringList &dirs, const QString &file = u"/multi_intensity"_s)
+    {
+        QStringList out;
+        for (const QString &d : dirs) out << content(d + file);
+        return out;
+    }
     void saved(const QByteArray &kbdJson)
     {
         FakeWorld::writeAt(w->settingsHome() + u"/solwind/settings.json"_s, "{\"version\":1,\"configs\":{},\"kbd\":" + kbdJson + "}");
@@ -293,6 +315,187 @@ private slots:
         k->setColor(QColor::fromString(u"#12ab9c"));
         QTRY_COMPARE(content(z + u"zone01"_s), u"12AB9C"_s);
         QCOMPARE(content(z + u"zone00"_s), u"12AB9C"_s);
+    }
+
+    // ---------- a colour per zone ----------
+    // Where each zone is: the driver's names (kernel: kbd_zoned_backlight-<name>), HP's numbers (0 right, 1 middle, 2 left,
+    // 3 WASD), "" when neither says. Left to right where all are known, else as found
+    void zoneOrder_data()
+    {
+        QTest::addColumn<QStringList>("lights");
+        QTest::addColumn<QString>("driver");
+        QTest::addColumn<QStringList>("names");
+        QTest::addColumn<QList<int>>("order");               // the i-th colour goes to lights[order[i]]
+        const QString z = u"hp::kbd_zoned_backlight-"_s, n = u"hp::kbd_backlight_zone"_s;
+        QTest::newRow("hp-wmi 0.0.4") << QStringList{ z + u"center"_s, z + u"left"_s, z + u"right"_s, z + u"wasd"_s } << u"hp-wmi"_s
+                                      << QStringList{ u"left"_s, u"wasd"_s, u"center"_s, u"right"_s } << QList<int>{ 1, 3, 0, 2 };
+        QTest::newRow("hp-wmi 0.0.3") << QStringList{ n + u"0"_s, n + u"1"_s, n + u"2"_s, n + u"3"_s } << u"hp-wmi"_s
+                                      << QStringList{ u"left"_s, u"wasd"_s, u"center"_s, u"right"_s } << QList<int>{ 2, 3, 1, 0 };
+        QTest::newRow("another driver's numbers") << QStringList{ u"x::kbd_backlight_zone0"_s, u"x::kbd_backlight_zone1"_s } << u"x"_s
+                                                  << QStringList{ QString(), QString() } << QList<int>{ 0, 1 };
+        QTest::newRow("a name without a place") << QStringList{ z + u"left"_s, z + u"numpad"_s } << u"hp-wmi"_s
+                                                << QStringList{ u"left"_s, u"numpad"_s } << QList<int>{ 0, 1 };
+    }
+    void zoneOrder()
+    {
+        QFETCH(QStringList, lights);
+        QFETCH(QString, driver);
+        QFETCH(QStringList, names);
+        QFETCH(QList<int>, order);
+        const QStringList dirs = zoneLights(lights, driver);
+        struct Zones : KeyboardPlugin {
+            QString id() const override { return u"some-zones"_s; }
+            bool rgb() const override { return true; }
+            QList<KbdLight> match(const KbdCandidates &c) const override { return c.zoned; }
+            bool writable(const QList<KbdLight> &) const override { return true; }
+        } zones;
+        make();
+        k->setPlugins({ &zones });
+        bool read = false;
+        k->refresh([&] { read = true; });
+        QTRY_VERIFY(read);
+        QCOMPARE(k->zoneNames(), names);
+        const QStringList hex{ u"#FF0000"_s, u"#00FF00"_s, u"#0000FF"_s, u"#FFFF00"_s };
+        const QStringList values{ u"255 0 0"_s, u"0 255 0"_s, u"0 0 255"_s, u"255 255 0"_s };
+        k->setZoneColors(hex.mid(0, names.size()));
+        QCOMPARE(k->zoneColors(), hex.mid(0, names.size()));
+        for (qsizetype i = 0; i < order.size(); ++i) QTRY_COMPARE(content(dirs[order[i]] + u"/multi_intensity"_s), values[i]);
+        k.reset();                                                // (before the plugin it uses)
+    }
+    void zonesGetTheirOwnColours()
+    {
+        const QString z = u"hp::kbd_zoned_backlight-"_s;
+        const QStringList d = zoneLights({ z + u"center"_s, z + u"left"_s, z + u"right"_s, z + u"wasd"_s });
+        make();
+        QCOMPARE(k->zoneColors(), QStringList());                 // one colour everywhere
+        const QColor before = k->color();
+        QSignalSpy changed(k.get(), &KeyboardController::changed);
+        k->setZoneColors({ u"#ff0000"_s, u"#00ff00"_s, u"#0000ff"_s, u"#ffffff"_s });   // left, wasd, center, right
+        QVERIFY(changed.count() >= 1);
+        QCOMPARE(k->zoneColors(), (QStringList{ u"#FF0000"_s, u"#00FF00"_s, u"#0000FF"_s, u"#FFFFFF"_s }));
+        QCOMPARE(k->color(), before);                             // the single colour is kept
+        QTRY_COMPARE(contents(d), (QStringList{ u"0 0 255"_s, u"255 0 0"_s, u"255 255 255"_s, u"0 255 0"_s }));
+        QCOMPARE(settings->kbd().zoneColors, k->zoneColors());
+        QCOMPARE(kbdtext::kind(*k, i18n), u"RGB, 4 zones (a color each)"_s);
+        QVERIFY2(kbdtext::status(*k, i18n).contains(u"\nZone colors: left #FF0000 · wasd #00FF00 · center #0000FF · right #FFFFFF\n"_s),
+                 qPrintable(kbdtext::status(*k, i18n)));
+        QVERIFY2(kbdtext::info(*k, i18n).contains(u"\nZones, in the order of solwind kbd zones: left, wasd, center, right\n"_s),
+                 qPrintable(kbdtext::info(*k, i18n)));
+        k->setColor(QColor::fromString(u"#102030"_s));           // one colour again, everywhere
+        QCOMPARE(k->zoneColors(), QStringList());
+        QCOMPARE(settings->kbd().zoneColors, QStringList());
+        QTRY_COMPARE(contents(d), QStringList(4, u"16 32 48"_s));
+        QCOMPARE(kbdtext::kind(*k, i18n), u"RGB, 4 zones (same color on all)"_s);
+        QVERIFY(!kbdtext::status(*k, i18n).contains(u"Zone colors"_s));
+        k->setZoneColors({ u"#ff0000"_s });                       // not as many as there are zones: nothing
+        QCOMPARE(k->zoneColors(), QStringList());
+    }
+    void oneZoneHasNoZoneColours()
+    {
+        const QString d = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);
+        saved("{\"color\": \"#ff0000\", \"zoneColors\": [\"#00ff00\", \"#0000ff\", \"#00ff00\", \"#0000ff\"]}");   // (another keyboard's)
+        make();
+        QCOMPARE(k->zoneNames(), QStringList());
+        QCOMPARE(k->zoneColors(), QStringList());
+        QTRY_COMPARE(content(d + u"/multi_intensity"_s), u"255 0 0"_s);
+        k->setZoneColors({ u"#00ff00"_s });
+        QTest::qWait(150);
+        QCOMPARE(content(d + u"/multi_intensity"_s), u"255 0 0"_s);
+    }
+    // Saved, and back on the zones at the next start; what the light shows then is not taken for the chosen colour
+    void zoneColoursComeBack()
+    {
+        const QString z = u"hp::kbd_zoned_backlight-"_s;
+        const QStringList d = zoneLights({ z + u"center"_s, z + u"left"_s, z + u"right"_s, z + u"wasd"_s });
+        saved("{\"color\": \"#102030\", \"zoneColors\": [\"#ff0000\", \"#00ff00\", \"#0000ff\", \"#ffffff\"]}");
+        make();
+        QCOMPARE(Qml::hex(k->color()), u"#102030"_s);
+        QCOMPARE(k->zoneColors(), (QStringList{ u"#FF0000"_s, u"#00FF00"_s, u"#0000FF"_s, u"#FFFFFF"_s }));
+        QTRY_COMPARE(contents(d), (QStringList{ u"0 0 255"_s, u"255 0 0"_s, u"255 255 255"_s, u"0 255 0"_s }));
+        // The module loaded again (the light gone and back): on the zones again
+        for (const QString &x : d) QDir(x).removeRecursively();
+        bool read = false;
+        k->refresh([&] { read = true; });
+        QTRY_VERIFY(read);
+        QVERIFY(!k->available());
+        QCOMPARE(k->zoneColors(), QStringList());
+        zoneLights({ z + u"center"_s, z + u"left"_s, z + u"right"_s, z + u"wasd"_s });
+        read = false;
+        k->refresh([&] { read = true; });
+        QTRY_VERIFY(read);
+        QTRY_COMPARE(contents(d), (QStringList{ u"0 0 255"_s, u"255 0 0"_s, u"255 255 255"_s, u"0 255 0"_s }));
+        QCOMPARE(Qml::hex(k->color()), u"#102030"_s);
+    }
+    void zoneColoursStayOffALightThatIsOff()
+    {
+        const QStringList d{ light(u"hp::kbd_zoned_backlight-left"_s, u"hp-wmi"_s, u"0"_s, u"1 2 3"_s),
+                             light(u"hp::kbd_zoned_backlight-right"_s, u"hp-wmi"_s, u"0"_s, u"1 2 3"_s) };
+        saved("{\"color\": \"#102030\", \"zoneColors\": [\"#ff0000\", \"#00ff00\"]}");
+        make();
+        QTest::qWait(400);
+        QCOMPARE(contents(d), QStringList(2, u"1 2 3"_s));
+        QCOMPARE(Qml::hex(k->color()), u"#102030"_s);
+    }
+    // The rgb_zones files of other modules: the same, in their form
+    void rgbZonesGetTheirOwnColours()
+    {
+        const QString z = rgbZoneFiles();
+        const QStringList files{ z + u"zone00"_s, z + u"zone01"_s, z + u"zone02"_s, z + u"zone03"_s };
+        make();
+        QCOMPARE(k->backend(), u"hp-rgbzones"_s);
+        QCOMPARE(k->zoneNames(), (QStringList{ u"left"_s, u"wasd"_s, u"center"_s, u"right"_s }));
+        k->setZoneColors({ u"#110000"_s, u"#220000"_s, u"#330000"_s, u"#440000"_s });
+        const QStringList on{ u"440000"_s, u"330000"_s, u"110000"_s, u"220000"_s };   // zone00 is the right one
+        QTRY_COMPARE(contents(files, QString()), on);
+        // Kept by the firmware or not isn't known: again after waking up (there is no brightness to bring it back)
+        for (const QString &f : files) FakeWorld::writeAt(f, "010203\n");
+        k->wokeUp();
+        QTRY_COMPARE(contents(files, QString()), on);
+        // At the next start: written again, though their single colour never is (it can be read back)
+        settings->flush();
+        k.reset();
+        settings.reset();
+        for (const QString &f : files) FakeWorld::writeAt(f, "010203\n");
+        make();
+        QTRY_COMPARE(contents(files, QString()), on);
+    }
+    // Effects run on the whole keyboard; the zones' colours are back with the static one, and when quitting
+    void effectsKeepTheZoneColours()
+    {
+        const QStringList d = zoneLights({ u"hp::kbd_zoned_backlight-left"_s, u"hp::kbd_zoned_backlight-right"_s });
+        struct Zones : KeyboardPlugin {
+            QString id() const override { return u"tested-zones"_s; }
+            bool rgb() const override { return true; }
+            bool effectsTested(const QString &) const override { return true; }
+            QList<KbdLight> match(const KbdCandidates &c) const override { return c.zoned; }
+            bool writable(const QList<KbdLight> &) const override { return true; }
+        } zones;
+        saved("{\"color\": \"#ffffff\"}");                     // (a breath of a bright colour: many different frames)
+        make();
+        k->setPlugins({ &zones });
+        bool read = false;
+        k->refresh([&] { read = true; });
+        QTRY_VERIFY(read);
+        const QStringList own{ u"255 0 0"_s, u"0 255 0"_s };
+        k->setZoneColors({ u"#ff0000"_s, u"#00ff00"_s });
+        QTRY_COMPARE(contents(d), own);
+        k->setSpeed(1);
+        k->setEffect(u"breathing"_s);
+        QSignalSpy frames(k.get(), &KeyboardController::wroteFrame);
+        QTRY_VERIFY(frames.count() >= 3);
+        QTRY_VERIFY(content(d[0] + u"/multi_intensity"_s) == content(d[1] + u"/multi_intensity"_s));
+        k->setZoneColors({ u"#ff0000"_s, u"#0000ff"_s });       // chosen while the effect runs: shown with static
+        QVERIFY(k->effectActive());
+        k->setEffect(u"static"_s);
+        QTRY_COMPARE(contents(d), (QStringList{ u"255 0 0"_s, u"0 0 255"_s }));
+        k->setEffect(u"breathing"_s);
+        frames.clear();
+        QTRY_VERIFY(frames.count() >= 2);
+        bool done = false;
+        k->restoreForQuit([&] { done = true; });
+        QTRY_VERIFY(done);
+        QCOMPARE(contents(d), (QStringList{ u"255 0 0"_s, u"0 0 255"_s }));
+        k.reset();
     }
 
     // ---------- effects: only where tested, the frames ----------

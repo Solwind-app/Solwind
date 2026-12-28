@@ -67,6 +67,12 @@ public:
     int maxBrightness() const { return m_maxBrightness; }
     int brightness() const { return m_brightness; }
     QColor color() const { return m_color; }
+    // A colour per zone, on an RGB light with more than one: the zones' names in the order their colours are given, left to
+    // right where that is known ("" = not known); empty: one colour for the whole keyboard
+    QStringList zoneNames() const { return rgb() && m_zones.size() > 1 ? m_zoneNames : QStringList(); }
+    // "#RRGGBB" per zone as zoneNames orders them; empty: every zone has color()
+    // (colours saved for another keyboard's number of zones don't count)
+    QStringList zoneColors() const { return m_zoneColors.size() == zoneNames().size() ? m_zoneColors : QStringList(); }
     QString error() const { return m_error; }
     QString effect() const { return m_effect; }
     QString source() const { return m_source; }
@@ -86,7 +92,8 @@ public:
     // ---------- actions ----------
     void refresh(std::function<void()> done = nullptr);
     void setBrightness(double b);
-    void setColor(const QColor &c);                       // (also "#rrggbb" through QColor::fromString)
+    void setColor(const QColor &c);                       // (also "#rrggbb" through QColor::fromString); on every zone
+    void setZoneColors(const QStringList &colors);        // "#rrggbb" each, as many as zoneNames; else nothing
     void setEffect(const QString &e);
     bool setSource(const QString &s);
     // The desktop theme's colours ("#rrggbb", the main one first), from whoever has them; kept for the next start.
@@ -117,13 +124,16 @@ private:
     friend struct KeyboardProbe;                          // (tst_keyboard: reaches the recovery timers)
     void parse(const QString &text, quint64 readTag);
     void loadSaved();
-    void queue(const QString &kind, const QString &value);
+    void queueColor();                                    // the chosen colours, as they are now
+    void flushSoon();
+    void showIfDark();
     void writeNext();
     void write(const QStringList &pathsAndValues, std::function<void(const QString &)> done, bool frame = false);
     // What to write for every zone: path, value, path, value... The colour first, then the brightness, so the light never
-    // shows the new colour at the old brightness
-    QStringList batch(const std::optional<QString> &color, const std::optional<QString> &brightness) const;
-    void sendColor(const QString &value, bool frame = false);
+    // shows the new colour at the old brightness. colors: one value per zone, in m_zones' order
+    QStringList batch(const std::optional<QStringList> &colors, const std::optional<QString> &brightness) const;
+    QStringList chosenValues() const;                     // what each zone shows when no effect runs
+    void sendFrame(const QString &value);
     void writeFailed(const QString &why);
     void scheduleRecover();
     void tryRecover();
@@ -157,7 +167,8 @@ private:
 
     // found
     const KeyboardPlugin *m_plugin = nullptr;
-    QStringList m_zones;
+    QStringList m_zones, m_zoneNames;
+    QList<qsizetype> m_zonePlace;   // m_zones[i]'s place in zoneNames
     QString m_name, m_driver, m_kernel, m_ruleAt, m_error;
     QStringList m_dmi{ QString(), QString(), QString(), QString() }, m_notes;
     bool m_writable = false, m_ruleLegacy = false, m_ready = false, m_permBusy = false;
@@ -167,6 +178,7 @@ private:
     int m_maxBrightness = 255, m_brightness = 0;
     KbdFormat m_format;
     QColor m_color{ Qt::white };
+    QStringList m_zoneColors;       // "#RRGGBB" per zone, as zoneNames; empty: m_color on every zone
 
     // effect settings
     QString m_effect = QStringLiteral("static"), m_source = QStringLiteral("single");
@@ -180,7 +192,8 @@ private:
     QList<std::function<void()>> m_readWaiting, m_readCurrent;
     bool m_reading = false, m_readAgain = false;
     // writes
-    std::optional<QString> m_pendingColor, m_pendingBrightness;
+    std::optional<QStringList> m_pendingColor;            // one value per zone
+    std::optional<QString> m_pendingBrightness;
     bool m_frameInFlight = false;
     qint64 m_brightAt = 0;
     quint64 m_brightTag = 0;        // the last write with a brightness in it (a read asked before it has the old one)

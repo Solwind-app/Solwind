@@ -6,6 +6,8 @@
     <property name="Name" type="s" access="read"/>
     <property name="Driver" type="s" access="read"/>
     <property name="Zones" type="i" access="read"/>
+    <property name="ZoneNames" type="as" access="read"/>
+    <property name="ZoneColors" type="as" access="read"/>
     <property name="Dmi" type="a{sv}" access="read">
       <annotation name="org.qtproject.QtDBus.QtTypeName" value="QVariantMap"/>
     </property>
@@ -61,6 +63,10 @@
     <method name="SetColor">
       <arg type="s" direction="out"/>
       <arg name="hex" type="s" direction="in"/>
+    </method>
+    <method name="SetZoneColors">
+      <arg type="s" direction="out"/>
+      <arg name="colors" type="as" direction="in"/>
     </method>
     <method name="SetBrightness">
       <arg type="s" direction="out"/>

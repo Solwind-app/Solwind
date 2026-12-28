@@ -12,6 +12,8 @@
 // the permission rule. Which colour counts as chosen is the controller's, it needs the settings.
 struct KbdFound {
     const KeyboardPlugin *plugin = nullptr;   // none found
+    QStringList zoneNames;            // where each zone is, "" unknown: in the order their colours are given
+    QList<qsizetype> zonePlace;       // zones[i]'s place in zoneNames
     QStringList zones;                        // light folders written together (hp-rgbzones: the zone files)
     QString name, driver;
     bool writable = false;

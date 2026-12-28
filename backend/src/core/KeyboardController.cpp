@@ -124,6 +124,8 @@ void KeyboardController::parse(const QString &text, quint64 readTag)
     const bool brightnessNewer = m_plugin && f.plugin && (m_pendingBrightness || m_brightTag > readTag);
     m_plugin = f.plugin;
     m_zones = f.zones;
+    m_zoneNames = f.zoneNames;
+    m_zonePlace = f.zonePlace;
     m_name = f.name;
     m_driver = f.driver;
     m_writable = f.writable;
@@ -142,13 +144,17 @@ void KeyboardController::parse(const QString &text, quint64 readTag)
     const bool applySaved = firstRead && fromHw && !saved.color.isEmpty() && m_brightness > 0 && m_plugin
                          && m_plugin->atStart() == KeyboardPlugin::AtStart::WhenStaticAndOn;
     m_format = f.format;
-    if (fromHw && !applySaved && f.shownColor) m_color = *f.shownColor;
+    // With a colour per zone, what one zone shows is not the chosen colour, and whether the module or the firmware kept
+    // the others isn't known: they are written again to every light that is new (not one that is off), whatever its atStart
+    const bool ownZones = !zoneColors().isEmpty();
+    const bool applyZones = (firstRead || newLight) && fromHw && ownZones && m_brightness > 0;
+    if (fromHw && !applySaved && !ownZones && f.shownColor) m_color = *f.shownColor;
     m_notes = f.notes;
 
     // A colour that can't be read back (ASUS TUF) is applied once at start; one that can, above
     if ((!m_ready || newLight) && m_plugin && m_plugin->atStart() == KeyboardPlugin::AtStart::Always && m_writable && !saved.color.isEmpty())
-        queue(u"color"_s, colorValue(m_color, 1));
-    if (applySaved && m_writable) queue(u"color"_s, colorValue(m_color, 1));
+        queueColor();
+    if ((applySaved || applyZones) && m_writable) queueColor();
     m_ready = true;
     updateTimers();
     if (!m_plugin && std::any_of(m_plugins.cbegin(), m_plugins.cend(), [](const KeyboardPlugin *p) { return p->externalPending(); }))
@@ -169,6 +175,8 @@ void KeyboardController::loadSaved()
     m_minLevel = k.min;
     m_maxLevel = k.max;
     if (!k.color.isEmpty()) m_color = QColor::fromString(k.color);
+    m_zoneColors.clear();
+    for (const QString &c : k.zoneColors) m_zoneColors << Qml::hex(QColor::fromString(c));   // ("#RRGGBB", however saved)
     m_effect = k.effect;
     m_t0 = now();
 }
@@ -201,7 +209,10 @@ void KeyboardController::setBrightness(double b)
     const double v = js::max(0, js::min(m_maxBrightness, js::round(b)));
     m_brightness = std::isfinite(v) ? int(v) : 0;         // (callers give numbers; never int(NaN))
     if (!m_wakeReading) m_awakeBrightness = m_brightness;
-    queue(u"brightness"_s, QString::number(m_brightness));
+    if (available() && !m_quitting) {
+        m_pendingBrightness = QString::number(m_brightness);
+        flushSoon();
+    }
     emit changed();
 }
 
@@ -212,9 +223,32 @@ void KeyboardController::setColor(const QColor &in)
     if (!m_writable) { refresh(); return; }
     const QColor c = Qml::lighter(in, 1);
     m_color = Qml::rgba(c.redF(), c.greenF(), c.blueF(), 1);
-    m_settings.setKbd({ { u"color"_s, Qml::hex(m_color) } });
-    if (!effectActive()) queue(u"color"_s, colorValue(m_color, 1));   // with an effect running, the next frame applies it
+    QJsonObject patch{ { u"color"_s, Qml::hex(m_color) } };
+    if (!m_zoneColors.isEmpty()) {                        // one colour for the whole keyboard again
+        m_zoneColors.clear();
+        patch.insert(u"zoneColors"_s, QJsonArray());
+    }
+    m_settings.setKbd(patch);
+    if (!effectActive()) queueColor();                    // with an effect running, the next frame applies it
     emit changed();
+    showIfDark();
+}
+
+void KeyboardController::setZoneColors(const QStringList &colors)
+{
+    if (zoneNames().isEmpty() || colors.size() != zoneNames().size()) return;
+    recoverAgain();
+    if (!m_writable) { refresh(); return; }
+    m_zoneColors.clear();
+    for (const QString &c : colors) m_zoneColors << Qml::hex(Qml::lighter(QColor::fromString(c), 1));
+    m_settings.setKbd({ { u"zoneColors"_s, QJsonArray::fromStringList(m_zoneColors) } });
+    if (!effectActive()) queueColor();                    // (an effect is one colour: these come back with static)
+    emit changed();
+    showIfDark();
+}
+
+void KeyboardController::showIfDark()
+{
     // Picking a colour at brightness 0 shows nothing: turn the light on so the user sees it. The key that turns the
     // light off (Fn) changes the brightness behind Solwind's back, so a value older than a second is read again.
     if (!hasBrightness()) return;
@@ -235,22 +269,36 @@ void KeyboardController::setColor(const QColor &in)
     }
 }
 
-// Changes show at once; the files are written at most every 80 ms (one zone) / 250 ms (more), colour first
-void KeyboardController::queue(const QString &kind, const QString &value)
+void KeyboardController::queueColor()
 {
     if (!available() || m_quitting) return;
-    if (kind == u"color"_s) m_pendingColor = value;
-    else m_pendingBrightness = value;
+    m_pendingColor = chosenValues();
+    flushSoon();
+}
+
+// Changes show at once; the files are written at most every 80 ms (one zone) / 250 ms (more), colour first
+void KeyboardController::flushSoon()
+{
     if (!m_flush.isActive()) {
         m_flush.setInterval(m_zones.size() > 1 ? 250 : 80);
         m_flush.start();
     }
 }
 
-QStringList KeyboardController::batch(const std::optional<QString> &color, const std::optional<QString> &brightness) const
+QStringList KeyboardController::chosenValues() const
+{
+    const QStringList own = zoneColors();
+    QStringList values;
+    for (qsizetype i = 0; i < m_zones.size(); ++i)
+        values << colorValue(own.isEmpty() ? m_color : QColor::fromString(own[m_zonePlace[i]]), 1);
+    return values;
+}
+
+QStringList KeyboardController::batch(const std::optional<QStringList> &colors, const std::optional<QString> &brightness) const
 {
     QStringList pv;
-    if (color) for (const QString &z : m_zones) pv << colorPath(z) << *color;
+    // (zones that came since the values were made take the last one; the next read sorts them out)
+    if (colors) for (qsizetype i = 0; i < m_zones.size(); ++i) pv << colorPath(m_zones[i]) << colors->value(i, colors->constLast());
     if (brightness && hasBrightness()) for (const QString &z : m_zones) pv << z + u"/brightness"_s << *brightness;
     return pv;
 }
@@ -279,10 +327,11 @@ void KeyboardController::write(const QStringList &pv, std::function<void(const Q
     QMetaObject::invokeMethod(m_io, [io = m_io, pv, tag] { io->write(pv, tag); }, Qt::QueuedConnection);
 }
 
-void KeyboardController::sendColor(const QString &value, bool frame)
+// An effect's colour, the same on every zone
+void KeyboardController::sendFrame(const QString &value)
 {
-    const QStringList pv = batch(value, std::nullopt);
-    if (!pv.isEmpty()) write(pv, nullptr, frame);
+    const QStringList pv = batch(QStringList(m_zones.size(), value), std::nullopt);
+    if (!pv.isEmpty()) write(pv, nullptr, true);
 }
 
 void KeyboardController::writeFailed(const QString &why)
@@ -339,10 +388,10 @@ void KeyboardController::tryRecover()
     if (m_lostEffect) {
         m_lostEffect = false;
         restoreSavedEffect();
-    } else if (rgb() && !saved.color.isEmpty()) {
+    } else if (rgb() && (!saved.color.isEmpty() || !zoneColors().isEmpty())) {
         // A static write failed: write the chosen colour again (if it fails again, the error comes back)
-        m_color = QColor::fromString(saved.color);
-        queue(u"color"_s, colorValue(m_color, 1));
+        if (!saved.color.isEmpty()) m_color = QColor::fromString(saved.color);
+        queueColor();
     }
     m_healthy.start();
     updateTimers();
@@ -359,7 +408,7 @@ void KeyboardController::setEffect(const QString &e)
     if (e == u"cycle"_s && m_source == u"single"_s) setSource(u"multi"_s);   // a cycle needs more than one colour
     m_effect = e;
     m_settings.setKbd({ { u"effect"_s, e } });
-    if (e == u"static"_s) queue(u"color"_s, colorValue(m_color, 1));   // effect off: back to the chosen colour
+    if (e == u"static"_s) queueColor();                   // effect off: back to the chosen colours
     else { m_t0 = now(); m_lastFrame.clear(); }
     updateTimers();
     emit changed();
@@ -479,7 +528,7 @@ void KeyboardController::tick()
     }
     if (v != m_lastFrame) {
         m_lastFrame = v;
-        sendColor(v, true);
+        sendFrame(v);
         emit wroteFrame(v);
     }
 }
@@ -504,7 +553,7 @@ void KeyboardController::restoreForQuit(std::function<void()> done)
 {
     flushSaves();
     const bool active = effectActive();
-    const QStringList pv = batch(active ? std::optional<QString>(colorValue(m_color, 1)) : m_pendingColor, m_pendingBrightness);
+    const QStringList pv = batch(active ? std::optional<QStringList>(chosenValues()) : m_pendingColor, m_pendingBrightness);
     m_flush.stop();
     m_pendingColor.reset();
     m_pendingBrightness.reset();
@@ -579,6 +628,8 @@ void KeyboardController::afterWake(const char *how)
 {
     const int before = m_awakeBrightness;
     recoverAgain();
+    // (whether a colour per zone lasts through sleep isn't known, and a light without brightness gets nothing below)
+    if (!zoneColors().isEmpty() && !effectActive() && !m_paused && m_writable) queueColor();
     if (!m_control || !available() || !hasBrightness() || !m_writable || m_wakeReading) return;
     if (before == 0) {
         std::fprintf(stderr, "[solwind] woke up (%s): the keyboard light was off before, nothing to fix\n", how);
@@ -645,7 +696,7 @@ void KeyboardController::revokePermission()
     if (!m_control || m_perm.busy()) return;
     // Without permission the effect can't write: the keyboard goes to the chosen static colour and the effect pauses.
     // The saved choice is kept, so the effect resumes once permission is granted again.
-    if (effectActive()) { m_paused = true; sendColor(colorValue(m_color, 1)); }
+    if (effectActive()) { m_paused = true; write(batch(chosenValues(), std::nullopt), nullptr); }
     m_permBusy = true;
     m_error.clear();
     updateTimers();

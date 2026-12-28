@@ -75,6 +75,9 @@ Kullanım: solwind [komut]
   kbd                Klavye ışığı durumu
   kbd info           Klavye algılama raporu (laptop, sürücü, ışık, izin, destek)
   kbd color <#hex>   Klavye rengi (ör. kbd color "#ff0000")
+  kbd zones <#hex>...
+                     Bölge başına renk (çok bölgeli RGB klavye): her bölgeye bir renk, sırası kbd info'da;
+                     kbd color hepsini yeniden tek renk yapar
   kbd brightness <%> Klavye parlaklığı 0-100
   kbd effect <ad>    Klavye efekti: static (sabit) | breathing (nefes) | cycle (renk geçişi)
   kbd source <ad>    Efekt renkleri: single (seçilen) | multi (liste) | theme (masaüstü teması)
@@ -141,6 +144,9 @@ Usage: solwind [command]
   kbd                Keyboard light status
   kbd info           Keyboard detection report (laptop, driver, light, permission, support)
   kbd color <#hex>   Keyboard color (e.g. kbd color "#ff0000")
+  kbd zones <#hex>...
+                     A color per zone (RGB keyboards with several): one per zone, in the order kbd info lists;
+                     kbd color makes them one color again
   kbd brightness <%> Keyboard brightness 0-100
   kbd effect <name>  Keyboard effect: static | breathing | cycle (color cycle)
   kbd source <name>  Effect colors: single (chosen) | multi (list) | theme (your desktop's)
@@ -421,6 +427,7 @@ case "${1:-}" in
             color) [ $# -ge 3 ] || usage_error "Usage: solwind kbd color <#rrggbb>" "Kullanım: solwind kbd color <#rrggbb>" ;;
             effect) [ $# -ge 3 ] || usage_error "Usage: solwind kbd effect <static|breathing|cycle>" "Kullanım: solwind kbd effect <static|breathing|cycle>" ;;
             source) [ $# -ge 3 ] || usage_error "Usage: solwind kbd source <single|multi|theme>" "Kullanım: solwind kbd source <single|multi|theme>" ;;
+            zones) [ $# -ge 3 ] || usage_error "Usage: solwind kbd zones <#rrggbb> ... (one per zone, in the order kbd info lists)" "Kullanım: solwind kbd zones <#rrggbb> ... (her bölgeye bir tane, kbd info'daki sırayla)" ;;
             theme) [ $# -ge 3 ] || usage_error "Usage: solwind kbd theme <#rrggbb> ... (the main color first)" "Kullanım: solwind kbd theme <#rrggbb> ... (ana renk başta)" ;;
             brightness|speed|themecount)
                 [ $# -ge 3 ] && is_int "$3" || usage_error "Usage: solwind kbd $2 <number>" "Kullanım: solwind kbd $2 <sayı>" ;;
@@ -433,6 +440,7 @@ case "${1:-}" in
             "") dcall keyboard StatusText ;;
             info) dcall keyboard InfoText ;;
             color) dcall keyboard SetColor s "$3" ;;
+            zones) shift 2; dcall keyboard SetZoneColors as "$@" ;;
             brightness) dcall keyboard SetBrightness i "$3" ;;
             effect) dcall keyboard SetEffect s "$3" ;;
             themecount) dcall keyboard SetThemeCount i "$3" ;;

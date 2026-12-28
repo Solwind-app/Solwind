@@ -10,10 +10,34 @@ namespace kbdtext {
 
 QString kind(const KeyboardController &k, const I18n &i18n)
 {
-    if (k.rgb() && k.zones().size() > 1) return i18n.t(u"RGB, %1 zones (same color on all)"_s).arg(k.zones().size());
+    if (k.rgb() && k.zones().size() > 1)
+        return i18n.t(k.zoneColors().isEmpty() ? u"RGB, %1 zones (same color on all)"_s : u"RGB, %1 zones (a color each)"_s)
+            .arg(k.zones().size());
     if (k.backend() == u"led-rgb"_s) return i18n.t(u"RGB, single zone"_s);
     if (k.rgb()) return i18n.t(u"RGB, one color on the whole keyboard"_s);
     return i18n.t(u"single color, %1 brightness levels"_s).arg(k.maxBrightness());
+}
+
+// A zone by its name, or by its number where the name isn't known
+static QString zoneLabel(const QStringList &names, qsizetype i)
+{
+    return names[i].isEmpty() ? QString::number(i + 1) : names[i];
+}
+
+QString zoneList(const KeyboardController &k)
+{
+    const QStringList names = k.zoneNames();
+    QStringList l;
+    for (qsizetype i = 0; i < names.size(); ++i) l << zoneLabel(names, i);
+    return l.join(u", "_s);
+}
+
+QString zoneColors(const KeyboardController &k, const I18n &i18n)
+{
+    const QStringList names = k.zoneNames(), colors = k.zoneColors();
+    QStringList l;
+    for (qsizetype i = 0; i < colors.size(); ++i) l << zoneLabel(names, i) + u' ' + colors[i];
+    return i18n.t(u"Zone colors: %1"_s).arg(l.join(u" · "_s));
 }
 
 // Detection report (solwind kbd info): what was found, step by step, for bug reports
@@ -33,6 +57,7 @@ QString info(const KeyboardController &k, const I18n &i18n)
         i18n.t(u"Permission: %1"_s).arg(perm),
         i18n.t(u"Support: %1"_s).arg(support(k, i18n)),
     };
+    if (!k.zoneNames().isEmpty()) lines.insert(4, i18n.t(u"Zones, in the order of solwind kbd zones: %1"_s).arg(zoneList(k)));
     for (const QString &n : k.notes()) lines << u"- "_s + note(k, n, i18n);
     return lines.join(u'\n');
 }
@@ -84,6 +109,7 @@ QString status(const KeyboardController &k, const I18n &i18n)
                                  : i18n.t(u"static"_s);
     return i18n.t(u"Keyboard light: %1"_s).arg(k.name()) + u" ("_s + kind(k, i18n) + u")"_s
         + u"\n"_s + i18n.t(u"Color: %1"_s).arg(k.rgb() ? Qml::hex(k.color()) : u"-"_s)
+        + (k.zoneColors().isEmpty() ? QString() : u"\n"_s + zoneColors(k, i18n))
         + (k.hasBrightness() ? u"\n"_s + i18n.t(u"Brightness: %1%"_s).arg(Qml::number(js::round(k.brightness() * 100.0 / k.maxBrightness()))) : QString())
         + u"\n"_s + i18n.t(u"Effect: %1"_s).arg(fx)
         + (k.writable() ? QString() : u"\n"_s + noPermission(i18n));

@@ -138,6 +138,26 @@ class TstControlD : public QObject
         QFile::link(w->sysRoot() + u"/sys/bus/platform/drivers/hp-wmi"_s, d + u"/device/driver"_s);
         return d;
     }
+    // HP's four zone lights (hp-wmi 0.0.4's names), in the order detection finds them
+    QStringList zoneLights(bool writable = true)
+    {
+        QStringList out;
+        for (const char *zone : { "center", "left", "right", "wasd" }) {
+            const QString d = w->sysRoot() + u"/sys/class/leds/hp::kbd_zoned_backlight-"_s + QString::fromLatin1(zone);
+            const QList<std::pair<const char *, const char *>> files{ { "brightness", "200" }, { "max_brightness", "255" },
+                { "multi_index", "red green blue" }, { "multi_intensity", "10 20 30" }, { "multi_max_intensity", "255 255 255" } };
+            for (const auto &[f, v] : files) {
+                FakeWorld::writeAt(d + u'/' + QString::fromLatin1(f), QByteArray(v) + '\n');
+                const bool rw = writable && (QByteArray(f) == "brightness" || QByteArray(f) == "multi_intensity");
+                QFile(d + u'/' + QString::fromLatin1(f)).setPermissions(rw ? QFile::ReadOwner | QFile::WriteOwner : QFile::ReadOwner);
+            }
+            QDir().mkpath(w->sysRoot() + u"/sys/bus/platform/drivers/hp-wmi"_s);
+            QDir().mkpath(d + u"/device"_s);
+            QFile::link(w->sysRoot() + u"/sys/bus/platform/drivers/hp-wmi"_s, d + u"/device/driver"_s);
+            out << d;
+        }
+        return out;
+    }
     static QString content(const QString &path)
     {
         QFile f(path);
@@ -617,6 +637,102 @@ private slots:
         expectExit(*p, 0);
         QCOMPARE(content(d + u"/multi_intensity"_s), u"0 255 0"_s);
         QCOMPARE(content(d + u"/brightness"_s), u"128"_s);
+    }
+    // A colour per zone (API 6): read and chosen over D-Bus and from a terminal; SetColor paints them all again
+    void keyboardZoneColours()
+    {
+        const QStringList d = zoneLights();                      // center, left, right, wasd
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        QCOMPARE(kprop(u"Zones"_s).toInt(), 4);
+        QCOMPARE(kprop(u"ZoneNames"_s).toStringList(), (QStringList{ u"left"_s, u"wasd"_s, u"center"_s, u"right"_s }));
+        QCOMPARE(kprop(u"ZoneColors"_s).toStringList(), QStringList());
+        const QString how = u"This keyboard has 4 zones: give 4 colors like #rrggbb, in this order: left, wasd, center, right"_s;
+        const QStringList colors{ u"#ff0000"_s, u"00ff00"_s, u"#0000ff"_s, u"#ffffff"_s };   // (with or without #)
+        for (const QStringList &bad : { QStringList(), colors.mid(0, 3), colors + colors.mid(0, 1),
+                                        QStringList{ u"#ff0000"_s, u"red"_s, u"#0000ff"_s, u"#ffffff"_s } }) {
+            const QDBusMessage r = kcall(u"SetZoneColors"_s, { bad });
+            QCOMPARE(r.errorName(), u"solwind.Error.Usage"_s);
+            QCOMPARE(r.errorMessage(), how);
+        }
+        QDBusMessage r = kcall(u"SetZoneColors"_s, { colors });
+        QCOMPARE(r.arguments().value(0).toString(), u"Zone colors: left #FF0000 · wasd #00FF00 · center #0000FF · right #FFFFFF"_s);
+        QCOMPARE(kprop(u"ZoneColors"_s).toStringList(), (QStringList{ u"#FF0000"_s, u"#00FF00"_s, u"#0000FF"_s, u"#FFFFFF"_s }));
+        const auto files = [&] {
+            QStringList out;
+            for (const QString &x : d) out << content(x + u"/multi_intensity"_s);
+            return out;
+        };
+        QTRY_COMPARE(files(), (QStringList{ u"0 0 255"_s, u"255 0 0"_s, u"255 255 255"_s, u"0 255 0"_s }));
+        // A terminal
+        const auto solwind = [&](const QStringList &args, QString *out, QString *err = nullptr) {
+            QProcess c;
+            QProcessEnvironment env = w->env();
+            env.insert(u"SOLWIND_NO_SYSTEMD"_s, u"1"_s);
+            env.insert(u"SOLWIND_LANG"_s, u"en"_s);
+            env.insert(u"SOLWIND_DIR"_s, QStringLiteral(SOLWIND_SOURCE_APP_DIR));
+            env.insert(u"SOLWIND_LIB"_s, QFileInfo(QStringLiteral(SOLWINDD_PATH)).path());
+            c.setProcessEnvironment(env);
+            c.start(QStringLiteral(SOLWIND_SOURCE_APP_DIR) + u"/bin/solwind"_s, args);
+            c.waitForFinished(20000);
+            *out = QString::fromUtf8(c.readAllStandardOutput()).trimmed();
+            if (err) *err = QString::fromUtf8(c.readAllStandardError());
+            return c.exitCode();
+        };
+        QString out, err;
+        QCOMPARE(solwind({ u"kbd"_s, u"zones"_s, u"#111111"_s, u"#222222"_s, u"#333333"_s, u"#444444"_s }, &out), 0);
+        QCOMPARE(out, u"Zone colors: left #111111 · wasd #222222 · center #333333 · right #444444"_s);
+        QTRY_COMPARE(files(), (QStringList{ u"51 51 51"_s, u"17 17 17"_s, u"68 68 68"_s, u"34 34 34"_s }));
+        QCOMPARE(solwind({ u"kbd"_s, u"zones"_s, u"#111111"_s }, &out, &err), 2);
+        QVERIFY2(err.contains(how), qPrintable(err));
+        QCOMPARE(solwind({ u"kbd"_s, u"zones"_s }, &out, &err), 2);
+        QVERIFY2(err.contains(u"Usage: solwind kbd zones"_s), qPrintable(err));
+        QCOMPARE(solwind({ u"kbd"_s, u"info"_s }, &out), 0);
+        QVERIFY2(out.contains(u"Zones, in the order of solwind kbd zones: left, wasd, center, right"_s), qPrintable(out));
+        QCOMPARE(kcall(u"SetColor"_s, { u"#00ff00"_s }).type(), QDBusMessage::ReplyMessage);
+        QCOMPARE(kprop(u"ZoneColors"_s).toStringList(), QStringList());
+        QTRY_COMPARE(files(), QStringList(4, u"0 255 0"_s));
+        // Kept over a restart
+        QCOMPARE(kcall(u"SetZoneColors"_s, { colors }).type(), QDBusMessage::ReplyMessage);
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        QCOMPARE(kprop(u"ZoneColors"_s).toStringList().value(1), u"#00FF00"_s);
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+    }
+    // Refused where there is one colour for the whole keyboard, and like any change without permission
+    void keyboardZoneRefusals()
+    {
+        const QString single = kbdLight();
+        std::unique_ptr<QProcess> p;
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        QCOMPARE(kprop(u"ZoneNames"_s).toStringList(), QStringList());
+        QDBusMessage r = kcall(u"SetZoneColors"_s, { QStringList{ u"#ff0000"_s } });
+        QCOMPARE(r.errorName(), u"solwind.Error.Failed"_s);
+        QCOMPARE(r.errorMessage(), u"This keyboard light has one color for the whole keyboard"_s);
+        QCOMPARE(codeOf(r), u"unsupported"_s);
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+
+        QDir(single).removeRecursively();                        // no light at all
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        QCOMPARE(codeOf(kcall(u"SetZoneColors"_s, { QStringList{ u"#ff0000"_s } })), u"no-light"_s);
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
+
+        zoneLights(false);                                       // four zones, no permission
+        startAndWait(p);
+        QTRY_VERIFY_WITH_TIMEOUT(kprop(u"Ready"_s).toBool(), 5000);
+        r = kcall(u"SetZoneColors"_s, { QStringList(4, u"#ff0000"_s) });
+        QCOMPARE(codeOf(r), u"no-permission"_s);
+        QCOMPARE(kprop(u"ZoneColors"_s).toStringList(), QStringList());
+        QDBusInterface(service, u"/solwind"_s, service).call(u"Quit"_s);
+        expectExit(*p, 0);
     }
     // Nothing about the light is taken and then does nothing: refused, and WriteBlocked says why and what fixes it
     // before anyone tries (API 3, the same shape as the fans')

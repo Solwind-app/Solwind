@@ -26,6 +26,9 @@ class KeyboardApi : public QObject, protected QDBusContext
     Q_PROPERTY(QString Name READ name)
     Q_PROPERTY(QString Driver READ driver)
     Q_PROPERTY(int Zones READ zones)
+    // (API 6) A colour per zone, on an RGB light with more than one; both empty elsewhere
+    Q_PROPERTY(QStringList ZoneNames READ zoneNames)         // left | wasd | center | right | ...: the order of the colours; "" unknown
+    Q_PROPERTY(QStringList ZoneColors READ zoneColors)       // "#RRGGBB" each; empty: every zone has Color
     Q_PROPERTY(QVariantMap Dmi READ dmi)                     // vendor, product, family, board
     Q_PROPERTY(QString Kernel READ kernel)
     Q_PROPERTY(QStringList Notes READ notes)                 // legion-usb | rog-usb | openrgb-down | hp-none | no-plugin
@@ -74,6 +77,8 @@ public:
     QString name() const;
     QString driver() const;
     int zones() const;
+    QStringList zoneNames() const;
+    QStringList zoneColors() const;
     QVariantMap dmi() const;
     QString kernel() const;
     QStringList notes() const;
@@ -115,7 +120,9 @@ public slots:
     Q_SCRIPTABLE QString StatusText() const;                 // `solwind kbd`
     Q_SCRIPTABLE QString InfoText() const;                   // `solwind kbd info`
     Q_SCRIPTABLE QString DetectionText() const;              // the last detection's lines
-    Q_SCRIPTABLE QString SetColor(const QString &hex);       // "#rrggbb" or "rrggbb"
+    Q_SCRIPTABLE QString SetColor(const QString &hex);       // "#rrggbb" or "rrggbb"; on every zone
+    // (API 6) One colour per zone, as many as ZoneNames and in that order; SetColor makes them one colour again
+    Q_SCRIPTABLE QString SetZoneColors(const QStringList &colors);
     Q_SCRIPTABLE QString SetBrightness(int percent);         // 0..100 (clamped)
     Q_SCRIPTABLE QString SetEffect(const QString &name);     // static | breathing | cycle
     Q_SCRIPTABLE QString SetSource(const QString &name);     // single | multi | theme
