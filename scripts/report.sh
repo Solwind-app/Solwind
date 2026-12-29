@@ -90,10 +90,18 @@ printf 'Laptop: %s | %s | %s | sku %s\n' "$(rd $dmi/sys_vendor)" "$(rd $dmi/prod
 printf 'Board: %s %s, BIOS %s (%s)\n' "$(rd $dmi/board_vendor)" "$(rd $dmi/board_name)" "$(rd $dmi/bios_version)" "$(rd $dmi/bios_date)"
 printf 'CPU: %s, %s threads\n' "$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -1)" "$(nproc 2>/dev/null)"
 have lspci && lspci 2>/dev/null | sed -n 's/^[^ ]* \(VGA compatible controller\|3D controller\|Display controller\): /GPU: /p'
+subs=""
 for d in /sys/bus/pci/devices/*; do
+    subs="$subs $(rd "$d/subsystem_vendor")"
     [ "$(rd "$d/vendor")" = 0x10de ] || continue
     case "$(rd "$d/class")" in 0x03*) printf 'NVIDIA %s runtime power: %s\n' "${d##*/}" "$(rd "$d/power/runtime_status")" ;; esac
 done
+# Whose ready-made body it is (PluginDraft.cpp's body(): the same ids)
+subs=$(printf '%s\n' $subs | sort -u | tr '\n' ' ')
+body='not recognized'
+case " $subs" in *" 0x1558 "*) body=Clevo ;; *" 0x1d05 "*) body='Uniwill (Tongfang)' ;; esac
+for a in /sys/bus/acpi/devices/CLV000[12]:*; do [ -e "$a" ] && body=Clevo; done
+printf 'Body: %s | PCI subsystem vendors: %s\n' "$body" "$subs"
 
 section "Plugins"
 # One line a plugin file, yours and the fan helper's: whether solwindd loaded it and uses it, and what `solwind plugin`

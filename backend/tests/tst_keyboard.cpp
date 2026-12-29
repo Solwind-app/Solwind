@@ -877,17 +877,23 @@ private slots:
         k->setBrightness(0);
         QTRY_COMPARE(content(d + u"/brightness"_s), u"0"_s);
         k->setColor(QColor::fromString(u"#ffffff"_s));           // (a colour on a dark light turns it on)
-        QTRY_COMPARE(modeLine(d), u"0 0 255 255 255 0"_s);
+        const auto lines = [&wrote] {                            // every mode line that was written
+            QStringList out;
+            for (const QList<QVariant> &call : wrote) {
+                const QStringList pv = call.at(0).toStringList();
+                for (qsizetype i = 0; i + 1 < pv.size(); i += 2)
+                    if (pv[i].endsWith(u"/kbd_rgb_mode"_s)) out << pv[i + 1];
+            }
+            return out;
+        };
+        // (the file shows a write before its signal has arrived: wait for the signal of the last one)
+        QTRY_VERIFY(lines().contains(u"0 0 255 255 255 0"_s));
+        QCOMPARE(modeLine(d), u"0 0 255 255 255 0"_s);
         bool done = false;
         k->restoreForQuit([&] { done = true; });
         QTRY_VERIFY(done);
-        int lines = 0;
-        for (const QList<QVariant> &call : wrote) {
-            const QStringList pv = call.at(0).toStringList();
-            for (qsizetype i = 0; i + 1 < pv.size(); i += 2)
-                if (pv[i].endsWith(u"/kbd_rgb_mode"_s)) { QVERIFY2(pv[i + 1].startsWith(u"0 0 "_s), qPrintable(pv[i + 1])); ++lines; }
-        }
-        QVERIFY(lines >= 2);
+        QVERIFY(lines().size() >= 2);
+        for (const QString &l : lines()) QVERIFY2(l.startsWith(u"0 0 "_s), qPrintable(l));
     }
     void asusTufSavedColourAtStart()
     {
@@ -896,6 +902,7 @@ private slots:
         make();
         QSignalSpy wrote(k.get(), &KeyboardController::wrote);
         QTRY_COMPARE(modeLine(d), u"0 0 255 128 0 0"_s);
+        QTRY_COMPARE(wrote.count(), 1);                          // (its signal comes after the file)
         k->refresh();
         QTest::qWait(300);
         QCOMPARE(wrote.count(), 1);                              // only at the first read

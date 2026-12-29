@@ -37,6 +37,22 @@ QString clean(const QString &s, int max)
 }
 
 bool exists(const QString &dir, const QString &f) { return QFileInfo::exists(dir + u'/' + f); }
+
+// Whose ready-made body this is, told by what is in it, not by the model's name (a PCI subsystem vendor of 1558 is
+// Clevo, of 1d05 AIstone: Uniwill / Tongfang; pci.ids). Empty: neither; `told` says what told it
+QString body(const Paths &paths, QString *told)
+{
+    const QStringList acpi = QDir(paths.sys(u"/bus/acpi/devices"_s)).entryList({ u"CLV0001:*"_s, u"CLV0002:*"_s }, QDir::Dirs);
+    if (!acpi.isEmpty()) { *told = u"ACPI "_s + acpi.first().section(u':', 0, 0); return u"Clevo"_s; }
+    const QDir pci(paths.sys(u"/bus/pci/devices"_s));
+    for (const QString &d : pci.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString vendor = sysfs::readText(pci.filePath(d) + u"/subsystem_vendor"_s);
+        if (vendor != u"0x1558"_s && vendor != u"0x1d05"_s) continue;
+        *told = u"PCI subsystem "_s + vendor.mid(2);
+        return vendor == u"0x1558"_s ? u"Clevo"_s : u"Uniwill"_s;
+    }
+    return {};
+}
 } // namespace
 
 namespace {
@@ -320,12 +336,17 @@ QList<plugindraft::Draft> plugindraft::keyboard(const Paths &paths, QStringList 
         if (!c.rgbZones.isEmpty())
             notes->append(t(u"Keyboard: hp-wmi's rgb_zones files are there; the plugin HP/hp-wmi-rgb-zones is for them"_s));
         else if (c.leds.isEmpty()) {
-            // (a Clevo body's own ACPI devices: without a driver for them neither light nor fan shows up)
-            const QStringList clevo = QDir(paths.sys(u"/bus/acpi/devices"_s)).entryList({ u"CLV0001:*"_s, u"CLV0002:*"_s }, QDir::Dirs);
-            notes->append(!clevo.isEmpty() && fanDrivers(paths).isEmpty()
-                ? t(u"Keyboard: this looks like a Clevo-made laptop (ACPI %1): its keyboard light needs the tuxedo-drivers kernel modules. Install them and probe again"_s)
-                      .arg(clevo.first().section(u':', 0, 0))
-                : t(u"Keyboard: no keyboard light in /sys/class/leds (*:kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB and the plugin OpenRGB/openrgb"_s));
+            // (a ready-made body with neither light nor fan: its driver isn't loaded. tuxedo_keyboard loads only where
+            // it works, so where it is loaded there is nothing to install)
+            QString told;
+            const bool missing = fanDrivers(paths).isEmpty() && !QFileInfo::exists(paths.sys(u"/module/tuxedo_keyboard"_s));
+            const QString made = missing ? body(paths, &told) : QString();
+            if (made == u"Clevo"_s)
+                notes->append(t(u"Keyboard: this looks like a Clevo-made laptop (%1). Its keyboard light and fans need the tuxedo-drivers kernel modules; on laptops that aren't TUXEDO's those load only with processors no newer than Intel's 12th generation or AMD's Ryzen 5000 (details: HARDWARE.md of Solwind-plugins). If yours is one of those, install them and probe again"_s).arg(told));
+            else if (made == u"Uniwill"_s)
+                notes->append(t(u"Keyboard: this looks like a Uniwill (Tongfang) made laptop (%1). Its keyboard light needs the tuxedo-drivers kernel modules; on laptops that aren't TUXEDO's those load only with processors no newer than Intel's 12th generation or AMD's Ryzen 5000 (details: HARDWARE.md of Solwind-plugins). If yours is one of those, install them and probe again"_s).arg(told));
+            else
+                notes->append(t(u"Keyboard: no keyboard light in /sys/class/leds (*:kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB and the plugin OpenRGB/openrgb"_s));
         }
         return out;
     }

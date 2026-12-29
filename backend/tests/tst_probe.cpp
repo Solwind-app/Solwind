@@ -480,22 +480,63 @@ private slots:
         QVERIFY2(notes.join(u"\n"_s).contains(u"OpenRGB"_s), qPrintable(notes.join(u"\n"_s)));
         QVERIFY(!notes.join(u"\n"_s).contains(u"tuxedo"_s));
     }
-    // A Clevo body with no driver loaded shows neither light nor fan: it says what is missing
-    void clevoWithoutDriver()
+    // A ready-made body (Clevo, Uniwill) with no driver loaded shows neither light nor fan: it says whose body it is and
+    // what is missing. It is told by the ACPI device or a PCI device's subsystem vendor, not by the model's name
+    void readyMadeBodyWithoutDriver_data()
     {
-        for (const QString &id : { u"CLV0001:00"_s, u"CLV0002:00"_s }) {
-            world();
-            QDir().mkpath(root() + u"/sys/bus/acpi/devices/"_s + id);
-            QStringList notes;
-            QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
-            QCOMPARE(notes.size(), 1);
-            QVERIFY2(notes[0].contains(u"Clevo"_s) && notes[0].contains(u"tuxedo-drivers"_s), qPrintable(notes[0]));
-        }
-        put(hw(1) + u"/pwm1"_s, "100");          // fans can be controlled already: not what is missing
-        put(hw(1) + u"/pwm1_enable"_s, "2");
+        QTest::addColumn<QString>("acpi");
+        QTest::addColumn<QByteArray>("subsystem");
+        QTest::addColumn<QString>("body");               // (empty: not recognized, the note as ever)
+        QTest::addColumn<QString>("told");
+        QTest::addColumn<bool>("fans");                  // (the note promises fans: tuxedo-drivers drives a Clevo's only)
+        QTest::newRow("clevo CLV0001") << u"CLV0001:00"_s << QByteArray() << u"Clevo"_s << u"ACPI CLV0001"_s << true;
+        QTest::newRow("clevo CLV0002") << u"CLV0002:00"_s << QByteArray("0x103c") << u"Clevo"_s << u"ACPI CLV0002"_s << true;
+        QTest::newRow("clevo PCI only") << QString() << QByteArray("0x1558") << u"Clevo"_s << u"PCI subsystem 1558"_s << true;
+        QTest::newRow("uniwill") << QString() << QByteArray("0x1d05") << u"Uniwill"_s << u"PCI subsystem 1d05"_s << false;
+        QTest::newRow("another maker") << u"PNP0C0A:00"_s << QByteArray("0x103c") << QString() << QString() << false;
+    }
+    void readyMadeBodyWithoutDriver()
+    {
+        QFETCH(QString, acpi);
+        QFETCH(QByteArray, subsystem);
+        QFETCH(QString, body);
+        QFETCH(QString, told);
+        QFETCH(bool, fans);
+        world();
+        if (!acpi.isEmpty()) QDir().mkpath(root() + u"/sys/bus/acpi/devices/"_s + acpi);
+        put(root() + u"/sys/bus/pci/devices/0000:00:00.0/subsystem_vendor"_s, "0x8086");
+        if (!subsystem.isEmpty()) put(root() + u"/sys/bus/pci/devices/0000:01:00.0/subsystem_vendor"_s, subsystem);
         QStringList notes;
         QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
-        QVERIFY(!notes.join(u"\n"_s).contains(u"tuxedo"_s));
+        QCOMPARE(notes.size(), 1);
+        const QString n = notes[0];
+        if (body.isEmpty()) {
+            QVERIFY2(n.contains(u"OpenRGB"_s) && !n.contains(u"tuxedo"_s), qPrintable(n));
+            return;
+        }
+        QVERIFY2(n.contains(body) && n.contains(told) && n.contains(u"tuxedo-drivers"_s) && n.contains(u"12th generation"_s)
+                     && n.contains(u"HARDWARE.md"_s), qPrintable(n));
+        QCOMPARE(n.contains(u"fans"_s), fans);
+        // fans can be controlled already: not what is missing
+        put(hw(1) + u"/pwm1"_s, "100");
+        put(hw(1) + u"/pwm1_enable"_s, "2");
+        notes.clear();
+        QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
+        QVERIFY2(!notes.join(u"\n"_s).contains(u"tuxedo"_s), qPrintable(notes.join(u"\n"_s)));
+    }
+    // tuxedo-drivers is loaded already: with a light it is drafted, without one there is nothing to install
+    void readyMadeBodyWithDriver()
+    {
+        world();
+        QDir().mkpath(root() + u"/sys/bus/acpi/devices/CLV0001:00"_s);
+        QVERIFY(QDir().mkpath(root() + u"/sys/module/tuxedo_keyboard"_s));
+        QStringList notes;
+        QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
+        QVERIFY2(!notes.join(u"\n"_s).contains(u"tuxedo"_s), qPrintable(notes.join(u"\n"_s)));
+        light(u"rgb:kbd_backlight"_s, u"tuxedo_keyboard"_s, true);
+        notes.clear();
+        QCOMPARE(plugindraft::keyboard(paths, &notes).size(), 1);
+        QVERIFY2(notes.isEmpty(), qPrintable(notes.join(u"\n"_s)));
     }
 };
 
