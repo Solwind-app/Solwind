@@ -67,6 +67,8 @@ public:
     int maxBrightness() const { return m_maxBrightness; }
     int brightness() const { return m_brightness; }
     QColor color() const { return m_color; }
+    // false: color() is only the default - the light's can't be read back (ASUS TUF) and none was chosen yet
+    bool colorKnown() const;
     // A colour per zone, on an RGB light with more than one: the zones' names in the order their colours are given, left to
     // right where that is known ("" = not known); empty: one colour for the whole keyboard
     QStringList zoneNames() const { return rgb() && m_zones.size() > 1 ? m_zoneNames : QStringList(); }
@@ -178,6 +180,7 @@ private:
     int m_maxBrightness = 255, m_brightness = 0;
     KbdFormat m_format;
     QColor m_color{ Qt::white };
+    bool m_colorShown = false;      // the light's colour can be read
     QStringList m_zoneColors;       // "#RRGGBB" per zone, as zoneNames; empty: m_color on every zone
 
     // effect settings

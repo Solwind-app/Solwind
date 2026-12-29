@@ -33,6 +33,7 @@
     <property name="ColorF" type="ad" access="read">
       <annotation name="org.qtproject.QtDBus.QtTypeName" value="QList&lt;double&gt;"/>
     </property>
+    <property name="ColorKnown" type="b" access="read"/>
     <property name="Effect" type="s" access="read"/>
     <property name="Source" type="s" access="read"/>
     <property name="Colors" type="as" access="read"/>

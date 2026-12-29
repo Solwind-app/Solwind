@@ -2,14 +2,21 @@
 // brightness; turning a dark light on; the brightness read again after Fn; no permission), effects only where tested,
 // a write error stopping the effect and the recovery after it, the fix after waking up, quitting, a read-only
 // controller, the permission actions (never run: the fake pkexec only logs), one read at a time, the theme's colours
-// given from outside, a light no plugin takes.
+// given from outside, a light no plugin takes, ASUS TUF's write-only colour, zones named "kbd_backlight-<zone>" and the
+// permission rule's cover of them.
 #include "RealPlugin.h"
 #include "TestEnv.h"
 #include "core/I18n.h"
+#include "core/JsonKeyboard.h"
 #include "core/KeyboardController.h"
+#include "core/KeyboardParse.h"
+#include "core/KeyboardRule.h"
+#include "core/KeyboardScan.h"
 #include "core/KeyboardText.h"
 #include "core/Settings.h"
+#include "core/WriteBlocked.h"
 
+#include <QJsonDocument>
 #include <QSemaphore>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -17,6 +24,8 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+
+#include <fnmatch.h>
 
 using namespace Qt::StringLiterals;
 
@@ -37,32 +46,27 @@ struct KeyboardProbe {
     }
 };
 
-// A light whose colour can't be read back (no installed plugin has one now; ASUS TUF's kbd_rgb_mode was one): the
-// core writes the saved colour once at start (AtStart::Always)
-class WriteOnlyColour : public KeyboardPlugin
-{
-public:
-    QString id() const override { return u"test-write-only"_s; }
-    bool rgb() const override { return true; }
-    QList<KbdLight> match(const KbdCandidates &c) const override
-    {
-        return c.single && c.single->driver == u"test-driver"_s && c.single->x.contains(u"kbd_rgb_mode"_s) ? QList<KbdLight>{ *c.single }
-                                                                                                         : QList<KbdLight>();
-    }
-    bool writable(const QList<KbdLight> &l) const override
-    {
-        return kbd::every(l, [](const KbdLight &x) { return x.w.contains(u"brightness"_s) && x.w.contains(u"kbd_rgb_mode"_s); });
-    }
-    AtStart atStart() const override { return AtStart::Always; }
-    QString colorPath(const QString &zone) const override { return zone + u"/kbd_rgb_mode"_s; }
-};
-
 class TstKeyboard : public QObject
 {
     Q_OBJECT
 
     const RealPlugin hpSingle{ u"HP/hp-wmi-keyboard"_s }, hpZones{ u"HP/hp-wmi-keyboard-zones"_s }, hpRgbZones{ u"HP/hp-wmi-rgb-zones"_s };
-    const WriteOnlyColour writeOnly;
+    // ASUS TUF, Casper Excalibur and Clevo (tuxedo-drivers), as their plugin files describe them
+    static std::unique_ptr<KeyboardPlugin> plugin(const char *json)
+    {
+        QString why;
+        auto p = parseKeyboard(QJsonDocument::fromJson(json).object(), &why);
+        if (!p) qWarning("%s", qPrintable(why));
+        return p;
+    }
+    const std::unique_ptr<KeyboardPlugin> tuf =
+        plugin(R"({"backend":"asus-tuf","lights":"single","rgb":true,"colorFormat":"asus-mode","atStart":"always"})");
+    const std::unique_ptr<KeyboardPlugin> casper =
+        plugin(R"({"backend":"led-zoned","lights":"zoned","driver":"excalibur-wmi","rgb":true,"atStart":"whenStaticAndOn"})");
+    const std::unique_ptr<KeyboardPlugin> clevoOne =
+        plugin(R"({"backend":"led-rgb","lights":"single","driver":"tuxedo_keyboard","rgb":true,"atStart":"whenStaticAndOn"})");
+    const std::unique_ptr<KeyboardPlugin> clevoThree =
+        plugin(R"({"backend":"led-zoned","lights":"zoned","driver":"tuxedo_keyboard","rgb":true,"atStart":"whenStaticAndOn"})");
 
     std::unique_ptr<FakeWorld> w;
     std::unique_ptr<Settings> settings;
@@ -113,6 +117,27 @@ class TstKeyboard : public QObject
         QFile::link(w->sysRoot() + u"/sys/bus/platform/drivers/hp-wmi"_s, w->sysRoot() + u"/sys/devices/platform/hp-wmi/driver"_s);
         return z;
     }
+    // asus-wmi's light: brightness 0..3, and the colour in kbd_rgb_mode
+    QString asusTuf()
+    {
+        const QString d = light(u"asus::kbd_backlight"_s, u"asus-nb-wmi"_s, u"2"_s, QString(), true, u"3"_s);
+        FakeWorld::writeAt(d + u"/kbd_rgb_mode"_s, "");
+        QFile(d + u"/kbd_rgb_mode"_s).setPermissions(QFile::WriteOwner);   // write-only, as the kernel's
+        return d;
+    }
+    static QString modeLine(const QString &d)                              // (opened up to see what arrived)
+    {
+        QFile(d + u"/kbd_rgb_mode"_s).setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        return content(d + u"/kbd_rgb_mode"_s);
+    }
+    // excalibur-wmi's four lights, in the order detection finds them
+    QStringList casperLights(bool writableFiles = true)
+    {
+        QStringList out;
+        for (const char *z : { "corners", "left", "middle", "right" })
+            out << light(u"excalibur::kbd_backlight-"_s + QLatin1String(z), u"excalibur-wmi"_s, u"200"_s, u"1 2 3"_s, writableFiles);
+        return out;
+    }
     static QStringList contents(const QStringList &dirs, const QString &file = u"/multi_intensity"_s)
     {
         QStringList out;
@@ -133,7 +158,10 @@ class TstKeyboard : public QObject
         p.udevRoot = w->cct() + u"/udev"_s;
         p.appDir = QStringLiteral(SOLWIND_SOURCE_APP_DIR);
         k = std::make_unique<KeyboardController>(p, *settings, i18n, control);
-        k->setPlugins({ hpZones.light(), hpRgbZones.light(), hpSingle.light(), &writeOnly });   // (their priorities' order)
+        QList<const KeyboardPlugin *> plugins{ hpZones.light(), hpRgbZones.light(), hpSingle.light(), tuf.get(), casper.get(),
+                                              clevoOne.get(), clevoThree.get() };
+        plugins.removeAll(nullptr);
+        k->setPlugins(plugins);                                  // (the HP ones in their priorities' order)
         k->start();
         QTRY_VERIFY(k->ready());
     }
@@ -223,19 +251,6 @@ private slots:
         QTest::qWait(300);
         QCOMPARE(content(d + u"/multi_intensity"_s), u"10 20 30"_s);   // turned off with Fn: writing must not turn it on
         QCOMPARE(Qml::hex(k->color()), u"#0A141E"_s);                   // the colour it shows
-    }
-    void colourOnceAtStartWhenItCantBeReadBack()
-    {
-        const QString d = light(u"x::kbd_backlight"_s, u"test-driver"_s, u"2"_s, QString(), true, u"3"_s);
-        FakeWorld::writeAt(d + u"/kbd_rgb_mode"_s, "");
-        saved("{\"color\": \"#00ff00\"}");
-        make();
-        QCOMPARE(k->backend(), u"test-write-only"_s);
-        QSignalSpy wrote(k.get(), &KeyboardController::wrote);
-        QTRY_COMPARE(content(d + u"/kbd_rgb_mode"_s), u"0 255 0"_s);
-        k->refresh();
-        QTest::qWait(300);
-        QCOMPARE(wrote.count(), 1);                              // only at the first read
     }
 
     // ---------- writing: the values, colour before brightness, one waiting write ----------
@@ -837,6 +852,165 @@ private slots:
         k->restoreForQuit([&] { done = true; });
         QVERIFY(done);
         QCOMPARE(content(d + u"/multi_intensity"_s), u"10 20 30"_s);
+    }
+
+    // ---------- ASUS TUF: the colour goes into a write-only mode line ----------
+    void asusTufWritesItsModeLine()
+    {
+        const QString d = asusTuf();
+        make();
+        QCOMPARE(k->backend(), u"asus-tuf"_s);
+        QVERIFY(k->rgb() && k->writable() && !k->effectsAllowed());
+        QVERIFY(!k->colorKnown());                               // nothing written yet, and nothing can be read back
+        QVERIFY(kbdtext::status(*k, i18n).contains(u"Color: unknown"_s));
+        QTest::qWait(300);
+        QCOMPARE(modeLine(d), QString());
+        QSignalSpy wrote(k.get(), &KeyboardController::wrote);
+        k->setColor(QColor::fromString(u"#102030"_s));
+        // cmd 0 (apply; 1 would save it to the BIOS), mode 0 (static), r g b, speed
+        QTRY_COMPARE(modeLine(d), u"0 0 16 32 48 0"_s);
+        QVERIFY(k->colorKnown());
+        QVERIFY(kbdtext::status(*k, i18n).contains(u"Color: #102030"_s));
+        QCOMPARE(content(d + u"/brightness"_s), u"2"_s);         // its own file, not touched by a colour
+        k->setEffect(u"breathing"_s);                            // no frames into this file
+        QVERIFY(!k->effectActive());
+        k->setBrightness(0);
+        QTRY_COMPARE(content(d + u"/brightness"_s), u"0"_s);
+        k->setColor(QColor::fromString(u"#ffffff"_s));           // (a colour on a dark light turns it on)
+        QTRY_COMPARE(modeLine(d), u"0 0 255 255 255 0"_s);
+        bool done = false;
+        k->restoreForQuit([&] { done = true; });
+        QTRY_VERIFY(done);
+        int lines = 0;
+        for (const QList<QVariant> &call : wrote) {
+            const QStringList pv = call.at(0).toStringList();
+            for (qsizetype i = 0; i + 1 < pv.size(); i += 2)
+                if (pv[i].endsWith(u"/kbd_rgb_mode"_s)) { QVERIFY2(pv[i + 1].startsWith(u"0 0 "_s), qPrintable(pv[i + 1])); ++lines; }
+        }
+        QVERIFY(lines >= 2);
+    }
+    void asusTufSavedColourAtStart()
+    {
+        const QString d = asusTuf();
+        saved("{\"color\": \"#ff8000\"}");
+        make();
+        QSignalSpy wrote(k.get(), &KeyboardController::wrote);
+        QTRY_COMPARE(modeLine(d), u"0 0 255 128 0 0"_s);
+        k->refresh();
+        QTest::qWait(300);
+        QCOMPARE(wrote.count(), 1);                              // only at the first read
+        QVERIFY(k->colorKnown());
+        QCOMPARE(Qml::hex(k->color()), u"#FF8000"_s);
+    }
+    void colorFormatOnlyWhereItFits()
+    {
+        QVERIFY(plugin(R"({"backend":"x","lights":"single","rgb":true,"colorFormat":"asus-mode"})"));
+        QVERIFY(!plugin(R"({"backend":"x","lights":"single","colorFormat":"asus-mode"})"));           // no colour
+        QVERIFY(!plugin(R"({"backend":"x","lights":"single","rgb":true,"colorFormat":"kbd_rgb_mode"})"));   // a kind, not a file
+        QVERIFY(!plugin(R"({"backend":"x","lights":"single","rgb":true,"colorFormat":"asus-mode","effectsTested":["d"]})"));
+    }
+
+    // ---------- Casper Excalibur: "kbd_backlight-<zone>" ----------
+    void casperZonesByName()
+    {
+        const QStringList d = casperLights();
+        make();
+        QCOMPARE(k->backend(), u"led-zoned"_s);
+        QCOMPARE(k->name(), u"excalibur::kbd_backlight \u00d74"_s);
+        // Left to right; "corners" has no such place and comes last
+        QCOMPARE(k->zoneNames(), (QStringList{ u"left"_s, u"middle"_s, u"right"_s, u"corners"_s }));
+        k->setZoneColors({ u"#ff0000"_s, u"#00ff00"_s, u"#0000ff"_s, u"#ffffff"_s });
+        QTRY_COMPARE(contents(d), (QStringList{ u"255 255 255"_s, u"255 0 0"_s, u"0 255 0"_s, u"0 0 255"_s }));
+        k->setBrightness(100);                                   // every light, the corners too
+        QTRY_COMPARE(contents(d, u"/brightness"_s), QStringList(4, u"100"_s));
+    }
+
+    // ---------- Clevo through tuxedo-drivers ----------
+    // One zone, as a Monster Abra A5 shows it (issue #2)
+    void clevoSingleZone()
+    {
+        const QString d = light(u"rgb:kbd_backlight"_s, u"tuxedo_keyboard"_s, u"255"_s, u"255 255 255"_s);
+        make();
+        QCOMPARE(k->backend(), u"led-rgb"_s);
+        QCOMPARE(k->name(), u"rgb:kbd_backlight"_s);
+        QVERIFY(k->zoneNames().isEmpty());
+        k->setColor(QColor::fromString(u"#00ffff"_s));
+        QTRY_COMPARE(content(d + u"/multi_intensity"_s), u"0 255 255"_s);
+        k->setBrightness(166);
+        QTRY_COMPARE(content(d + u"/brightness"_s), u"166"_s);
+    }
+    // Three zones: one LED name registered three times, which the kernel tells apart as _1 and _2
+    void clevoThreeZones()
+    {
+        QStringList d;
+        for (const char *n : { "rgb:kbd_backlight", "rgb:kbd_backlight_1", "rgb:kbd_backlight_2" })
+            d << light(QLatin1String(n), u"tuxedo_keyboard"_s, u"200"_s, u"1 2 3"_s);
+        make();
+        QCOMPARE(k->backend(), u"led-zoned"_s);
+        QCOMPARE(k->name(), u"rgb:kbd_backlight \u00d73"_s);
+        QCOMPARE(k->zoneNames(), (QStringList{ u"left"_s, u"center"_s, u"right"_s }));
+        k->setZoneColors({ u"#ff0000"_s, u"#00ff00"_s, u"#0000ff"_s });
+        QTRY_COMPARE(contents(d), (QStringList{ u"255 0 0"_s, u"0 255 0"_s, u"0 0 255"_s }));
+        // A plugin for the one zone keyboard takes none of them (it would paint the left third only)
+        Paths p;
+        p.sysRoot = w->sysRoot();
+        QVERIFY(clevoOne->match(KeyboardParse::candidates(KeyboardScan::scan(p))).isEmpty());
+    }
+    // Only tuxedo_keyboard's: what another driver's second light of one name is, nothing here says
+    void secondLightOfAnotherDriverStaysAlone()
+    {
+        light(u"asus::kbd_backlight"_s, u"asus"_s, u"1"_s);
+        light(u"asus::kbd_backlight_1"_s, u"asus"_s, u"1"_s);
+        Paths p;
+        p.sysRoot = w->sysRoot();
+        const KbdCandidates c = KeyboardParse::candidates(KeyboardScan::scan(p));
+        QVERIFY(c.zoned.isEmpty());
+        QVERIFY(c.single && c.single->name == u"asus::kbd_backlight"_s);
+    }
+
+    // ---------- the permission rule covers them ----------
+    // A rule an older Solwind installed still serves its lights (no new question); only a light it didn't name asks
+    void olderRuleAsksOnlyForTheNewLights()
+    {
+        FakeWorld::writeAt(w->cct() + u"/udev/etc/udev/rules.d/90-solwind.rules"_s,
+                           "SUBSYSTEM==\"leds\", ACTION==\"add|change\", KERNEL==\"*:kbd_backlight|*:kbd_backlight_*|*:kbd_zoned_backlight-*\", "
+                           "TEST==\"brightness\", RUN+=\"/bin/chown 1000 /sys%p/brightness\"\n");
+        const QString hp = light(u"hp::kbd_backlight"_s, u"hp-wmi"_s, u"200"_s, u"10 20 30"_s);   // its files are the user's
+        make();
+        QCOMPARE(k->ruleAt(), u"etc"_s);
+        QVERIFY(k->writable() && !k->ruleLegacy());
+        QCOMPARE(writeBlocked(*k, i18n).code, QString());
+        k.reset();
+        QVERIFY(QDir(hp).removeRecursively());
+        casperLights(false);                                     // still root's
+        make();
+        QCOMPARE(writeBlocked(*k, i18n).code, u"no-permission"_s);
+    }
+    void ruleNamesEveryLightDetectionTakes()
+    {
+        const auto read = [](const QString &file) {
+            QFile f(QStringLiteral(SOLWIND_SOURCE_APP_DIR) + file);
+            return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+        };
+        QString rule = read(u"/dist/90-solwind.rules"_s);
+        static const QRegularExpression kernel(u"\nSUBSYSTEM==\"leds\"[^\\n]*KERNEL==\"([^\"]*)\""_s);
+        const QStringList patterns = kernel.match(rule).captured(1).split(u'|');
+        const auto named = [&](const char *name) {
+            return std::any_of(patterns.begin(), patterns.end(), [&](const QString &p) { return ::fnmatch(p.toUtf8().constData(), name, 0) == 0; });
+        };
+        for (const char *name : { "hp::kbd_backlight", "white:kbd_backlight", "x::kbd_backlight_1", "hp::kbd_zoned_backlight-left",
+                                  "excalibur::kbd_backlight-left", "excalibur::kbd_backlight-corners" })
+            QVERIFY2(named(name), name);
+        QVERIFY(!named("input3::capslock"));
+        // The checker takes the rendered rule; "remove permission" and make give these lights back to root too
+        const QString rendered = w->cct() + u"/rendered.rules"_s;
+        FakeWorld::writeAt(rendered, rule.replace(u"@UID@"_s, u"1000"_s).toUtf8());
+        QCOMPARE(QProcess::execute(u"sh"_s, { QStringLiteral(SOLWIND_SOURCE_APP_DIR) + u"/scripts/kbd-rule-check.sh"_s, rendered, u"1000"_s }), 0);
+        Paths p;
+        const QString glob = u"/sys/class/leds/*:kbd_backlight-*"_s;
+        QVERIFY(kbdrule::command(p, true).join(u' ').contains(glob));
+        QVERIFY(kbdrule::command(p, false).join(u' ').contains(glob));
+        QVERIFY(read(u"/Makefile"_s).contains(glob));
     }
 
     // ---------- permission: only the command, never run ----------

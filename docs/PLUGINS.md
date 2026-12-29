@@ -15,7 +15,7 @@ your laptop's driver offers:
 |---|---|
 | a fan driver in `/sys/class/hwmon/hwmon*/` with one of these: `pwm1` and `pwm1_enable`; `fan1_target`; `fan1_boost`; `pwm1_auto_point1_pwm` and `pwm1_enable` | **a fan plugin** (*Ways to set a fan* below) |
 | `cooler_boost` in `/sys/devices/platform/<driver>` (msi-ec) | the same, with full speed only |
-| a keyboard light in `/sys/class/leds` (`*:kbd_backlight`, its zones `*:kbd_backlight_zone<N>`, `*:kbd_zoned_backlight-<N>`) | **a keyboard plugin** |
+| a keyboard light in `/sys/class/leds` (`*:kbd_backlight`, its zones `*:kbd_backlight_zone<N>`, `*:kbd_zoned_backlight-<name>`, `*:kbd_backlight-<name>`) | **a keyboard plugin** |
 | fans only in the embedded controller (no such files; most older laptops) | [NBFC](https://github.com/nbfc-linux/nbfc-linux) with a config for your laptop, and the `NBFC/nbfc` plugin. Nothing to write for Solwind |
 | a USB keyboard with a protocol of its own | the `OpenRGB/openrgb` plugin if [OpenRGB](https://openrgb.org) supports it. Nothing to write for Solwind |
 | anything else (another fan service, a curve without a way back, files of another kind) | nothing yet: please open an issue. It needs an addition to Solwind itself, then a JSON plugin can use it |
@@ -165,13 +165,21 @@ the fan helper.
 | Field | | |
 |---|---|---|
 | `keyboard.backend` | required | the kind clients see as `Backend` (`led-rgb`, `led-mono`, ...: a-z, 0-9, -) |
-| `keyboard.lights` | required | `single` (the one keyboard light found), `zoned` (the zone lights of one keyboard), `named` (the light called `name`). Two that aren't in `/sys/class/leds`, each with no other field than `backend` and the one named here: `rgbZones` (with `driver`: the `rgb_zones` files of some hp-wmi modules) and `openrgb` (a keyboard of the OpenRGB server on this computer) |
+| `keyboard.lights` | required | `single` (the one keyboard light found), `zoned` (the zone lights of one keyboard; tuxedo-drivers' three zone Clevo from Solwind 1.6.0), `named` (the light called `name`). Two that aren't in `/sys/class/leds`, each with no other field than `backend` and the one named here: `rgbZones` (with `driver`: the `rgb_zones` files of some hp-wmi modules) and `openrgb` (a keyboard of the OpenRGB server on this computer) |
 | `keyboard.name` | for `named` | the LED's name in `/sys/class/leds` |
 | `keyboard.driver` | | only lights of this driver |
-| `keyboard.rgb` | | `true`: colour through `multi_intensity`; `false` (default): brightness only |
+| `keyboard.rgb` | | `true`: it has a colour, written to `multi_intensity` (unless `colorFormat` says otherwise); `false` (default): brightness only |
+| `keyboard.colorFormat` | | (Solwind 1.6.0) `asus-mode`, with `rgb`: the colour of an ASUS TUF keyboard, written to its `kbd_rgb_mode` as `0 0 R G B 0` (apply, static; never saved to the BIOS). No `effectsTested` with it |
 | `keyboard.brightness` | | `false` if the light has no brightness file (default `true`) |
 | `keyboard.tested`, `keyboard.effectsTested` | | the drivers it was tested with; software effects (they write many times a second) run only where `effectsTested` lists the driver |
 | `keyboard.atStart` | | when the saved colour is written again at start: `never` (default), `whenStaticAndOn`, `always` |
+
+An `asus-mode` colour can't be read back: until you choose one, Solwind calls it unknown (give such a plugin `atStart`
+`always`). On some TUF models the write is accepted and the light doesn't change, which Solwind can't see: their light is
+another device ([asusctl#284](https://github.com/OpenGamingCollective/asusctl/issues/284),
+[#470](https://github.com/OpenGamingCollective/asusctl/issues/470)).
+
+An older Solwind doesn't load a plugin with a field it doesn't know; in the catalog, give it `"needs": "1.6.0"`.
 
 More in [Solwind-plugins](https://github.com/Solwind-app/Solwind-plugins). No plugin comes with Solwind itself.
 

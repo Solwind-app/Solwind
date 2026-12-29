@@ -68,6 +68,7 @@ int KeyboardApi::brightnessPercent() const
     return m_kbd.maxBrightness() > 0 ? qBound(0, qRound(m_kbd.brightness() * 100.0 / m_kbd.maxBrightness()), 100) : 0;
 }
 QString KeyboardApi::color() const { return Qml::hex(m_kbd.color()); }
+bool KeyboardApi::colorKnown() const { return m_kbd.colorKnown(); }
 DoubleList KeyboardApi::colorF() const
 {
     const QColor c = m_kbd.color();

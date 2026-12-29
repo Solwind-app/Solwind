@@ -13,13 +13,14 @@
 // "keyboard": { "backend": "<Keyboard.Backend id>", "lights": "single" | "zoned" | "named", "name": "<LED name>" (named),
 //   "driver": "<driver>" (optional: only its lights), "rgb": true (multi_intensity) | false (brightness only),
 //   "brightness": true, "tested": ["<driver>"], "effectsTested": ["<driver>"],
-//   "atStart": "never" | "whenStaticAndOn" | "always" }
+//   "atStart": "never" | "whenStaticAndOn" | "always", "colorFormat": "asus-mode" (with rgb: not multi_intensity but
+//   ASUS TUF's mode line in kbd_rgb_mode, which can't be read back) }
 // Lights that aren't the kernel's LED class:
 //   { "backend", "lights": "rgbZones", "driver" }: hp-wmi's rgb_zones files of older modules, "RRGGBB" each
 //   { "backend", "lights": "openrgb" }: a keyboard of the OpenRGB server on this computer (openrgb/OpenRgbKeyboard.h)
 struct JsonKeyboardSpec {
     QString backend, lights, name, driver;
-    bool rgb = false, brightness = true;
+    bool rgb = false, brightness = true, asusMode = false;
     QStringList tested, effectsTested;
     KeyboardPlugin::AtStart atStart = KeyboardPlugin::AtStart::Never;
 };
@@ -35,11 +36,15 @@ public:
     bool tested(const QString &driver) const override { return m_spec.tested.contains(driver); }
     QList<KbdLight> match(const KbdCandidates &c) const override;
     bool writable(const QList<KbdLight> &lights) const override;
-    KbdFormat format(const KbdLight &first) const override { return m_spec.rgb ? kbd::multiFormat(first) : KbdFormat{}; }
+    KbdFormat format(const KbdLight &first) const override { return multi() ? kbd::multiFormat(first) : KbdFormat{}; }
     std::optional<QColor> shownColor(const KbdLight &first, const KbdFormat &f) const override;
     AtStart atStart() const override { return m_spec.atStart; }
+    QString colorPath(const QString &zone) const override { return zone + u'/' + colorFile(); }
+    QString colorValue(const QColor &c, double level, const KbdFormat &f) const override;
 
 private:
+    bool multi() const { return m_spec.rgb && !m_spec.asusMode; }
+    QString colorFile() const { return m_spec.asusMode ? QStringLiteral("kbd_rgb_mode") : QStringLiteral("multi_intensity"); }
     JsonKeyboardSpec m_spec;
 };
 

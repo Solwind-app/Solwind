@@ -108,7 +108,7 @@ QString status(const KeyboardController &k, const I18n &i18n)
         : k.effect() == u"cycle"_s ? i18n.t(u"color cycle (%1, %2 s per color)"_s).arg(src, i18n.num(k.period(), 1))
                                  : i18n.t(u"static"_s);
     return i18n.t(u"Keyboard light: %1"_s).arg(k.name()) + u" ("_s + kind(k, i18n) + u")"_s
-        + u"\n"_s + i18n.t(u"Color: %1"_s).arg(k.rgb() ? Qml::hex(k.color()) : u"-"_s)
+        + u"\n"_s + i18n.t(u"Color: %1"_s).arg(!k.rgb() ? u"-"_s : k.colorKnown() ? Qml::hex(k.color()) : i18n.t(u"unknown"_s))
         + (k.zoneColors().isEmpty() ? QString() : u"\n"_s + zoneColors(k, i18n))
         + (k.hasBrightness() ? u"\n"_s + i18n.t(u"Brightness: %1%"_s).arg(Qml::number(js::round(k.brightness() * 100.0 / k.maxBrightness()))) : QString())
         + u"\n"_s + i18n.t(u"Effect: %1"_s).arg(fx)

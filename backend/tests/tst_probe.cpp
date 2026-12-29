@@ -461,6 +461,24 @@ private slots:
         QStringList notes;
         QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
         QVERIFY2(notes.join(u"\n"_s).contains(u"OpenRGB"_s), qPrintable(notes.join(u"\n"_s)));
+        QVERIFY(!notes.join(u"\n"_s).contains(u"tuxedo"_s));
+    }
+    // A Clevo body with no driver loaded shows neither light nor fan: it says what is missing
+    void clevoWithoutDriver()
+    {
+        for (const QString &id : { u"CLV0001:00"_s, u"CLV0002:00"_s }) {
+            world();
+            QDir().mkpath(root() + u"/sys/bus/acpi/devices/"_s + id);
+            QStringList notes;
+            QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
+            QCOMPARE(notes.size(), 1);
+            QVERIFY2(notes[0].contains(u"Clevo"_s) && notes[0].contains(u"tuxedo-drivers"_s), qPrintable(notes[0]));
+        }
+        put(hw(1) + u"/pwm1"_s, "100");          // fans can be controlled already: not what is missing
+        put(hw(1) + u"/pwm1_enable"_s, "2");
+        QStringList notes;
+        QVERIFY(plugindraft::keyboard(paths, &notes).isEmpty());
+        QVERIFY(!notes.join(u"\n"_s).contains(u"tuxedo"_s));
     }
 };
 

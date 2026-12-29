@@ -49,6 +49,7 @@ class KeyboardApi : public QObject, protected QDBusContext
     Q_PROPERTY(int BrightnessPercent READ brightnessPercent) // (API 3) the same as SetBrightness takes it, 0..100
     Q_PROPERTY(QString Color READ color)                     // the chosen colour, "#RRGGBB"
     Q_PROPERTY(DoubleList ColorF READ colorF)                // the same unrounded: r, g, b 0..1 (the UI's colour wheel)
+    Q_PROPERTY(bool ColorKnown READ colorKnown)              // (API 7) false: the light's can't be read, none chosen yet
     Q_PROPERTY(QString Effect READ effect)                   // static | breathing | cycle
     Q_PROPERTY(QString Source READ source)                   // single | multi | theme
     Q_PROPERTY(QStringList Colors READ colors)               // the colour list ("#rrggbb", 1..6)
@@ -83,6 +84,7 @@ public:
     QString kernel() const;
     QStringList notes() const;
     bool rgb() const;
+    bool colorKnown() const;
     bool hasBrightness() const;
     bool effectsAllowed() const;
     bool tested() const;

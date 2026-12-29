@@ -12,13 +12,28 @@ using namespace Qt::StringLiterals;
 namespace {
 struct Usb { QString vid, pid, name; };
 
-// Which part of the keyboard a zone light is, if its name says it: the kernel's zoned names do (leds-class.rst), HP's
-// numbers do by the driver's table (WMI zone 0 right, 1 centre, 2 left, 3 WASD); "" otherwise
+// A zone light that says which one it is: "kbd_zoned_backlight-<zone>" (the kernel's, leds-class.rst) or
+// "kbd_backlight-<zone>" (Casper's excalibur-wmi)
+bool namedZone(const QString &function)
+{
+    return function.startsWith(u"kbd_zoned_backlight-"_s) || function.startsWith(u"kbd_backlight-"_s);
+}
+
+// tuxedo-drivers' three zone Clevo registers one LED name three times (clevo_leds.h), so the kernel appends _1 and _2;
+// clevo_interfaces.h calls these zones left, center, right. Their place in that order, -1: not one of them
+qsizetype clevoZone(const KbdLight &l)
+{
+    static const QStringList functions{ u"kbd_backlight"_s, u"kbd_backlight_1"_s, u"kbd_backlight_2"_s };
+    return l.driver == u"tuxedo_keyboard"_s ? functions.indexOf(l.name.mid(l.name.lastIndexOf(u':') + 1)) : -1;
+}
+
+// Which part of the keyboard a zone light is, if its name says it: the named ones do, HP's numbers and Clevo's do by
+// the driver's table (HP: WMI zone 0 right, 1 centre, 2 left, 3 WASD); "" otherwise
 QString zoneName(const KbdLight &l)
 {
+    if (const qsizetype z = clevoZone(l); z >= 0) return QStringList{ u"left"_s, u"center"_s, u"right"_s }[z];
     const QString function = l.name.mid(l.name.lastIndexOf(u':') + 1);
-    const QString zoned = u"kbd_zoned_backlight-"_s;
-    if (function.startsWith(zoned)) return function.mid(zoned.size());
+    if (namedZone(function)) return function.mid(function.indexOf(u'-') + 1);
     if (l.driver != u"hp-wmi"_s) return {};
     static const QRegularExpression hp(u"\\A(?:kbd_backlight_zone|hp-wmi/rgb_zones/zone0)([0-3])\\z"_s);
     const QRegularExpressionMatch m = hp.match(function);
@@ -27,9 +42,10 @@ QString zoneName(const KbdLight &l)
 }
 
 // The order colours are given in: left to right when every zone's place is known, else as detection found them
+// (excalibur's "corners" is no place from left to right: last)
 void orderZones(const QList<KbdLight> &lights, KbdFound &r)
 {
-    static const QStringList leftToRight{ u"left"_s, u"wasd"_s, u"center"_s, u"middle"_s, u"right"_s };
+    static const QStringList leftToRight{ u"left"_s, u"wasd"_s, u"center"_s, u"middle"_s, u"right"_s, u"corners"_s };
     QStringList names;
     QList<qsizetype> order;
     for (const KbdLight &l : lights) {
@@ -76,18 +92,20 @@ KbdCandidates KeyboardParse::candidates(const QString &text)
     // (by the function part of the name, after its last ':' - the kernel's devicename:color:function)
     const auto function = [](const QString &name) { return name.mid(name.lastIndexOf(u':') + 1); };
     static const QRegularExpression numberedRe(u"\\Akbd_backlight_zone[0-9]+\\z"_s);
-    QList<KbdLight> numbered, named;
+    QList<KbdLight> numbered, named, clevo;
     for (const KbdLight &l : leds) {
         if (numberedRe.match(function(l.name)).hasMatch()) numbered << l;
-        if (function(l.name).startsWith(u"kbd_zoned_backlight-"_s)) named << l;
+        if (namedZone(function(l.name))) named << l;
+        if (clevoZone(l) >= 0) clevo << l;
     }
+    if (clevo.size() < 2) clevo.clear();                  // (one of them alone: the one zone keyboard)
     const bool oneDriver = std::all_of(numbered.begin(), numbered.end(), [&](const KbdLight &l) { return l.driver == numbered[0].driver; });
-    c.zoned = !named.isEmpty() ? named : !numbered.isEmpty() && oneDriver ? numbered : QList<KbdLight>();
+    c.zoned = !named.isEmpty() ? named : !numbered.isEmpty() && oneDriver ? numbered : clevo;
     auto inZoned = [&](const KbdLight &l) {
         // (the same entry, not just the same name)
         return std::any_of(c.zoned.begin(), c.zoned.end(), [&](const KbdLight &z) { return z.path == l.path && z.name == l.name && z.v == l.v; });
     };
-    for (const KbdLight &l : leds) if (function(l.name) == u"kbd_backlight"_s) { c.single = l; break; }
+    for (const KbdLight &l : leds) if (function(l.name) == u"kbd_backlight"_s && !inZoned(l)) { c.single = l; break; }
     if (!c.single)
         for (const KbdLight &l : leds) if (function(l.name).startsWith(u"kbd_backlight_"_s) && !inZoned(l)) { c.single = l; break; }
     return c;

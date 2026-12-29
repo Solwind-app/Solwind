@@ -226,7 +226,7 @@ yet, the card sleeps, or its driver doesn't say).
 | Property | Type | |
 |---|---|---|
 | `Available`, `Ready` | b | A light was found; the first look is done |
-| `Backend` | s | The kind of light (the keyboard plugin's): `led-rgb`, `hp-zoned`, `hp-rgbzones`, `led-mono`, `openrgb`, or `""` (none, or no plugin takes it) |
+| `Backend` | s | The kind of light (the keyboard plugin's): `led-rgb`, `led-zoned`, `asus-tuf`, `hp-zoned`, `hp-rgbzones`, `led-mono`, `openrgb`, or `""` (none, or no plugin takes it) |
 | `Name`, `Driver`, `Kernel`, `Zones` | s, s, s, i | |
 | `ZoneNames`, `ZoneColors` | as, as | (API 6) A color per zone, see [Zones](#zones-api-6): where each zone is, and its `#RRGGBB`. `ZoneNames` is empty where there is one color for the whole keyboard (one zone, not RGB, no light); `ZoneColors` is empty while every zone has `Color` |
 | `Dmi` | a{sv} | `vendor`, `product`, `family`, `board` |
@@ -238,6 +238,7 @@ yet, the card sleeps, or its driver doesn't say).
 | `BrightnessPercent` | i | (API 3) 0–100, as `SetBrightness` takes it |
 | `MaxBrightness`, `Brightness` | i | In the light's own steps (`SetBrightnessRaw`) |
 | `Color`, `ColorF` | s, ad | The chosen color: `#RRGGBB`, and unrounded r, g, b (0–1). While `ZoneColors` isn't empty the static light shows those instead; effects still use it |
+| `ColorKnown` | b | (API 7) `false`: `Color` is only the default. The light's color can't be read back (ASUS TUF) and none was chosen yet: don't show it as the light's |
 | `Effect`, `Source` | s | `static` / `breathing` / `cycle`; `single` / `multi` / `theme` |
 | `Colors` | as | The color list of `Source` `multi` |
 | `ThemeColors`, `ThemeCount` | as, i | The desktop theme's colors as an effect shows them (empty: nobody gave any yet); how many of them it takes (3–6) |
@@ -265,7 +266,13 @@ yet, the card sleeps, or its driver doesn't say).
 On an RGB light with more than one zone, `ZoneNames` says where each one is, and `ZoneColors` and `SetZoneColors` use the
 same order: **left to right** where Solwind knows every zone's place, else as the lights were found. A name it doesn't
 know is `""`. The kernel's `kbd_zoned_backlight-<name>` lights say their own name
-([leds-class](https://docs.kernel.org/leds/leds-class.html)). HP's numbered zones (`kbd_backlight_zone0`–`3`,
+([leds-class](https://docs.kernel.org/leds/leds-class.html)), and so do Casper Excalibur's `kbd_backlight-<name>` (API 7;
+its `corners` has no place from left to right and comes last;
+[driver](https://github.com/thekayrasari/excalibur/blob/12dc0240502065ee26aef4b7048b58362a1dd699/excalibur.c)). A three zone Clevo
+through tuxedo-drivers is three lights of one name, which the kernel tells apart as `kbd_backlight`, `kbd_backlight_1` and
+`kbd_backlight_2`: `left`, `center`, `right`
+([driver](https://gitlab.com/tuxedocomputers/development/packages/tuxedo-drivers/-/blob/be20bb8a180ce265f0bf189e9f6e1046bdf908fb/src/clevo_interfaces.h)).
+HP's numbered zones (`kbd_backlight_zone0`–`3`,
 `rgb_zones/zone00`–`03`) don't; on HP's four-zone keyboards they are `left` (2), `wasd` (3), `center` (1) and `right` (0),
 as the driver
 [hp-wmi-fan-and-backlight-control](https://github.com/TUXOV/hp-wmi-fan-and-backlight-control/blob/0.0.4/hp-wmi.c) names
@@ -312,3 +319,4 @@ Dragging a colour wheel or a slider needs no throttling: solwindd writes the lig
 | 4 | 1.3.0 | `Keyboard.SetThemeColors`. solwindd doesn't read Caelestia's scheme file any more: `ThemeColors` is empty and `SetSource` `theme` is refused until somebody gives colors (before, they were Caelestia's, or its default ones on every other desktop). `Fans.WriteBlocked` `unsafe-board`; `openrgb-down` in `Keyboard.Notes`. Plugins are JSON files only (`format`) |
 | 5 | 1.4.0 | `Daemon.LastRefusal`: why a `solwind.Error.Failed` was sent, as a code. The errors themselves are as before |
 | 6 | 1.5.0 | A color per zone of an RGB keyboard: `Keyboard.ZoneNames`, `ZoneColors`, `SetZoneColors`. `Sensors.Readings` has the iGPU's `usage` (it was always `NaN`) |
+| 7 | 1.6.0 | `Keyboard.ColorKnown`. Keyboard plugins can take an ASUS TUF keyboard's color (`colorFormat`) and lights named `kbd_backlight-<zone>` (Casper Excalibur) |

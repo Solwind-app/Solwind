@@ -144,6 +144,7 @@ void KeyboardController::parse(const QString &text, quint64 readTag)
     const bool applySaved = firstRead && fromHw && !saved.color.isEmpty() && m_brightness > 0 && m_plugin
                          && m_plugin->atStart() == KeyboardPlugin::AtStart::WhenStaticAndOn;
     m_format = f.format;
+    m_colorShown = f.shownColor.has_value();
     // With a colour per zone, what one zone shows is not the chosen colour, and whether the module or the firmware kept
     // the others isn't known: they are written again to every light that is new (not one that is off), whatever its atStart
     const bool ownZones = !zoneColors().isEmpty();
@@ -187,6 +188,8 @@ void KeyboardController::readFiles(const QStringList &files, std::function<void(
     m_reads.insert(tag, std::move(done));
     QMetaObject::invokeMethod(m_io, [io = m_io, files, tag] { io->read(files, tag); }, Qt::QueuedConnection);
 }
+
+bool KeyboardController::colorKnown() const { return m_colorShown || !m_settings.kbd().color.isEmpty(); }
 
 // ---------- writing ----------
 

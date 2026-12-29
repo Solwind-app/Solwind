@@ -319,8 +319,14 @@ QList<plugindraft::Draft> plugindraft::keyboard(const Paths &paths, QStringList 
     if (lights.isEmpty()) {
         if (!c.rgbZones.isEmpty())
             notes->append(t(u"Keyboard: hp-wmi's rgb_zones files are there; the plugin HP/hp-wmi-rgb-zones is for them"_s));
-        else if (c.leds.isEmpty())
-            notes->append(t(u"Keyboard: no keyboard light in /sys/class/leds (*:kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB and the plugin OpenRGB/openrgb"_s));
+        else if (c.leds.isEmpty()) {
+            // (a Clevo body's own ACPI devices: without a driver for them neither light nor fan shows up)
+            const QStringList clevo = QDir(paths.sys(u"/bus/acpi/devices"_s)).entryList({ u"CLV0001:*"_s, u"CLV0002:*"_s }, QDir::Dirs);
+            notes->append(!clevo.isEmpty() && fanDrivers(paths).isEmpty()
+                ? t(u"Keyboard: this looks like a Clevo-made laptop (ACPI %1): its keyboard light needs the tuxedo-drivers kernel modules. Install them and probe again"_s)
+                      .arg(clevo.first().section(u':', 0, 0))
+                : t(u"Keyboard: no keyboard light in /sys/class/leds (*:kbd_backlight). A keyboard with a USB protocol of its own needs OpenRGB and the plugin OpenRGB/openrgb"_s));
+        }
         return out;
     }
     const KbdLight &first = lights.first();

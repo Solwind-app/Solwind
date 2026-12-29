@@ -226,7 +226,7 @@ them to Auto and told the user; there is nothing to do.
 |---|---|
 | is there a light, and can it be changed | `WriteBlocked` (`no-light`, `no-plugin`, `no-permission`, ...) |
 | what it can do | `Rgb`, `HasBrightness`, `EffectsAllowed` |
-| colour | `Color`; `SetColor("#rrggbb")`, or `SetColorF(r, g, b)` (0–1) for a colour wheel. While `Effect` is `cycle`, or `Source` isn't `single`, the light doesn't show it (it is kept): offer `SetEffect("static")` next to it |
+| colour | `Color` (not the light's while `ColorKnown` is `false`); `SetColor("#rrggbb")`, or `SetColorF(r, g, b)` (0–1) for a colour wheel. While `Effect` is `cycle`, or `Source` isn't `single`, the light doesn't show it (it is kept): offer `SetEffect("static")` next to it |
 | a color per zone | where `ZoneNames` isn't empty: one swatch per entry, in that order, with `ZoneColors` (empty: all are `Color`); `SetZoneColors([...])` takes all of them at once ([DBUS.md](DBUS.md#zones-api-6)) |
 | brightness | `BrightnessPercent`; `SetBrightness(percent)` |
 | effects | `Effect`, `Speed`, `Source`, `Colors`; `SetEffect("static" / "breathing" / "cycle")`, `SetSpeed`, `SetSource`, `SetColors` |

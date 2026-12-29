@@ -15,6 +15,7 @@
 #include <QDBusMetaType>
 #include <QDBusReply>
 #include <QDir>
+#include <QDirIterator>
 #include <QMap>
 #include <QFile>
 #include <QProcess>
@@ -517,16 +518,26 @@ private slots:
         std::unique_ptr<QProcess> p;
         startAndWait(p);
         const VariantMapList list = qvariant_cast<VariantMapList>(getProperty(path, service, u"Plugins"_s));
-        QStringList ids;
-        for (const QVariantMap &m : list) ids << m.value(u"id"_s).toString();
+        QStringList ids, loaded;
+        for (const QVariantMap &m : list) {
+            ids << m.value(u"id"_s).toString();
+            loaded << m.value(u"file"_s).toString();
+        }
+        // Every file of the build's plugin folder, so a new plugin needs no change here
+        QStringList files;
+        QDirIterator it(QStringLiteral(PLUGINS_DIR), { u"*.plugin.json"_s }, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) files << it.next();
+        files.sort();
+        loaded.sort();
+        QCOMPARE(loaded, files);
         // (by priority: HP's zone plugins are asked before the single light, as the old built-in order)
-        QCOMPARE(ids, (QStringList{ u"HP/hp-wmi-keyboard-zones"_s, u"HP/hp-wmi-rgb-zones"_s, u"HP/hp-wmi-keyboard"_s, u"MSI/msi-ec-keyboard"_s,
-                                    u"NBFC/nbfc"_s, u"HP/hp-wmi-fan"_s, u"MSI/msi-fan"_s, u"OpenRGB/openrgb"_s, u"ASUS/asus-fan-curve"_s,
-                                    u"Acer/acer-wmi-fan"_s, u"Alienware/alienware-fan-boost"_s, u"Lenovo/lenovo-wmi-fan"_s }));
-        QCOMPARE(list[4].value(u"kind"_s).toString(), u"fan"_s);
-        QCOMPARE(list[4].value(u"brand"_s).toString(), u"NBFC"_s);
-        QCOMPARE(list[4].value(u"file"_s).toString(), QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.plugin.json"_s);
-        QCOMPARE(list[0].value(u"kind"_s).toString(), u"keyboard"_s);
+        const qsizetype zones = ids.indexOf(u"HP/hp-wmi-keyboard-zones"_s), rgbZones = ids.indexOf(u"HP/hp-wmi-rgb-zones"_s);
+        QVERIFY(zones >= 0 && zones < rgbZones && rgbZones < ids.indexOf(u"HP/hp-wmi-keyboard"_s));
+        const QVariantMap nbfc = list.value(ids.indexOf(u"NBFC/nbfc"_s));
+        QCOMPARE(nbfc.value(u"kind"_s).toString(), u"fan"_s);
+        QCOMPARE(nbfc.value(u"brand"_s).toString(), u"NBFC"_s);
+        QCOMPARE(nbfc.value(u"file"_s).toString(), QStringLiteral(PLUGINS_DIR) + u"/NBFC/nbfc.plugin.json"_s);
+        QCOMPARE(list[zones].value(u"kind"_s).toString(), u"keyboard"_s);
         // (only one fan plugin drives the fans: NBFC's priority comes first)
         for (const QVariantMap &m : list)
             QCOMPARE(m.value(u"used"_s).toBool(), m.value(u"kind"_s).toString() == u"keyboard"_s || m.value(u"id"_s).toString() == u"NBFC/nbfc"_s);

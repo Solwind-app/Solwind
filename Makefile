@@ -49,7 +49,7 @@ LICDIR  = $(DESTDIR)$(PREFIX)/share/licenses/solwind
 # The keyboard rule has one place, whatever the prefix: solwindd's grant/remove (D-Bus) use the same file
 UDEVDIR = $(DESTDIR)/etc/udev/rules.d
 # Keyboard lights (their files go back to root when the permission is removed)
-KBD_LEDS = /sys/class/leds/*:kbd_backlight /sys/class/leds/*:kbd_backlight_* /sys/class/leds/*:kbd_zoned_backlight-*
+KBD_LEDS = /sys/class/leds/*:kbd_backlight /sys/class/leds/*:kbd_backlight_* /sys/class/leds/*:kbd_backlight-* /sys/class/leds/*:kbd_zoned_backlight-*
 # HP four-zone colour files (of other hp-wmi modules: HP/hp-wmi-rgb-zones)
 KBD_ZONES = /sys/devices/platform/hp-wmi/rgb_zones/zone*
 # The rule gives access to one user: the one running "sudo make udev" (SUDO_UID), or UDEV_UID=<id>
