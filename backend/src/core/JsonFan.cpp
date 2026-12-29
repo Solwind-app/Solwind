@@ -11,6 +11,7 @@
 #include "plugins/Sysfs.h"
 
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QRegularExpression>
 
 #include <algorithm>
@@ -75,7 +76,8 @@ void JsonFan::start()
     m_nbfc = m_spec.conflictsNbfc && sysfs::nbfcRuns(m_host.paths());
     if (!m_helperSha.isEmpty()) {
         // (the helper hands back what a helper that died left on manual)
-        if (m_spec.mayWrite(m_host.paths())) {
+        const bool writes = m_spec.mayWrite(m_host.paths());
+        if (writes || restsInSleep()) {
             m_helper = new HelperClient({}, this);
             connect(m_helper, &HelperClient::lost, this, [this](const QString &why) {
                 std::fprintf(stderr, "solwindd: the fan helper's lease is gone (%s): the fans are back on automatic\n", qPrintable(why));
@@ -87,11 +89,13 @@ void JsonFan::start()
             });
             claim();
         }
+        if (writes && m_spec.speed == JsonFanSpec::Speed::Clevo)
+            std::fprintf(stderr, "solwindd: %s: this driver tells no RPM: a fan that doesn't turn isn't noticed. Watch the temperatures\n", qPrintable(m_id));
         m_timer.start();
         poll();
         return;
     }
-    m_writable = sysfs::allWritable(m_drv.dir(), m_drv.writeFiles());
+    m_writable = writableNow();
     // Left by a solwindd that died without its hand-back: nothing watches these fans now. (Only by a plugin that may
     // write at all: an untested one only reads, and the manual mode may be another program's.)
     if (m_spec.mayWrite(m_host.paths()) && m_writable && !m_nbfc)
@@ -122,8 +126,9 @@ void JsonFan::poll()
         m_tempFile = dir.isEmpty() ? QString() : dir + u'/' + m_spec.temperature;
     }
     const bool nbfc = m_spec.conflictsNbfc && sysfs::nbfcRuns(paths);
-    const bool writable = m_helperSha.isEmpty() ? sysfs::allWritable(dir, m_drv.writeFiles()) : m_helper && m_helper->held();
-    const bool up = m_drv.sameDriver();
+    const bool writable = writableNow();
+    if (m_askedAt && now() - *m_askedAt >= 15000) m_told.clear();   // (it hangs: the last answer isn't how it is now)
+    const bool up = m_drv.sameDriver() && told();
     m_mode = up ? m_drv.modes() : QList<Mode>(m_pct.size(), Mode::Unknown);
     // (msi-ec's switch turned on by its key isn't Solwind's to turn off)
     if (m_spec.speed == JsonFanSpec::Speed::Full && m_pct.value(0) < 0 && m_mode.value(0) == Mode::Manual) m_mode[0] = Mode::Automatic;
@@ -151,8 +156,45 @@ void JsonFan::poll()
     if (m_helper) {
         if (m_helper->held() && up) m_helper->ping();
         else claim();
+        if (restsInSleep()) askHelper();
     }
     if (changedNow) emit changed();
+}
+
+// (without the helper nothing would give a Clevo's fans back after a crash)
+bool JsonFan::writableNow() const
+{
+    if (viaHelper()) return m_helper && m_helper->held();
+    return m_spec.speed != JsonFanSpec::Speed::Clevo && sysfs::allWritable(m_drv.dir(), m_drv.writeFiles());
+}
+
+void JsonFan::askHelper()
+{
+    if (!m_askedAt) m_askedAt = now();
+    m_helper->readFans(m_id, [this](const QJsonObject &a) {
+        m_askedAt.reset();
+        const bool before = told();
+        m_told.clear();
+        for (const QJsonValue &f : a.value(u"fans"_s).toArray()) m_told << FanDriver::Told{ f[u"percent"_s].toDouble(), f[u"temp"_s].toDouble() };
+        if (m_told.size() != m_fans.size()) m_told.clear();
+        if (!told() && !m_helper->held()) {
+            m_helperCode = a.value(u"code"_s).toString();
+            if (m_helperCode == u"bad-request"_s) m_helperCode = u"protocol"_s;   // (a helper before 1.6.0 doesn't know "read")
+            m_helperError = a.value(u"error"_s).toString();
+        }
+        if (told() && !before) poll();                    // (shown now, not only at the next read)
+    });
+}
+
+void JsonFan::goingToSleep(const std::function<void()> &done)
+{
+    m_asleep = true;
+    if (!m_helper || !m_helper->held()) return done();
+    // (refused: the helper tries again each second, and logind lets the computer sleep after its 5 s)
+    m_helper->release([done](const QJsonObject &a) { if (a.value(u"automatic"_s).toBool(true)) done(); });
+    m_pct.fill(-1);
+    m_writable = false;
+    emit changed();
 }
 
 // The fans' stable ids: the plugin, the device the driver belongs to, the speed file (a driver without a device link: its
@@ -192,13 +234,15 @@ void JsonFan::readFans(bool up)
     const QList<int> run = m_drv.runsAt(m_pct);
     for (int i = 0; i < m_fans.size(); ++i) {
         Fan &f = m_fans[i];
-        f.temp = m_temp;
+        // (a Clevo's channel has one of its own: the hotter counts, the CPU's too for the graphics card's fan. NaN stays NaN)
+        f.temp = m_told.isEmpty() ? m_temp : std::max(m_temp, m_told[i].celsius);
         // With one mode file, a fan asked to be automatic next to one with a speed runs with that one (it counts as
         // handed back)
         m_linked[i] = manual(i) && m_pct[i] < 0 && run[i] >= 0;
         f.autoControl = !manual(i) || m_linked[i];
         // (a driver that doesn't tell how fast it runs: what was asked, 0 on automatic)
-        f.current = up ? m_drv.speed(i).value_or(manual(i) ? std::max(run[i], 0) : 0) : 0;
+        const auto speed = !up ? 0 : m_told.isEmpty() ? m_drv.speed(i) : m_told[i].percent;
+        f.current = speed.value_or(manual(i) ? std::max(run[i], 0) : 0);
         // (on manual without a speed of ours: somebody else set it)
         f.target = f.autoControl || m_pct[i] < 0 ? f.current : m_pct[i];
         m_lowest[i] = m_drv.lowestPercent(i);
@@ -260,7 +304,9 @@ QList<int> JsonFan::notTurning()
     for (int i = 0; i < m_pct.size(); ++i) {
         // By the speed it was given (never below the lowest one it takes; -1: it's on automatic), not by what the speed
         // file reads: hp-wmi works pwm<N> out from the RPM, so a fan that doesn't turn reads 0 there too
-        const bool still = manual(i) && run[i] >= 0 && std::max(run[i], m_drv.lowestPercent(i)) >= FanDriver::mustTurnFrom && m_drv.rpm(i) == 0;
+        const bool still = manual(i) && run[i] >= 0 && std::max(run[i], m_drv.lowestPercent(i)) >= FanDriver::mustTurnFrom
+            // (no RPM: all that would show is a speed that didn't take)
+            && (m_told.isEmpty() ? m_drv.rpm(i) == 0 : m_told[i].percent == 0);
         if (!still) { m_stillSince[i].reset(); m_stillReads[i] = 0; continue; }
         if (!m_stillSince[i] || t < *m_stillSince[i]) { m_stillSince[i] = t; m_stillReads[i] = 0; }
         ++m_stillReads[i];
@@ -277,6 +323,7 @@ QString JsonFan::blockedReason(bool withHolding) const
 {
     Q_UNUSED(withHolding)
     if (m_drv.dir().isEmpty()) return m_host.t(u"The fans' driver isn't there (hwmon \"%1\")"_s).arg(m_spec.hwmonName);
+    if (unread()) return viaHelper() ? helperReason() : m_host.t(u"Only Solwind's fan helper can use this driver: solwind helper install %1"_s).arg(m_id);
     if (m_nbfc) return m_host.t(u"The NBFC service is running and drives these fans too. Stop it first: sudo nbfc stop"_s);
     if (!m_writable && !m_helperSha.isEmpty()) return helperReason();
     if (!m_writable)
@@ -359,9 +406,10 @@ void JsonFan::releaseAll(Done done)
 
 void JsonFan::claim()
 {
-    if (!m_helper || m_helper->held() || m_helper->claiming()) return;
+    if (!m_helper || m_helper->held() || m_helper->claiming() || !m_spec.mayWrite(m_host.paths())) return;
     m_helper->claim(m_id, m_helperSha, [this](const QJsonObject &a) {
         const bool held = a.value(u"ok"_s).toBool();
+        if (held && m_asleep) return m_helper->release();  // (asked for just before the computer sleeps)
         m_helperCode = held ? QString() : a.value(u"code"_s).toString();
         m_helperError = held ? QString() : a.value(u"error"_s).toString();
         if (held) {
@@ -413,6 +461,8 @@ QString JsonFan::helperReason() const
         return m_holder.isEmpty() ? m_host.t(u"Another program writes the fans now"_s)
                                   : m_host.t(u"Another program writes the fans now (%1)"_s).arg(m_holder);
     if (c == u"stale-plugin"_s) return m_host.t(u"%1 changed since Solwind started: restart it (solwind restart)"_s).arg(m_id);
+    if (c == u"no-driver"_s)
+        return m_host.t(u"The fan helper doesn't see the driver, which was loaded after it: sudo systemctl restart solwind-helper"_s);
     if (c == u"protocol"_s)
         return m_host.t(u"The fan helper is another Solwind version's: sudo systemctl restart solwind-helper"_s);
     if (c == u"disconnected"_s || c == u"no-lease"_s) return m_host.t(u"The connection to the fan helper closed; Solwind connects again"_s);

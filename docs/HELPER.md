@@ -13,7 +13,7 @@ NBFC is not involved: it has its own root service. Keyboard lights are written b
    names, in its driver's folder (checked again before every write). Speeds only as a percentage of the file's top
    value (`pwmMax`, or the driver's `fan<N>_max` for an RPM target), never below the plugin's `minPercent` or the
    driver's `fan<N>_min` (one exception: *Measuring the lowest speed* below); a value that means automatic is never written as a speed. Mode files only its `manual` /
-   `auto` / `reset`.
+   `auto` / `reset`. A plugin with `"interface": "clevo"` names no file: see *A Clevo's fans* below.
 2. **The fans go back when the client goes.** The writing connection holds a *lease*. When it closes (the kernel
    closes it however the process dies) or sends no ping for 15 s, every fan goes back to automatic. solwindd pings only
    after a finished reading and control round, so a stuck solwindd stops pinging. They go back too when NBFC is started
@@ -45,6 +45,49 @@ is what solwindd can: speeds between the plugin's `minPercent` and 100 %, on tha
 helper's temperature limit, and the fans go back to automatic when it goes. While an untested plugin's test mark lasts, it
 can also measure, with speeds down to 30 % under the rules of the next section. Allow only users whose programs you trust
 with that.
+
+### A Clevo's fans
+
+(Solwind 1.6.0; not tried on a real laptop) A plugin with `"interface": "clevo"` drives the fans through `/dev/tuxedo_io`, the
+device of TUXEDO's [tuxedo-drivers](https://gitlab.com/tuxedocomputers/development/packages/tuxedo-drivers). The path and the
+commands are fixed in Solwind (`fan/ClevoFans.cpp`); the plugin only chooses the channels `fan1` to `fan3`. What was read in the
+driver's source (commit `be20bb8`, `src/tuxedo_io/tuxedo_io.c`) decides the rules:
+
+- **Six commands, no other**: is it a Clevo (`R_HWCHECK_CL`), what the three fans do, set the speeds, automatic. The device is
+  opened for one command at a time, and only after the kernel says that Clevo's firmware interface is there. If the driver doesn't
+  say "Clevo", nothing else is asked or written. Uniwill laptops use the same device with other commands: Solwind has none of them.
+- **Only root can open it**, so solwindd asks the helper what the fans do (`read` below), without a lease too. Users in
+  `helper.conf` may (and who holds the lease); the firmware is asked at most once a second, whoever asks how often: in between the last
+  answer is given again. solwindd never waits for it, its own reading of the CPU's temperature and its control round go on.
+- **One command sets every fan**, and nothing in the source shows one on automatic beside another that is driven. So they are
+  driven together: a fan on Auto runs at the highest speed asked, and so does a channel of the three the plugin doesn't name.
+- **A fourth fan** is always written as 0, as TUXEDO's program does. The driver itself gives it the first fan's speed, but only on the
+  board `V7xxTUx` ("Aura Gen5 Intel",
+  [aed0802468](https://gitlab.com/tuxedocomputers/development/packages/tuxedo-drivers/-/commit/aed0802468)). The same body under another
+  name could be left with a fan that stands still, and nobody would see it. So on every other board whose name starts with `V7` Solwind only reads
+  (`WriteBlocked` `unsafe-board`). A body with four fans whose name says nothing of it isn't noticed.
+- **Never below 25 %**, whatever the plugin says: the driver turns less than 12.5 % into 0, a fan that stands still.
+- **The driver has no watchdog**: if nobody gives the fans back, they keep their last speed. What gives them back is what this page says
+  for every plugin (the lease, the end of the helper, `ExecStopPost`), and before sleep: solwindd holds logind's sleep
+  back until the helper has answered that they are on automatic, or for logind's 5 s if it was refused and tries again, and takes the fans again after it. TUXEDO's own program does it before sleep too.
+- **The driver hides errors**: it reports success also when the firmware refused. After each command the helper reads the first fan;
+  if that says nothing the command counts as failed, and automatic is tried again every second. A firmware that answers and
+  yet ignores "automatic" can't be noticed.
+- **An older helper** (before 1.6.0) refuses the plugin and doesn't know `read`: solwindd drives nothing and says to restart the
+  helper. An older solwindd refuses the plugin file too.
+- **No RPM.** Rule 6 and *Measuring the lowest speed* need it, so neither works here. A fan that stands still isn't noticed: only the
+  temperature limit protects then. solwindd's log says so.
+- **The helper's limit** (95 °C) goes by the CPU's temperature here too, not by the channels' own; solwindd's goes by the hotter one.
+
+A command that never returns stops the helper's event loop like a stuck write does: after 10 s systemd ends it and
+`--hand-back` runs. If the firmware itself hangs, that hangs too, and is ended after 10 s (`TimeoutStopSec`): then nobody gives the fans back.
+
+The service sees no devices (`PrivateDevices=yes`) but this one: `BindPaths=-/dev/tuxedo_io` puts it into its private `/dev`, and
+`DeviceAllow` lets it be used. If it isn't there when the helper starts, the helper starts without it. A driver loaded or reloaded later isn't seen:
+solwindd says so (`no-driver`), and `sudo systemctl restart solwind-helper` helps. If the helper had fans to give back, it does that by itself:
+when the driver is loaded (`/sys/class/tuxedo_io`) but its device can't be used for more than 10 s, it ends with an error, and systemd starts it
+again 2 s later (`Restart=on-failure`, `RestartSec=2`) with the new device and the copy in `/run/solwind/held`. That is at most one start in 12 s;
+systemd gives up only after 5 in 10 s (its default).
 
 ### Measuring the lowest speed
 
@@ -138,8 +181,9 @@ is `{"ok": false, "code": "...", "error": "..."}`.
 | the same with `"measure":true` (1.5.0) | `{"ok":true,"measuring":true}`, or also `cannot-measure`, `hot`, `wait` (with `seconds`: how long). An older helper answers without `measuring`: an ordinary lease, not a measurement |
 | `{"op":"set","fan":0,"pwm":"pwm1","percent":60}` (`pwm`: the fan's speed file, as the plugin writes it) | `{"ok":true,"pwm":153}` (the value written, in the file's own unit; `"pending":true` if it waits for the next second), or `hot`, `no-lease`, `bad-fan`, `not-trusted`, `write-failed`; measuring: `not-yet` (not every fan was seen turning at 100 %), `measure-over` |
 | `{"op":"auto","fan":0,"pwm":"pwm1"}` (`"fan":-1`: all) | ok, `hot` (rule 6) or another error |
+| `{"op":"read","plugin":"Clevo/tuxedo-io-fan"}` (1.6.0; no lease needed) | `{"ok":true,"fans":[{"percent":40,"temp":59}, …]}`, a fan of the plugin each; at most a second old; or `not-allowed`, `no-driver` (the helper doesn't see its device), `not-found` (it tells nothing about one of them), `bad-config`. Only for `"interface": "clevo"` (else `bad-request`): every other plugin's files anyone can read |
 | `{"op":"ping"}` | `{"ok":true,"hot":false}` or `no-lease`; measuring: also `measuring`, and once a rule stopped it `stopped` (`standing`, `hot`, `no-temperature`) |
-| `{"op":"release"}` | every fan to automatic, the lease ends |
+| `{"op":"release"}` | every fan to automatic, the lease ends: `{"ok":true,"automatic":true}`; `false` (1.6.0): not all of them are yet, that goes on being tried |
 | `{"op":"status"}` | the holder (`uid`, `pid`, `exe`, `plugin`, `hot`, `written`, `testingEndsInMs`, `measuring` in a measurement) for an allowed user or the holder; others get only whether the fans are held |
 
 Limits: 64 connections, 4 per user; a connection without the lease that says nothing for 60 s is closed, and so is one

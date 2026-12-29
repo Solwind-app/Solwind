@@ -11,6 +11,7 @@
 #include "core/HandBack.h"
 #include "core/History.h"
 #include "core/I18n.h"
+#include "core/JsonFan.h"
 #include "core/KeyboardController.h"
 #include "core/NoFanPlugin.h"
 #include "core/Notifier.h"
@@ -337,6 +338,11 @@ void Daemon::connectParts()
     QObject::connect(&m_sleep, &SleepWatch::goingToSleep, &m_keyboard, &KeyboardController::goingToSleep);
     QObject::connect(&m_sleep, &SleepWatch::wokeUp, &m_keyboard, &KeyboardController::wokeUp);
     QObject::connect(&m_sleep, &SleepWatch::wokeUp, &m_fans, &FanController::wokeUp);
+    if (auto *json = qobject_cast<JsonFan *>(&m_fan); json && json->restsInSleep()) {
+        m_sleep.hold(true);
+        QObject::connect(&m_sleep, &SleepWatch::goingToSleep, json, [this, json] { json->goingToSleep([this] { m_sleep.hold(false); }); });
+        QObject::connect(&m_sleep, &SleepWatch::wokeUp, json, [this, json] { m_sleep.hold(true); json->wokeUp(); });
+    }
     QObject::connect(&m_keyboard, &KeyboardController::changed, app, [this] { m_told->keyboard.publish(); });
     QObject::connect(&m_hints, &ClientHints::changed, app, [this] { pace(); });
     QObject::connect(&m_sensors, &Sensors::changed, app, [this] {

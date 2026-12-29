@@ -44,6 +44,11 @@ add_test(NAME measure COMMAND tst_measure)
 solwind_test(tst_jsonhelper)
 target_link_libraries(tst_jsonhelper PRIVATE solwind_helper_lib)
 add_test(NAME jsonhelper COMMAND tst_jsonhelper)
+# a Clevo's fans, with a fake /dev/tuxedo_io
+solwind_test(tst_clevo)
+target_sources(tst_clevo PRIVATE ../src/cli/Measure.cpp)
+target_link_libraries(tst_clevo PRIVATE solwind_helper_lib)
+add_test(NAME clevo COMMAND tst_clevo)
 target_compile_definitions(tst_jsonplugin PRIVATE GUIDE="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/PLUGINS.md")
 
 # solwindd's clients (src/client, solwind watch) against a real solwindd with a JSON plugin, on a bus of their own

@@ -48,6 +48,9 @@ public:
     // How fast it runs, %: pwm<N> says it. The other kinds of speed files only say what was asked of the fan: its RPM of
     // the driver's top one then. nullopt: the driver doesn't tell
     std::optional<double> speed(int fan) const;
+    // What a Clevo's firmware tells of a fan (Speed::Clevo, as root only; nullopt with every other kind)
+    struct Told { double percent, celsius; };
+    std::optional<Told> told(int fan) const;
     std::optional<qint64> rpm(int fan) const;     // nullopt: no "rpm" file, or it couldn't be read
     bool standsStill() const;              // no fan turns: every "rpm" file that can be read says 0, and one can
     // What each fan runs at for these speeds (-1: automatic). With one mode file for all of them a fan asked to be
@@ -90,6 +93,7 @@ private:
     std::optional<qint64> value(const QString &file) const;
     QByteArray text(int value) const;             // a value as the file takes it
     bool put(const QString &file, int value, QString *error) const;
+    bool putClevo(const QList<int> &run, QString *error) const;        // every fan's speed, in one command
     bool putAutomatic(const QString &modeFile, QString *error);        // (the only one that writes it, and notes how it went)
     // What a mode file reads proves that the firmware drives the fan
     bool provesAutomatic(const QString &modeFile, std::optional<qint64> value) const;

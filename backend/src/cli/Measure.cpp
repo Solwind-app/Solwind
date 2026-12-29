@@ -455,6 +455,8 @@ int measure::run(const Options &o, const I18n &i18n, QTextStream &out, QTextStre
 
     const JsonFanSpec &spec = j->fanSpec();
     if (spec.trust != JsonFanSpec::Trust::Untested) return fail(t(u"Only an untested plugin is measured (\"trust\": \"untested\")"_s));
+    if (spec.speed == JsonFanSpec::Speed::Clevo)
+        return fail(t(u"This driver tells no RPM: nobody would see that a fan stands still, so nothing is measured. \"minPercent\" stays as it is"_s));
     if (spec.unsafeHere(o.paths)) return fail(t(u"On this board the driver's automatic mode can stop the fans (\"unsafeBoards\"): nothing is measured here"_s));
     if (spec.speed != JsonFanSpec::Speed::Pwm) return fail(t(u"Only the speeds of pwm<N> files are measured"_s));
     Measurement m(o, i18n, spec, out, err);

@@ -2,6 +2,7 @@
 // Values written are whole numbers the file declares and the core's speeds, never text from the file.
 #include "JsonFanSpec.h"
 
+#include "ClevoFans.h"
 #include "JsonRead.h"
 #include "plugins/Sysfs.h"
 
@@ -74,12 +75,13 @@ std::optional<JsonFanSpec::Speed> speedOf(const QString &file)
 {
     using Speed = JsonFanSpec::Speed;
     static const QRegularExpression pwm(u"\\Apwm[1-9][0-9]?\\z"_s), target(u"\\Afan[1-9][0-9]?_target\\z"_s),
-        boost(u"\\Afan[1-9][0-9]?_boost\\z"_s), curve(u"\\Apwm[1-9][0-9]?_auto_point\\{p\\}_pwm\\z"_s);
+        boost(u"\\Afan[1-9][0-9]?_boost\\z"_s), clevo(u"\\Afan[1-3]\\z"_s), curve(u"\\Apwm[1-9][0-9]?_auto_point\\{p\\}_pwm\\z"_s);
     if (pwm.match(file).hasMatch()) return Speed::Pwm;
     if (target.match(file).hasMatch()) return Speed::Target;
     if (boost.match(file).hasMatch()) return Speed::Boost;
     if (curve.match(file).hasMatch()) return Speed::Curve;
     if (file == u"cooler_boost"_s) return Speed::Full;    // (msi-ec's)
+    if (clevo.match(file).hasMatch()) return Speed::Clevo;
     return std::nullopt;
 }
 
@@ -160,6 +162,17 @@ void checkSpeedKind(Reader &r, const QJsonObject &f, const JsonFanSpec &s)
 {
     using Speed = JsonFanSpec::Speed;
     if (!r.ok) return;
+    if ((s.speed == Speed::Clevo) != f.contains(u"interface"_s)) {
+        r.fail(u"fan: \"interface\" goes with the speeds \"fan1\" to \"fan3\", and only they with it"_s);
+        return;
+    }
+    if (s.speed == Speed::Clevo) {
+        for (const QString &x : { u"hwmon"_s, u"platform"_s, u"rpmHwmon"_s, u"mode"_s, u"zeroIsAutomatic"_s, u"pwmMax"_s, u"temperature"_s, u"firmwareTakesOver"_s })
+            if (f.contains(x)) r.fail(u"fan: \"%1\" doesn't go with \"interface\""_s.arg(x));
+        for (const JsonFanSpec::Fan &one : s.fans)
+            if (!one.rpm.isEmpty() || one.optional) r.fail(u"fan.fans: with \"interface\" a fan has no \"rpm\" and isn't \"optional\""_s);
+        return;
+    }
     if (s.speed == Speed::Full) {
         if (s.platform.isEmpty() || !s.zeroIsAutomatic || s.fans.size() != 1)
             r.fail(u"fan: \"cooler_boost\" is one switch for all fans: \"platform\", \"zeroIsAutomatic\" and one fan"_s);
@@ -188,7 +201,7 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     if (f.contains(u"service"_s)) r.fail(u"fan: a plugin for a fan service has nothing the fan helper writes: solwind plugin install"_s);
     r.only(f, { u"trust"_s, u"match"_s, u"hwmon"_s, u"mode"_s, u"zeroIsAutomatic"_s, u"fans"_s, u"pwmMax"_s, u"minPercent"_s, u"temperature"_s,
                 u"configId"_s, u"conflicts"_s, u"firmwareTakesOver"_s, u"testedBoards"_s, u"driverKnowsBoards"_s,
-                u"unsafeBoards"_s, u"platform"_s, u"rpmHwmon"_s }, w);
+                u"unsafeBoards"_s, u"platform"_s, u"rpmHwmon"_s, u"interface"_s }, w);
     JsonFanSpec s;
     const QString trust = r.str(f, u"trust"_s, w, true);
     bool known = false;
@@ -216,9 +229,12 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     }
     s.platform = r.str(f, u"platform"_s, w, false);
     if (!s.platform.isEmpty() && f.contains(u"hwmon"_s)) r.fail(u"fan: either \"hwmon\" or \"platform\""_s);
-    const QJsonObject hw = r.object(f, u"hwmon"_s, w, s.platform.isEmpty());
+    const QString interface = r.str(f, u"interface"_s, w, false);
+    const bool isClevo = interface == u"clevo"_s, isHwmon = s.platform.isEmpty() && !isClevo;
+    if (!interface.isEmpty() && !isClevo) r.fail(u"fan: \"interface\" must be clevo"_s);
+    const QJsonObject hw = r.object(f, u"hwmon"_s, w, isHwmon);
     r.only(hw, { u"name"_s, u"files"_s }, u"fan.hwmon"_s);
-    s.hwmonName = r.str(hw, u"name"_s, u"fan.hwmon"_s, s.platform.isEmpty());
+    s.hwmonName = r.str(hw, u"name"_s, u"fan.hwmon"_s, isHwmon, isClevo ? clevo::deviceFile : QString());
     s.rpmHwmon = r.str(f, u"rpmHwmon"_s, w, false);
     static const QRegularExpression hwmonRe(u"^[A-Za-z0-9_-]{1,64}$"_s);
     if (r.ok && !hwmonRe.match(s.platform.isEmpty() ? s.hwmonName : s.platform).hasMatch())
@@ -226,7 +242,8 @@ std::optional<JsonFanSpec> JsonFanSpec::parse(const QJsonObject &part, const QSt
     if (r.ok && !s.rpmHwmon.isEmpty() && !hwmonRe.match(s.rpmHwmon).hasMatch())
         r.fail(u"fan: \"rpmHwmon\" must be a hwmon driver name (letters, digits, _ and -)"_s);
     for (const QString &x : r.strings(hw, u"files"_s, u"fan.hwmon"_s)) s.hwmonFiles << r.file(x, u"fan.hwmon.files"_s);
-    readMode(r, f, s);
+    if (isClevo) s.modeFile = clevo::deviceFile;          // (one switch for all of them, which can't be read)
+    else readMode(r, f, s);
     readFans(r, f, s);
     if (r.ok && s.driverKnowsBoards && !s.rpmHwmon.isEmpty())
         r.fail(u"fan: \"driverKnowsBoards\" needs the RPM in the driver's own folder, not in \"rpmHwmon\""_s);
@@ -279,4 +296,6 @@ bool JsonFanSpec::everyFanShowsItsRpm() const
 
 bool JsonFanSpec::testedHere(const Paths &paths) const { return testedBoards.contains(sysfs::dmi(paths, u"board_name"_s)); }
 
-bool JsonFanSpec::unsafeHere(const Paths &paths) const { return unsafeBoards.contains(sysfs::dmi(paths, u"board_name"_s)); }
+bool JsonFanSpec::unsafeHere(const Paths &paths) const { return unsafeBoards.contains(sysfs::dmi(paths, u"board_name"_s)) || fourthFanUnknown(paths); }
+
+bool JsonFanSpec::fourthFanUnknown(const Paths &paths) const { return speed == Speed::Clevo && clevo::fourthFanUnknown(paths); }

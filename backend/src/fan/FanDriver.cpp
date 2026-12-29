@@ -3,6 +3,7 @@
 // the spec's manual/auto/reset values and speeds clamped to range(), which has no value that means automatic.
 #include "FanDriver.h"
 
+#include "ClevoFans.h"
 #include "plugins/Sysfs.h"
 
 #include <QFile>
@@ -20,6 +21,7 @@ namespace {
 QString point(const QString &speedFile, int n) { return QString(speedFile).replace(u"{p}"_s, QString::number(n)); }
 // fan<N>_min / fan<N>_max of a fan<N>_target or fan<N>_input
 QString limitFile(const QString &fanFile, const QString &which) { return fanFile.section(u'_', 0, 0) + which; }
+int channel(const JsonFanSpec::Fan &fan) { return fan.pwm.back().digitValue() - 1; }     // (Speed::Clevo: "fan1" is 0)
 int stepUp(int value, int step) { return (value + step - 1) / step * step; }
 }
 
@@ -37,6 +39,7 @@ QString FanDriver::find(const JsonFanSpec &spec, const Paths &paths)
 {
     for (auto it = spec.dmi.begin(); it != spec.dmi.end(); ++it)
         if (!it.value().contains(sysfs::dmi(paths, it.key()))) return QString();
+    if (spec.speed == Speed::Clevo) return clevo::here(paths) ? clevo::folder(paths) : QString();
     const QStringList files = needs(spec);
     if (spec.platform.isEmpty()) return sysfs::findHwmon(paths, spec.hwmonName, files);
     const QString dir = paths.sys(u"/devices/platform/"_s + spec.platform);
@@ -69,6 +72,7 @@ bool FanDriver::relocate()
 
 bool FanDriver::sameDriver() const
 {
+    if (m_spec.speed == Speed::Clevo) return !m_dir.isEmpty() && clevo::here(m_paths);
     return !m_dir.isEmpty() && (!m_spec.platform.isEmpty() || sysfs::readText(m_dir + u"/name"_s) == m_spec.hwmonName)
         && QFileInfo::exists(m_dir + u'/' + modeFiles().first());
 }
@@ -78,6 +82,7 @@ bool FanDriver::sameDriver() const
 // A mode file's or a speed file's number (msi-ec's switch: "on" is 1, "off" 0)
 std::optional<qint64> FanDriver::value(const QString &file) const
 {
+    if (m_spec.speed == Speed::Clevo) return std::nullopt;
     if (m_spec.speed != Speed::Full) return sysfs::readInt(m_dir + u'/' + file);
     const QString text = sysfs::readText(m_dir + u'/' + file);
     return text == u"on"_s ? std::optional<qint64>(1) : text == u"off"_s ? std::optional<qint64>(0) : std::nullopt;
@@ -90,6 +95,7 @@ QByteArray FanDriver::text(int value) const
 
 QList<FanDriver::Mode> FanDriver::modes() const
 {
+    if (m_spec.speed == Speed::Clevo) return QList<Mode>(m_spec.fans.size(), Mode::Untold);
     const auto read = [&](const QString &file) {
         const auto v = value(file);
         // (no read permission for anyone is how sysfs shows a write-only file: root can't read it either)
@@ -115,9 +121,20 @@ std::optional<double> FanDriver::speed(int fan) const
 {
     if (m_spec.speed == Speed::Pwm) return written(fan);
     if (m_spec.speed == Speed::Full) return std::nullopt;
+    if (m_spec.speed == Speed::Clevo) {
+        const auto said = told(fan);
+        return said ? std::optional(said->percent) : std::nullopt;
+    }
     const auto now = rpm(fan);
     const auto top = now ? sysfs::readInt(m_dir + u'/' + limitFile(m_spec.fans[fan].rpm, u"_max"_s)) : std::nullopt;
     return top && *top > 0 ? std::optional(std::clamp(double(*now) * 100.0 / double(*top), 0.0, 100.0)) : std::nullopt;
+}
+
+std::optional<FanDriver::Told> FanDriver::told(int fan) const
+{
+    if (m_spec.speed != Speed::Clevo) return std::nullopt;
+    const auto r = clevo::read(m_paths, channel(m_spec.fans[fan]));
+    return r ? std::optional(Told{ r->duty * 100.0 / clevo::highestDuty, double(r->celsius) }) : std::nullopt;
 }
 
 std::optional<qint64> FanDriver::rpm(int fan) const
@@ -166,6 +183,7 @@ std::optional<FanDriver::Range> FanDriver::range(int fan) const
     }
     r.low = std::max(r.low, int(std::ceil(m_spec.minPercent * r.high / 100.0)));
     if (m_spec.zeroIsAutomatic) r.low = std::max(r.low, 1);
+    if (m_spec.speed == Speed::Clevo) r.low = std::max(r.low, clevo::lowestDuty);
     r.low = std::min(stepUp(r.low, r.step), r.high);
     return r;
 }
@@ -186,6 +204,7 @@ int FanDriver::lowestPercent(int fan) const
 QStringList FanDriver::speedFiles(int fan) const
 {
     const QString &f = m_spec.fans[fan].pwm;
+    if (m_spec.speed == Speed::Clevo) return { clevo::deviceFile };
     if (m_spec.speed != Speed::Curve) return { f };
     QStringList out;
     for (int n = 1; n <= 32 && QFileInfo::exists(m_dir + u'/' + point(f, n)); ++n) out << point(f, n);
@@ -211,6 +230,17 @@ QStringList FanDriver::writeFiles() const
 bool FanDriver::put(const QString &file, int value, QString *error) const
 {
     return sysfs::write(m_dir + u'/' + file, text(value), error);
+}
+
+// A channel no fan of the plugin names gets the highest speed of the others, as TUXEDO's program writes it to all three
+// (tuxedo-control-center a28e9aa, FanControlWorker.ts 294-314): should there be a fan, it doesn't stand still
+bool FanDriver::putClevo(const QList<int> &run, QString *error) const
+{
+    std::array<int, 3> duty{};
+    for (int i = 0; i < run.size(); ++i) duty[channel(m_spec.fans[i])] = *valueOf(i, run[i]);
+    const int top = *std::max_element(duty.begin(), duty.end());
+    for (int &d : duty) if (!d) d = top;
+    return clevo::set(m_paths, duty, error);
 }
 
 FanDriver::Problem FanDriver::apply(const QList<int> &pct, QList<Mode> &mode, bool writable, bool nbfc, QString *error)
@@ -273,7 +303,8 @@ void FanDriver::distrust(const QStringList &files)
 // when one of the three fails, "automatic" is written all the same, and still not taken for done
 bool FanDriver::putAutomatic(const QString &modeFile, QString *error)
 {
-    const bool took = !m_spec.reset ? put(modeFile, m_spec.autoValue, error)
+    const bool took = m_spec.speed == Speed::Clevo ? clevo::automatic(m_paths, error)
+        : !m_spec.reset ? put(modeFile, m_spec.autoValue, error)
         : put(modeFile, *m_spec.reset, error) && put(modeFile, m_spec.manual, error) && put(modeFile, *m_spec.reset, error);
     if (took) { m_distrusted.removeAll(modeFile); return true; }
     distrust({ modeFile });
@@ -286,14 +317,15 @@ bool FanDriver::drive(const QList<int> &fans, const QList<int> &run, QList<Mode>
 {
     const QString modeFile = m_spec.modeOf(fans.first());
     const auto switchOn = [&] {
-        if (!m_spec.zeroIsAutomatic && !put(modeFile, m_spec.manual, error)) return false;
+        if (!m_spec.zeroIsAutomatic && m_spec.speed != Speed::Clevo && !put(modeFile, m_spec.manual, error)) return false;
         for (int i : fans) mode[i] = Mode::Manual;
         m_distrusted.removeAll(modeFile);
         return true;
     };
     // (a curve's points count only once "manual" is written after them, each time)
-    const bool switchLast = m_spec.speed == Speed::Curve || m_spec.zeroIsAutomatic;
+    const bool switchLast = m_spec.speed == Speed::Curve || m_spec.speed == Speed::Clevo || m_spec.zeroIsAutomatic;
     const auto speeds = [&] {
+        if (m_spec.speed == Speed::Clevo) return putClevo(run, error);
         for (int i : fans) {
             const auto value = valueOf(i, run[i]);
             if (!value) {
@@ -349,7 +381,7 @@ FanDriver::LeftManual FanDriver::handBackLeftManual()
 
 QStringList FanDriver::handBackCommand() const
 {
-    if (m_dir.isEmpty()) return {};
+    if (m_dir.isEmpty() || m_spec.speed == Speed::Clevo) return {};    // (a command, no file: only the fan helper drives it)
     // (the values are whole numbers 0-9 checked when the file was read, or "off"; the files are plain names in the folder)
     const QString one = !m_spec.reset ? u"echo %1 > \"$f\" || r=1"_s.arg(QString::fromLatin1(text(m_spec.autoValue)))
         // (putAutomatic(), step by step)

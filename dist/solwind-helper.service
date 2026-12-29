@@ -30,6 +30,9 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+# (the one device it may use: a Clevo's fans, "interface": "clevo". The "-": without the driver it starts as always)
+BindPaths=-/dev/tuxedo_io
+DeviceAllow=/dev/tuxedo_io rw
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 ProtectKernelModules=yes

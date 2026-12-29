@@ -159,9 +159,10 @@ VariantMapList FansApi::fans() const
     for (int i = 0; i < fans.size(); ++i) {
         const FanPlugin::Fan &f = fans[i];
         const bool linked = json && json->linked(i);
-        // The file the plugin names; one that names none: the first fan driver's, if it has as many fans
+        // The file the plugin names; one that names none: the first fan driver's, if it has as many fans (not for a Clevo, whose
+        // driver is no hwmon one: that would be another driver's)
         const QString rpmFile = json ? json->rpmFile(i) : QString();
-        const double rpm = rpmFile.isEmpty() ? m_sensors.state().rpm(i, int(fans.size()))
+        const double rpm = rpmFile.isEmpty() && !(json && json->hwmonName() == u"tuxedo_io") ? m_sensors.state().rpm(i, int(fans.size()))
                                              : m_sensors.state().rpm(json->hwmonName(), rpmFile);
         const auto doing = m_control.doing(i);
         out.append({ { u"id"_s, m_control.fanId(i) }, { u"name"_s, f.name }, { u"temp"_s, f.temp }, { u"auto"_s, f.autoControl },

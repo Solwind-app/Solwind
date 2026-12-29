@@ -46,7 +46,7 @@ target_compile_options(solwind_base PUBLIC -Wall -Wextra)
 # What solwindd's JSON fan plugins and solwind-helper share (Qt Core only): the JSON fan plugin's description and the
 # code that writes its driver files. It uses the sysfs helpers; whoever links it brings them (solwindd: solwind_base,
 # solwind-helper: its own copy)
-add_library(solwind_fan STATIC src/fan/Clock.h src/fan/FanDriver.cpp src/fan/FanDriver.h src/fan/JsonFanSpec.cpp
+add_library(solwind_fan STATIC src/fan/ClevoFans.cpp src/fan/ClevoFans.h src/fan/Clock.h src/fan/FanDriver.cpp src/fan/FanDriver.h src/fan/JsonFanSpec.cpp
     src/fan/JsonFanSpec.h src/fan/JsonRead.h src/fan/PluginFiles.cpp src/fan/PluginFiles.h src/fan/RootFiles.cpp
     src/fan/RootFiles.h src/fan/Temperature.h)
 target_include_directories(solwind_fan PUBLIC src)

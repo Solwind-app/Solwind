@@ -28,11 +28,19 @@ public:
     // A fan at half its speed or more whose rpm file reads 0 for this long (and 3 reads) is handed back (tests change it)
     qint64 notTurningMs = 15000;
     std::function<qint64()> now;           // ms, steady (tests)
+    // The fans go back before the computer sleeps and aren't taken again until it wakes, if the driver needs it
+    // (TUXEDO's program does it, tuxedo-control-center a28e9aa, FanControlTuxedoIO.ts 150: some devices wake with fast fans)
+    bool restsInSleep() const { return m_spec.speed == JsonFanSpec::Speed::Clevo; }
+    void goingToSleep(const std::function<void()> &done);     // done: the helper gave them back, or has nothing to give
+    void wokeUp() { m_asleep = false; poll(); }
     void readNow() { poll(); }             // one status read now (tests)
     // Why it doesn't write (WriteBlocked): through the fan helper, its last refusal (HelperClient's codes), NBFC running
     bool viaHelper() const { return !m_helperSha.isEmpty(); }
     QString helperCode() const { return m_helperCode; }
     bool nbfcBlocks() const { return m_nbfc; }
+    // Its driver is there, but the fan helper, which alone can read it, hasn't told what the fans do (helperCode()), or the
+    // plugin isn't installed for it
+    bool unread() const { return !m_drv.dir().isEmpty() && !told(); }
     bool filesWritable() const { return m_writable; }     // (through the fan helper: it holds the fans)
     // A fan asked to be automatic that runs at another fan's speed: one mode file for all fans, and another one has a
     // speed (Fans.Fans "linked"; as of the last read)
@@ -44,6 +52,7 @@ public:
 
     // The driver's automatic is known to stop the fans on this board: it only reads (JsonFanSpec::unsafeBoards)
     bool unsafeHere() const { return m_spec.unsafeHere(m_host.paths()); }
+    bool fourthFanUnknown() const { return m_spec.fourthFanUnknown(m_host.paths()); }
 
     QString id() const override { return m_id; }
     bool canSetSpeeds() const override { return m_spec.speed != JsonFanSpec::Speed::Full; }
@@ -51,7 +60,7 @@ public:
     void start() override;
     void setFast(bool fast) override;
     int interval() const override { return m_timer.interval(); }
-    bool running() const override { return !m_drv.dir().isEmpty(); }
+    bool running() const override { return !m_drv.dir().isEmpty() && told(); }
     bool readOnly() const override { return !m_writable || m_nbfc; }
     bool holding() const override { return false; }
     bool quiet() const override { return false; }
@@ -71,6 +80,9 @@ private:
     void poll();
     // its steps
     void nameFans();
+    void askHelper();                      // what the fans do now: m_told, for the next read
+    bool told() const { return m_spec.speed != JsonFanSpec::Speed::Clevo || !m_told.isEmpty(); }
+    bool writableNow() const;
     QList<int> takenByFirmware();
     void readFans(bool up);
     void giveUpOn(const QList<int> &still);
@@ -94,6 +106,9 @@ private:
     QTimer m_timer;
     QList<Fan> m_fans;
     QList<int> m_pct;                      // what was asked, per fan: -1 automatic
+    QList<FanDriver::Told> m_told;         // Speed::Clevo: the helper's last answer, per fan; empty: none
+    std::optional<qint64> m_askedAt;       // ... and since when it owes the next one
+    bool m_asleep = false;                 // (goingToSleep)
     QList<bool> m_linked;                  // (linked(), per fan)
     QList<int> m_lowest;                   // (minPercent(), per fan)
     std::optional<qint64> m_speedAt;       // when a speed was last given to the driver or the fan helper

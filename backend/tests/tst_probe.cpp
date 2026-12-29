@@ -74,6 +74,23 @@ class TstProbe : public QObject
     }
 
 private slots:
+    // A Clevo's fans: nothing to read as a user, and that no RPM is told is said; without the device, what is missing
+    void checksAClevo()
+    {
+        world();
+        const QString file = root() + u"/clevo.plugin.json"_s, device = root() + u"/dev/tuxedo_io"_s;
+        put(file, R"({"solwind": 1, "id": "Test/clevo", "kind": "fan", "version": "1", "fan": {"trust": "untested", "interface": "clevo",
+                      "fans": [{"name": "CPU Fan", "pwm": "fan1"}], "minPercent": 10}})");
+        QString out;
+        check(file, &out);
+        QVERIFY2(out.contains(u"No Clevo fans here"_s), qPrintable(out));
+        put(device, "");
+        QVERIFY(QFile::setPermissions(device, {}));
+        QVERIFY(QDir().mkpath(root() + u"/sys/bus/acpi/devices/CLV0001:00"_s));
+        out.clear();
+        check(file, &out);
+        QVERIFY2(out.contains(u"it tells no RPM"_s) && out.contains(u"25 % = 64 of 255"_s) && !out.contains(u'?'), qPrintable(out));
+    }
     // One mode file for both fans, as HP's: the draft is the plugin a person would write, minPercent 100
     void sharedModeFile()
     {

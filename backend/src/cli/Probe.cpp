@@ -32,6 +32,11 @@ using Tr = std::function<QString(const QString &)>;
 void checkFiles(const FanDriver &d, const Tr &t, QTextStream &out)
 {
     const JsonFanSpec &s = d.spec();
+    if (s.speed == JsonFanSpec::Speed::Clevo) {
+        if (const auto r = d.range(0)) out << t(u"  lowest speed written: %1 % = %2 of %3"_s).arg(d.lowestPercent(0)).arg(r->low).arg(r->high) << Qt::endl;
+        out << t(u"  only the fan helper can read this driver, and it tells no RPM: a fan that doesn't turn isn't noticed"_s) << Qt::endl;
+        return;
+    }
     const auto now = [&](const QString &f) { const auto v = sysfs::readInt(d.dir() + u'/' + f); return v ? QString::number(*v) : u"?"_s; };
     const QStringList switches = d.modeFiles();
     const QList<FanDriver::Mode> modes = d.modes();
@@ -78,7 +83,8 @@ bool checkFan(const Paths &paths, const JsonFanSpec &s, const Tr &t, QTextStream
         if (!s.platform.isEmpty()) named << paths.sys(u"/devices/platform/"_s + s.platform);
         else for (const QString &h : sysfs::hwmonDirs(paths))
             if (sysfs::readText(h + u"/name"_s) == s.hwmonName) named << h;
-        if (named.isEmpty()) out << t(u"  No hwmon driver called \"%1\" here"_s).arg(s.hwmonName) << Qt::endl;
+        if (s.speed == JsonFanSpec::Speed::Clevo) out << t(u"  No Clevo fans here (/dev/tuxedo_io of the tuxedo-drivers)"_s) << Qt::endl;
+        else if (named.isEmpty()) out << t(u"  No hwmon driver called \"%1\" here"_s).arg(s.hwmonName) << Qt::endl;
         for (const QString &h : named) {
             QStringList missing;
             for (const QString &x : FanDriver::needs(s)) if (!exists(h, x)) missing << x;

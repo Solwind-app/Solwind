@@ -33,6 +33,23 @@ WriteBlock untested(const FanPlugin &plugin, const JsonFan *json, const I18n &i1
 }
 }
 
+// Its files can't be written (or, as only the fan helper may, read)
+static WriteBlock noAccess(const JsonFan &json, const QString &why, const QString &pluginId)
+{
+    if (!json.viaHelper()) return { u"no-permission"_s, why, u"solwind helper install "_s + pluginId, {} };
+    // (what the fan helper answered: JsonFan::helperReason says it in words)
+    const QString c = json.helperCode();
+    if (c == u"no-helper"_s) return { u"no-helper"_s, why, u"sudo systemctl enable --now solwind-helper.socket"_s, {} };
+    if (c == u"not-allowed"_s) return { u"helper-not-allowed"_s, why, u"solwind helper allow"_s, {} };
+    if (c == u"no-session"_s) return { u"helper-no-session"_s, why, {}, {} };
+    if (c == u"busy"_s) return { u"helper-busy"_s, why, {}, {} };
+    if (c == u"stale-plugin"_s) return { u"stale-plugin"_s, why, u"solwind restart"_s, {} };
+    if (c == u"no-driver"_s) return { u"helper-refused"_s, why, u"sudo systemctl restart solwind-helper"_s, {} };
+    if (c == u"protocol"_s) return { u"helper-protocol"_s, why, u"sudo systemctl restart solwind-helper"_s, {} };
+    if (c.isEmpty() || c == u"disconnected"_s || c == u"no-lease"_s) return { u"helper-connecting"_s, why, {}, {} };
+    return { u"helper-refused"_s, why, {}, {} };
+}
+
 WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, const I18n &i18n, const QString &pluginId)
 {
     if (pluginId.isEmpty()) {
@@ -41,8 +58,11 @@ WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, c
     }
     if (control.quitting()) return { u"quitting"_s, i18n.t(u"Solwind is quitting"_s), {}, {} };
     const auto *json = qobject_cast<const JsonFan *>(&plugin);
+    if (json && json->fourthFanUnknown())
+        return { u"unsafe-board"_s, i18n.t(u"This laptop may have a fourth fan that its driver doesn't tell of, so %1 only reads the fans (HELPER.md)"_s).arg(pluginId), {}, {} };
     if (json && json->unsafeHere())
         return { u"unsafe-board"_s, i18n.t(u"On this board the driver's automatic mode can stop the fans, so %1 only reads them (HARDWARE.md in Solwind-plugins)"_s).arg(pluginId), {}, {} };
+    if (json && json->unread()) return noAccess(*json, plugin.blockedReason(false), pluginId);
     if (!control.trusted()) {
         if (plugin.trust() == FanPlugin::Trust::Untested) return untested(plugin, json, i18n, pluginId);
         return { u"read-only-plugin"_s, i18n.t(u"The fan plugin %1 only reads the fans"_s).arg(pluginId), {}, {} };
@@ -58,17 +78,7 @@ WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, c
     if (!plugin.readOnly()) return why.isEmpty() ? WriteBlock{} : WriteBlock{ u"read-only"_s, why, {}, {} };
     if (json) {
         if (json->nbfcBlocks()) return { u"nbfc-runs"_s, why, u"sudo nbfc stop"_s, {} };
-        if (!json->viaHelper()) return { u"no-permission"_s, why, u"solwind helper install "_s + pluginId, {} };
-        // (what the fan helper answered: JsonFan::helperReason says it in words)
-        const QString c = json->helperCode();
-        if (c == u"no-helper"_s) return { u"no-helper"_s, why, u"sudo systemctl enable --now solwind-helper.socket"_s, {} };
-        if (c == u"not-allowed"_s) return { u"helper-not-allowed"_s, why, u"solwind helper allow"_s, {} };
-        if (c == u"no-session"_s) return { u"helper-no-session"_s, why, {}, {} };
-        if (c == u"busy"_s) return { u"helper-busy"_s, why, {}, {} };
-        if (c == u"stale-plugin"_s) return { u"stale-plugin"_s, why, u"solwind restart"_s, {} };
-        if (c == u"protocol"_s) return { u"helper-protocol"_s, why, u"sudo systemctl restart solwind-helper"_s, {} };
-        if (c.isEmpty() || c == u"disconnected"_s || c == u"no-lease"_s) return { u"helper-connecting"_s, why, {}, {} };
-        return { u"helper-refused"_s, why, {}, {} };
+        return noAccess(*json, why, pluginId);
     }
     if (service) return { u"service-read-only"_s, why, {}, u"SetReadOnly"_s };
     return { u"read-only"_s, why, {}, {} };

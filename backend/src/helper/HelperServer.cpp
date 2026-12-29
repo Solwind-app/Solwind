@@ -7,12 +7,14 @@
 // minPercent, not below helper::measureFloor, under rules of its own (measureRule()).
 #include "HelperServer.h"
 
+#include "fan/ClevoFans.h"
 #include "fan/JsonFanSpec.h"
 #include "fan/PluginFiles.h"
 #include "fan/RootFiles.h"
 #include "fan/Temperature.h"
 #include "plugins/Sysfs.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
@@ -172,6 +174,7 @@ struct HelperServer::Lease {
 
 HelperServer::HelperServer(HelperOptions options, QObject *parent) : QObject(parent), m_opt(std::move(options))
 {
+    leave = [] { QCoreApplication::exit(1); };
     now = [] {
         static QElapsedTimer t;
         if (!t.isValid()) t.start();
@@ -316,12 +319,13 @@ QJsonObject HelperServer::handle(Client *c, const QJsonObject &req)
     if (op == u"claim"_s) return claim(c, req);
     if (op == u"set"_s) return set(c, req, false);
     if (op == u"auto"_s) return set(c, req, true);
-    if (op == u"status"_s) {
+    if (op == u"status"_s || op == u"read"_s) {
         // Who holds the fans (uid, pid, program) only for an allowed user or the holder itself; others learn whether
         // they are held
         QString error;
         const auto conf = config(&error);
         const bool allowed = (m_lease && m_lease->client == c) || (conf && conf->allow.contains(uint(c->uid)));
+        if (op == u"read"_s) return allowed ? readFans(req.value(u"plugin"_s).toString()) : fail(u"not-allowed"_s, u"uid %1 may not use the fans"_s.arg(c->uid));
         return ok(allowed ? status() : QJsonObject{ { u"lease"_s, m_lease != nullptr } });
     }
     const bool holder = m_lease && m_lease->client == c;
@@ -338,8 +342,7 @@ QJsonObject HelperServer::handle(Client *c, const QJsonObject &req)
     }
     if (op == u"release"_s) {
         if (!holder) return fail(u"no-lease"_s, u"this connection holds no lease"_s);
-        endLease(u"released"_s);
-        return ok();
+        return ok({ { u"automatic"_s, endLease(u"released"_s) } });
     }
     return fail(u"bad-request"_s, u"unknown op"_s);
 }
@@ -596,25 +599,26 @@ bool HelperServer::handBackAll(FanDriver &d)
     return failed.isEmpty();
 }
 
-void HelperServer::endLease(const QString &why)
+bool HelperServer::endLease(const QString &why)
 {
-    if (!m_lease) return;
+    if (!m_lease) return true;
     std::unique_ptr<Lease> l = std::move(m_lease);
     if (l->measure) m_measured = boottime() / 1000000;
     Held held{ l->plugin, l->json, std::move(l->drv) };
     if (l->rescue) {
         log(u"the fans of %1 stay at 100 % until it is cooler: %2"_s.arg(l->plugin, why));
         m_resting.push_back({ std::move(held), {}, true, !l->lastError.isEmpty() });
-        return;
+        return false;
     }
     if (handBackAll(*held.drv)) {
         log(u"the fans of %1 are back to automatic: %2"_s.arg(l->plugin, why));
         rest(std::move(held), l->still);
-        return;
+        return true;
     }
     // Not given back: nothing else would ever try again (the helper doesn't stop, so ExecStopPost doesn't run)
     log(u"the fans of %1 could not all be handed back (%2): tried again every second"_s.arg(l->plugin, why));
     m_handBacks.push_back({ std::move(held), {} });
+    return false;
 }
 
 // Below the limit: automatic, each second until it takes. At the limit: 100 %, and automatic waits until it is cooler
@@ -641,7 +645,15 @@ void HelperServer::retryHandBacks()
             b.held = std::move(r.held);
             if (notAutomatic(b.held.drv->modes()).contains(true)) return false;
         }
-        if (!handBackAll(*b.held.drv)) return false;
+        if (!handBackAll(*b.held.drv)) {
+            // (its /dev is made when it starts. More than 10 s: that many starts are never too many for systemd)
+            if (b.held.drv->spec().speed != JsonFanSpec::Speed::Clevo || !clevo::hidden(m_opt.paths)) b.hidden = 0;
+            else if (++b.hidden > 10 && !m_lease) {
+                log(u"the driver of %1 was loaded again: this helper ends, the next one sees its device"_s.arg(b.held.plugin));
+                leave();
+            }
+            return false;
+        }
         log(u"the fans of %1 are back to automatic now"_s.arg(b.held.plugin));
         rest(std::move(b.held));
         return true;
@@ -799,6 +811,7 @@ QJsonObject HelperServer::cannotMeasure(const FanDriver &d, double limit) const
     const JsonFanSpec &s = d.spec();
     // (that it is being tested, and not on one of its unsafeBoards, is mayWrite()'s, asked before)
     if (s.trust != JsonFanSpec::Trust::Untested) return no(u"only an untested plugin is measured"_s);
+    if (s.speed == JsonFanSpec::Speed::Clevo) return no(u"this driver tells no RPM: nothing shows that a fan stands still"_s);
     if (s.speed != JsonFanSpec::Speed::Pwm) return no(u"only the speed of pwm<N> files is measured"_s);
     if (!s.everyFanShowsItsRpm()) return no(u"every fan needs an \"rpm\" file of its own: nothing else shows that one stands still"_s);
     if (m_lease && m_lease->measure) return fail(u"busy"_s, u"a measurement is going on"_s);
@@ -1015,6 +1028,25 @@ void HelperServer::tick()
         if (!m_lease) return;
     }
     if (m_lease->dirty && at - m_lease->lastApply >= helper::applyEveryMs) apply();
+}
+
+QJsonObject HelperServer::readFans(const QString &id)
+{
+    if (const auto r = m_reads.constFind(id); r != m_reads.cend() && now() - r->at < helper::applyEveryMs) return r->answer;
+    QString code, error;
+    const auto spec = loadPlugin(m_opt.pluginDir, id, nullptr, &code, &error);
+    if (!spec) return fail(code, error);
+    if (spec->speed != JsonFanSpec::Speed::Clevo) return fail(u"bad-request"_s, u"the files of %1 can be read by anyone"_s.arg(id));
+    const FanDriver d(*spec, m_opt.paths);
+    QJsonArray fans;
+    QJsonObject answer = d.dir().isEmpty() ? fail(u"no-driver"_s, u"the driver of %1 isn't there"_s.arg(id)) : QJsonObject();
+    for (int i = 0; i < d.spec().fans.size() && answer.isEmpty(); ++i) {
+        if (const auto said = d.told(i)) fans << QJsonObject{ { u"percent"_s, said->percent }, { u"temp"_s, said->celsius } };
+        else answer = fail(u"not-found"_s, u"the driver tells nothing about %1"_s.arg(d.spec().fans[i].pwm));
+    }
+    if (answer.isEmpty()) answer = ok({ { u"fans"_s, fans } });
+    m_reads.insert(id, { now(), answer });
+    return answer;
 }
 
 QJsonObject HelperServer::status() const

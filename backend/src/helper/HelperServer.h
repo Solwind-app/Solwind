@@ -93,11 +93,12 @@ public:
     // helper that died), goes to automatic. Also what --hand-back does. Returns the files written.
     QStringList handBackLeftManual();
     // Every fan of the lease back to automatic and the lease ends (quitting)
-    void endLease(const QString &why);
+    bool endLease(const QString &why);         // true: every fan is on automatic; else that goes on being tried
 
     // For the tests: the clocks and the session check, and one tick of the timers
     std::function<qint64()> now;               // ms, monotonic
     std::function<qint64()> boottime;          // ns, CLOCK_BOOTTIME
+    std::function<void()> leave;               // end with an error: systemd starts it again, with the devices there are then
     std::function<bool(uid_t)> sessionActive;  // sd_uid_get_state(uid) == "active" (to claim)
     std::function<bool(uid_t)> sessionOpen;    // ... "active" or "online": still logged in (to keep the lease)
     void tick();
@@ -119,6 +120,7 @@ private:
     QJsonObject claim(Client *c, const QJsonObject &req);
     QJsonObject set(Client *c, const QJsonObject &req, bool toAuto);
     QJsonObject status() const;
+    QJsonObject readFans(const QString &id);         // what the plugin's fans do, for a driver only root can read
     // The plugin's file in pluginDir or heldDir, checked and read (json: its text); its spec with the test mark applied
     std::optional<JsonFanSpec> loadPlugin(const QString &folder, const QString &id, QByteArray *json, QString *code, QString *error) const;
     std::optional<HelperConfig> config(QString *error) const;
@@ -142,7 +144,7 @@ private:
     };
     // A hand-back that failed: until it takes these fans may run as before, so the limit is for them too (at 100 % they are
     // Resting)
-    struct HandingBack { Held held; Heat heat; };
+    struct HandingBack { Held held; Heat heat; int hidden = 0; };   // hidden: checks (seconds) with clevo::hidden()
     bool nbfcBeside(const FanDriver &d) const; // the NBFC service runs, and the plugin says it drives the same fans
     bool nbfcRule();                           // true: NBFC runs, and the lease has ended
     void hotRule();
@@ -175,6 +177,8 @@ private:
     class QSocketNotifier *m_notifier = nullptr;
     QList<Client *> m_clients;
     std::unique_ptr<Lease> m_lease;
+    struct Read { qint64 at; QJsonObject answer; };
+    QHash<QString, Read> m_reads;              // readFans, per plugin: its firmware is asked once a second, however often a client asks
     std::optional<qint64> m_measured;          // ms of CLOCK_BOOTTIME: the last measurement ended
     QTimer m_timer;
     qint64 m_lastCheck = -1;                   // when the files were checked last (tick)

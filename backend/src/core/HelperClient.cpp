@@ -128,6 +128,11 @@ void HelperClient::status(Answer answer)
     send({ { u"op"_s, u"status"_s } }, std::move(answer));
 }
 
+void HelperClient::readFans(const QString &plugin, Answer answer)
+{
+    send({ { u"op"_s, u"read"_s }, { u"plugin"_s, plugin } }, std::move(answer));
+}
+
 void HelperClient::release(Answer answer)
 {
     if (!m_held) return;

@@ -34,6 +34,8 @@ public:
     void setAuto(int fan, const QString &pwm, Answer answer);   // fan -1 (pwm ""): all
     void ping(Answer answer = nullptr);   // (without the lease: nothing is sent, no answer)
     void status(Answer answer);
+    // What the plugin's fans do, for a driver only root can read ("fans": [{ percent, temp }]); without a lease too
+    void readFans(const QString &plugin, Answer answer);
     // The lease ends (the helper hands the fans back, then answers). Without the lease: nothing is sent, no answer
     void release(Answer answer = nullptr);
 

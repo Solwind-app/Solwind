@@ -41,6 +41,8 @@ struct JsonPluginFile {
 //   "match": { "dmi": { "<dmi field>": ["<value>", ...] } } (optional: every field listed must have one of its values),
 //   "hwmon": { "name": "<hwmon name>", "files": ["<file>", ...] } (the driver: the first hwmon with this name and files),
 //   "platform": "msi-ec" (instead of "hwmon": /sys/devices/platform/<name>; only with cooler_boost),
+//   "interface": "clevo" (instead of "hwmon": the fans of a Clevo laptop, fan/ClevoFans.h. The speed files are then "fan1" to
+//     "fan3", the channels its firmware has; no "mode", no "rpm" and nothing else about files; only through the fan helper),
 //   "mode": { "file": "pwm1_enable" | "pwm{n}_enable", "manual": 1, "auto": 2 } ({n}: the fan's number, 1.. -
 //     one file per fan; without {n} one file for all fans, and a fan set to Auto next to others with a speed runs at
 //     the highest of them, never by itself: some firmwares stop it; "reset": with a curve, see Speed::Curve),
@@ -67,6 +69,7 @@ struct JsonFanSpec {
         // count once "manual" is written after them; "reset" is the value that also brings the factory curve back
         Curve,
         Full,                              // cooler_boost: "on" is full speed, "off" the firmware. No speed in between
+        Clevo,                             // fan<N> of "interface": "clevo": no file, one command for all of them
     };
     Trust trust = Trust::ReadOnly;
     QStringList testedBoards;
@@ -97,7 +100,8 @@ struct JsonFanSpec {
     // (driverKnowsBoards; asked once its files were found)
     Trust trustHere(const Paths &paths) const;
     bool testedHere(const Paths &paths) const;           // somebody ran it on this very board
-    bool unsafeHere(const Paths &paths) const;           // unsafeBoards: never written, whatever was tested
+    bool unsafeHere(const Paths &paths) const;           // unsafeBoards, or the next: never written, whatever was tested
+    bool fourthFanUnknown(const Paths &paths) const;     // (clevo::fourthFanUnknown)
     // It writes on this laptop: trusted to, or untested and being tested on it (FanController::canWrite is the same rule)
     bool mayWrite(const Paths &paths) const
     {

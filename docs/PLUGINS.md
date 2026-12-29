@@ -8,13 +8,15 @@ Which plugins there are and which boards they work on: [HARDWARE.md](https://git
 
 ## Which kind you need
 
-Solwind doesn't talk to the hardware itself: it uses what a kernel driver offers in `/sys`. So the question is what
+Solwind doesn't talk to the hardware itself: it uses what a kernel driver offers, in `/sys` but for one. So the question is what
 your laptop's driver offers:
 
 | Your laptop has | You need |
 |---|---|
 | a fan driver in `/sys/class/hwmon/hwmon*/` with one of these: `pwm1` and `pwm1_enable`; `fan1_target`; `fan1_boost`; `pwm1_auto_point1_pwm` and `pwm1_enable` | **a fan plugin** (*Ways to set a fan* below) |
 | `cooler_boost` in `/sys/devices/platform/<driver>` (msi-ec) | the same, with full speed only |
+| a Clevo body (also sold as TUXEDO, Monster, ...) and `/dev/tuxedo_io` of the [tuxedo-drivers](https://gitlab.com/tuxedocomputers/development/packages/tuxedo-drivers) | the same, with `"interface": "clevo"` (*A Clevo* below). Not for Uniwill bodies, which have that device too |
+| any other driver with a device in `/dev` and commands of its own (ioctl) instead of files | nothing yet: a plugin can't name a device or a command, each such driver has to be added to Solwind itself. Please open an issue with a link to its source |
 | a keyboard light in `/sys/class/leds` (`*:kbd_backlight`, its zones `*:kbd_backlight_zone<N>`, `*:kbd_zoned_backlight-<name>`, `*:kbd_backlight-<name>`) | **a keyboard plugin** |
 | fans only in the embedded controller (no such files; most older laptops) | [NBFC](https://github.com/nbfc-linux/nbfc-linux) with a config for your laptop, and the `NBFC/nbfc` plugin. Nothing to write for Solwind |
 | a USB keyboard with a protocol of its own | the `OpenRGB/openrgb` plugin if [OpenRGB](https://openrgb.org) supports it. Nothing to write for Solwind |
@@ -100,11 +102,12 @@ the one that drives HP Victus / Omen fans:
 | `fan.driverKnowsBoards` | | (Solwind 1.3.0) `true`, with `writeTested`: the kernel driver has these speed files only on the boards it supports, so the driver's own list decides and the plugin writes on all of them. Only after reading that in the driver's source (`hp-wmi`: a list of boards; a driver that shows the files on any laptop is none of these). Every fan needs `rpm` (in the same folder, so no `rpmHwmon`), and the plugin fits only where those files are too: they show a fan that stands still. A board that ignores the speeds while its firmware keeps the fans turning doesn't show |
 | `fan.unsafeBoards` | | (1.3.0) boards it only reads on, tested or not: where the driver's own automatic is known to stop the fans, handing them back is not safe |
 | `fan.match.dmi` | | `{ "<field>": ["<value>", ...] }`: only where `/sys/class/dmi/id/<field>` is one of the values; every field listed must match |
-| `fan.hwmon.name` | required (or `platform`) | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
+| `fan.hwmon.name` | required (or `platform` or `interface`) | the driver's hwmon name (`cat /sys/class/hwmon/hwmon*/name`) |
 | `fan.hwmon.files` | | more files the driver must have |
 | `fan.platform` | instead of `hwmon` | (1.3.0) the files are in `/sys/devices/platform/<name>`. Only with `cooler_boost` |
+| `fan.interface` | instead of `hwmon` | (1.6.0) `clevo`, the only one: the fans have no files, Solwind knows how to reach them (*A Clevo* below) |
 | `fan.rpmHwmon` | | (1.3.0) the `rpm` files are in the folder of this other hwmon driver (ASUS: the curves are in `asus_custom_fan_curve`, the speeds in `asus`) |
-| `fan.mode.file` | this or `zeroIsAutomatic` | the manual/automatic switch: `pwm1_enable` (one file for every fan) or `pwm{n}_enable` (one per fan: `{n}` is 1 for the first fan of the list, 2 for the second, so their speed files must be numbered the same) |
+| `fan.mode.file` | this or `zeroIsAutomatic`; neither with `interface` | the manual/automatic switch: `pwm1_enable` (one file for every fan) or `pwm{n}_enable` (one per fan: `{n}` is 1 for the first fan of the list, 2 for the second, so their speed files must be numbered the same) |
 | `fan.mode.manual`, `fan.mode.auto` | with `mode` | its values (0–9) |
 | `fan.mode.reset` | with a curve | the value that brings the firmware's own curve back and is automatic too (ASUS: 3) |
 | `fan.zeroIsAutomatic` | instead of `mode` | `true`: there is no switch, 0 in the speed file is automatic. Only with `fan<N>_target`, `fan<N>_boost` and `cooler_boost` (`off`) |
@@ -133,6 +136,7 @@ The name of the speed file says which one it is; all fans of a plugin use the sa
 | `fan<N>_boost` | 60 % of `pwmMax`, *added* to the speed the firmware chose: `minPercent` 0 is as slow as automatic, never slower | 0 (`zeroIsAutomatic`) | alienware-wmi |
 | `cooler_boost` | nothing: it only knows full speed (`on`). Only max fan works: Fixed and Curve can't be set, and as Solwind drives no fan otherwise, its safety limit has nothing to act on | `off` (`zeroIsAutomatic`) | msi-ec, out of the kernel's tree |
 | `pwm<N>_auto_point{p}_pwm` | 60 % of `pwmMax` to every point of the firmware's curve (`{p}` = 1, 2, ...; the temperatures stay), then `manual` | `reset`, `manual`, `reset`: the factory curve is read, applied, and left to the firmware | asus-wmi |
+| `fan1` to `fan3`, with `"interface": "clevo"` | 60 % of 255, together with the other fans' speeds, never below 25 % | the driver's automatic command | tuxedo_io, out of the kernel's tree |
 
 Only the first one has run on a real laptop (HP). The others were written from the kernel's sources;
 [`Lenovo/lenovo-wmi-fan`](https://github.com/Solwind-app/Solwind-plugins/blob/main/Lenovo/lenovo-wmi-fan/lenovo-wmi-fan.plugin.json),
@@ -226,6 +230,33 @@ says why.
 4. A crash: `kill -KILL $(pidof solwindd)`: back to automatic at once.
 
 `solwind helper test <id> off` when you are done.
+
+#### A Clevo
+
+```json
+"fan": {
+    "trust": "untested",
+    "match": { "dmi": { "board_name": ["<yours>"] } },
+    "interface": "clevo",
+    "fans": [ { "name": "CPU Fan", "pwm": "fan1" }, { "name": "GPU Fan", "pwm": "fan2" } ],
+    "minPercent": 100,
+    "conflicts": ["nbfc"]
+}
+```
+
+- It fits only where the driver itself says that the laptop is a Clevo.
+- `match`, `minPercent`, `conflicts`, `configId` and `trust` are as everywhere; `hwmon`, `platform`, `mode`, `zeroIsAutomatic`, `pwmMax`,
+  `temperature`, `firmwareTakesOver`, and a fan's `rpm` and `optional` are refused.
+- Only the [fan helper](HELPER.md#a-clevos-fans) can read or write it: in your own plugin folder it shows nothing. Untested it
+  only reads.
+- A fan's speed is shown in percent, never in RPM: the driver tells none. So nobody notices a fan that stands still,
+  `solwind plugin measure` refuses, and no source says which speed is slow enough and still safe: leave `minPercent` at
+  100 until the laptop's maker or a test with your own eyes and ears says otherwise.
+- On a board whose name starts with `V7`, but for `V7xxTUx`, it only reads: there may be a fourth fan the driver doesn't tell of
+  ([why](HELPER.md#a-clevos-fans)).
+- All fans run together: one on Auto beside a driven one runs at the highest speed asked.
+- The temperature is the CPU's or the channel's own, whichever is higher.
+- Don't run TUXEDO Control Center next to it: it writes the same fans, and Solwind doesn't notice it.
 
 ### The lowest speed
 

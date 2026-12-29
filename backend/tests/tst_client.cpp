@@ -7,11 +7,15 @@
 #include "client/SolwindClient.h"
 #include "core/SleepWatch.h"
 
+#include <QDBusUnixFileDescriptor>
 #include <QSignalSpy>
+#include <QThread>
 
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -89,12 +93,47 @@ public:
     bool no() const { return false; }
 };
 
+// logind's Inhibit: a pipe's write end is the lock, the read end says when nobody has it any more
+class FakeLogind : public QObject
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.login1.Manager")
+public:
+    QStringList asked;
+    int end = -1;
+    ~FakeLogind() override { if (end >= 0) ::close(end); }
+    bool held() const { pollfd p{ end, 0, 0 }; return ::poll(&p, 1, 0) == 0; }
+public slots:
+    QDBusUnixFileDescriptor Inhibit(const QString &what, const QString &, const QString &, const QString &mode)
+    {
+        asked << what + u' ' + mode;
+        if (end >= 0) ::close(end);
+        int fds[2];
+        if (::pipe2(fds, O_CLOEXEC) != 0) return {};
+        end = fds[0];
+        QDBusUnixFileDescriptor lock(fds[1]);             // (its own copy)
+        ::close(fds[1]);
+        return lock;
+    }
+};
+
 class TstClient : public QObject
 {
     Q_OBJECT
 
     std::unique_ptr<ClientWorld> w;
     static QVariantMap fan(const SolwindClient &c, int i) { return c.state(u"fans"_s).value(u"Fans"_s).toList().value(i).toMap(); }
+
+    // A Clevo's plugin instead of jfan. The device can't be opened, as for every user; no helper runs
+    void clevoWorld()
+    {
+        QVERIFY(QFile::remove(w->pluginPath + u"/Test/jfan.plugin.json"_s));
+        w->writeAt(w->pluginPath + u"/Test/clevo.plugin.json"_s, R"({"solwind": 1, "id": "Test/clevo", "kind": "fan", "version": "1", "fan": {"trust": "untested",
+            "interface": "clevo", "fans": [{"name": "CPU Fan", "pwm": "fan1"}, {"name": "GPU Fan", "pwm": "fan2"}], "minPercent": 100}})");
+        w->writeAt(w->sysRoot() + u"/dev/tuxedo_io"_s, "");
+        QVERIFY(QFile::setPermissions(w->sysRoot() + u"/dev/tuxedo_io"_s, {}));
+        QVERIFY(QDir().mkpath(w->sysRoot() + u"/sys/bus/acpi/devices/CLV0001:00"_s));
+    }
 
 private slots:
     void initTestCase()
@@ -127,6 +166,93 @@ private slots:
         say(false);
         QTRY_VERIFY(!watch.sleeping());
         logind.unregisterService(name);
+        QDBusConnection::disconnectFromBus(u"logind"_s);
+    }
+    // The computer waits with its sleep while hold(true) is on: logind's own copy of the lock is closed by hold(false)
+    void sleepHeld()
+    {
+        const QString name = u"org.freedesktop.login1"_s;
+        QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"logind"_s);
+        FakeLogind logind;
+        QVERIFY(bus.registerObject(u"/org/freedesktop/login1"_s, &logind, QDBusConnection::ExportAllSlots));
+        QVERIFY(bus.registerService(name));
+        SleepWatch watch(QDBusConnection::sessionBus());
+        for (int i = 1; i <= 2; ++i) {
+            // (hold waits for the answer, which the fake gives from this thread's loop: asked from another one)
+            const std::unique_ptr<QThread> t(QThread::create([&] { watch.hold(true); }));
+            t->start();
+            QTRY_VERIFY(t->isFinished());
+            QCOMPARE(logind.asked, QStringList(i, u"sleep delay"_s));
+            QVERIFY(logind.held());
+            watch.hold(false);
+            QTRY_VERIFY(!logind.held());
+        }
+        bus.unregisterService(name);
+        QDBusConnection::disconnectFromBus(u"logind"_s);
+    }
+    // A Clevo's driver tells no RPM: none is shown, not the one of another driver with as many fans.
+    void noRpmOfAnotherDriver()
+    {
+        w->hwmon(2, "acpi_fan", {}, { { 1, "1111\n" }, { 2, "1112\n" } });
+        clevoWorld();
+        SolwindClient c;
+        c.start();
+        auto p = w->solwindd();
+        QTRY_VERIFY_WITH_TIMEOUT(c.connected(), 8000);
+        QTRY_COMPARE_WITH_TIMEOUT(fan(c, 1).value(u"name"_s).toString(), u"GPU Fan"_s, 8000);
+        QTest::qWait(3000);                               // (the sensors were read)
+        QVERIFY(!std::isfinite(fan(c, 0).value(u"rpm"_s).toDouble()));
+        QCOMPARE(c.state(u"fans"_s).value(u"Running"_s), QVariant(false));   // (its 0 % is no reading)
+        w->quit(*p);
+    }
+    // Before the computer sleeps the fans go back only where the driver needs it (a Clevo's): any other plugin's keep their speed as
+    // they always did, and the sleep isn't held back for them
+    void sleepLeavesOtherFans()
+    {
+        const QString name = u"org.freedesktop.login1"_s;
+        QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, u"logind"_s);
+        FakeLogind logind;
+        QVERIFY(bus.registerObject(u"/org/freedesktop/login1"_s, &logind, QDBusConnection::ExportAllSlots));
+        QVERIFY(bus.registerService(name));
+        const auto daemon = [&] {
+            auto p = std::make_unique<QProcess>();
+            QProcessEnvironment e = w->english();
+            e.insert(u"DBUS_SYSTEM_BUS_ADDRESS"_s, qEnvironmentVariable("DBUS_SESSION_BUS_ADDRESS"));
+            p->setProcessEnvironment(e);
+            p->setProcessChannelMode(QProcess::ForwardedErrorChannel);
+            p->start(QStringLiteral(SOLWINDD_PATH), QStringList());
+            return p;
+        };
+        const auto say = [&](bool start) {
+            QDBusMessage m = QDBusMessage::createSignal(u"/org/freedesktop/login1"_s, u"org.freedesktop.login1.Manager"_s, u"PrepareForSleep"_s);
+            m << start;
+            QVERIFY(bus.send(m));
+        };
+        SolwindClient c;
+        c.start();
+        auto p = daemon();
+        QTRY_VERIFY_WITH_TIMEOUT(c.connected(), 8000);
+        QVERIFY(c.call(u"fans"_s, u"SetFan"_s, u"ia{sv}"_s, { 0, QVariantMap{ { u"mode"_s, 1 }, { u"fixed"_s, 0.6 } } }).ok);
+        QTRY_COMPARE_WITH_TIMEOUT(w->read(w->hw + u"/pwm1"_s), QByteArray("153"), 8000);
+        say(true);
+        QTest::qWait(1500);
+        QCOMPARE(w->read(w->hw + u"/pwm1_enable"_s), QByteArray("1"));
+        QCOMPARE(w->read(w->hw + u"/pwm1"_s), QByteArray("153"));
+        say(false);
+        w->quit(*p);
+        QCOMPARE(logind.asked, QStringList());
+
+        clevoWorld();
+        p = daemon();
+        QTRY_COMPARE_WITH_TIMEOUT(logind.asked, QStringList{ u"sleep delay"_s }, 8000);
+        QVERIFY(logind.held());
+        say(true);
+        QTRY_VERIFY(!logind.held());                      // (nothing to give back: at once)
+        say(false);
+        QTRY_VERIFY(logind.held());
+        QTRY_VERIFY_WITH_TIMEOUT(w->nameOwned(), 8000);
+        w->quit(*p);
+        bus.unregisterService(name);
         QDBusConnection::disconnectFromBus(u"logind"_s);
     }
     // A fan's rpm is the one its plugin names, also when another driver with as many fans is read before it
