@@ -52,6 +52,7 @@ public:
 
     // The driver's automatic is known to stop the fans on this board: it only reads (JsonFanSpec::unsafeBoards)
     bool unsafeHere() const { return m_spec.unsafeHere(m_host.paths()); }
+    bool boardUnnamed() const;
     bool fourthFanUnknown() const { return m_spec.fourthFanUnknown(m_host.paths()); }
 
     QString id() const override { return m_id; }
@@ -109,6 +110,7 @@ private:
     QList<FanDriver::Told> m_told;         // Speed::Clevo: the helper's last answer, per fan; empty: none
     std::optional<qint64> m_askedAt;       // ... and since when it owes the next one
     bool m_asleep = false;                 // (goingToSleep)
+    int m_sleeps = 0;                      // ... how often: an answer that comes after waking up is for no other sleep
     QList<bool> m_linked;                  // (linked(), per fan)
     QList<int> m_lowest;                   // (minPercent(), per fan)
     std::optional<qint64> m_speedAt;       // when a speed was last given to the driver or the fan helper

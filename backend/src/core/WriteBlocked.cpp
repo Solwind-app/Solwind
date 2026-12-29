@@ -59,7 +59,8 @@ WriteBlock writeBlocked(const FanPlugin &plugin, const FanController &control, c
     if (control.quitting()) return { u"quitting"_s, i18n.t(u"Solwind is quitting"_s), {}, {} };
     const auto *json = qobject_cast<const JsonFan *>(&plugin);
     if (json && json->fourthFanUnknown())
-        return { u"unsafe-board"_s, i18n.t(u"This laptop may have a fourth fan that its driver doesn't tell of, so %1 only reads the fans (HELPER.md)"_s).arg(pluginId), {}, {} };
+        return { u"unsafe-board"_s, i18n.t(json->boardUnnamed() ? u"The board's name can't be read, so whether this laptop has a fourth fan isn't known: %1 only reads the fans (HELPER.md)"_s
+                                                               : u"This laptop may have a fourth fan that its driver doesn't tell of, so %1 only reads the fans (HELPER.md)"_s).arg(pluginId), {}, {} };
     if (json && json->unsafeHere())
         return { u"unsafe-board"_s, i18n.t(u"On this board the driver's automatic mode can stop the fans, so %1 only reads them (HARDWARE.md in Solwind-plugins)"_s).arg(pluginId), {}, {} };
     if (json && json->unread()) return noAccess(*json, plugin.blockedReason(false), pluginId);

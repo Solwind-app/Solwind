@@ -455,13 +455,17 @@ private slots:
         QTest::newRow("small letters") << QByteArray("v7xxtux") << false;
         QTest::newRow("the driver's") << QByteArray("V7xxTUx") << true;
         QTest::newRow("another") << QByteArray("NV7xTU") << true;
+        QTest::newRow("no name") << QByteArray("") << false;
+        QTest::newRow("a name that can't be read") << QByteArray() << false;
     }
     void fourthFanUnknown()
     {
         QFETCH(QByteArray, board);
         QFETCH(bool, writes);
-        world(true, QByteArray(json).replace("NH5xHX", board));
-        put(root() + u"/sys/class/dmi/id/board_name"_s, board + "\n");
+        world(true, board.isEmpty() ? QByteArray(json).replace("\"match\": { \"dmi\": { \"board_name\": [\"NH5xHX\"] } },", "")
+                                    : QByteArray(json).replace("NH5xHX", board));
+        if (board.isNull()) QVERIFY(QFile::remove(root() + u"/sys/class/dmi/id/board_name"_s));
+        else put(root() + u"/sys/class/dmi/id/board_name"_s, board + "\n");
         load(true);
         QVERIFY(p && settle([&] { return p->running(); }));
         if (writes) {
@@ -470,7 +474,7 @@ private slots:
             return;
         }
         QCOMPARE(blocked(true).code, u"unsafe-board"_s);
-        QVERIFY2(blocked(true).reason.contains(u"fourth fan"_s), qPrintable(blocked(true).reason));
+        QVERIFY2(blocked(true).reason.contains(board.isEmpty() ? u"board's name can't be read"_s : u"may have a fourth fan"_s), qPrintable(blocked(true).reason));
         QVERIFY(!speed(0, 60).isEmpty());
         // ... whoever asks the helper
         HelperClient c;
@@ -547,13 +551,28 @@ private slots:
     }
     // The driver was loaded again: its new device isn't in the helper's own /dev. The helper ends with an error, so that systemd starts
     // it with the new one; not while the driver is just gone, nor within the 10 s in which systemd counts its starts
+    // Whatever the temperature is: at the limit it matters most
+    void driverLoadedAgain_data()
+    {
+        QTest::addColumn<int>("celsius");                 // 0: can't be read
+        QTest::addColumn<bool>("inTheLease");             // the helper finds it hot while solwindd still holds the fans
+        QTest::newRow("cool") << 50 << false;
+        QTest::newRow("at the limit") << 96 << false;
+        QTest::newRow("at the limit already in the lease") << 96 << true;
+        QTest::newRow("no temperature") << 0 << false;
+    }
     void driverLoadedAgain()
     {
+        QFETCH(int, celsius);
+        QFETCH(bool, inTheLease);
         driven();
         QCOMPARE(speed(0, 60), QString());
+        if (celsius) temp(celsius);
+        else QVERIFY(QFile::remove(root() + u"/sys/class/hwmon/hwmon4/temp1_input"_s));
         int left = 0;
         h->leave = [&] { ++left; };
         QVERIFY(QFile::remove(root() + u"/dev/tuxedo_io"_s));
+        if (inTheLease) second();
         p.reset();
         QVERIFY(settle([&] { return !h->hasLease(); }));
         for (int i = 0; i < 60; ++i) second();
@@ -566,6 +585,11 @@ private slots:
         // It comes back by itself: given back, and the helper stays
         put(root() + u"/dev/tuxedo_io"_s, {});
         second();
+        if (celsius != 50) {
+            QCOMPARE(dev.speeds.last(), 0x00FFFFFFu);
+            temp(50);
+            second();
+        }
         QVERIFY(dev.automatic);
         left = 0;
         for (int i = 0; i < 20; ++i) second();
@@ -583,6 +607,24 @@ private slots:
         QVERIFY(settle([&] { return !blocked().command.isEmpty(); }));
         QCOMPARE(blocked().command, u"sudo systemctl restart solwind-helper"_s);
         QVERIFY2(blocked().reason.contains(u"restart solwind-helper"_s), qPrintable(blocked().reason));
+    }
+    // It wakes up before the helper has answered: that answer is no word on the lock taken for the next sleep
+    void wokeUpBeforeTheAnswer()
+    {
+        driven();
+        QCOMPARE(speed(0, 60), QString());
+        int first = 0, next = 0;
+        p->goingToSleep([&] { ++first; });
+        p->wokeUp();
+        QVERIFY(settle([&] { return !p->readOnly(); }));
+        QCOMPARE(first, 0);
+        p->goingToSleep([&] { ++first; });
+        p->wokeUp();
+        p->goingToSleep([&] { ++next; });
+        QVERIFY(settle([&] { return dev.automatic; }));
+        QTest::qWait(50);
+        QCOMPARE(first, 0);
+        QCOMPARE(next, 1);
     }
     // Asked to sleep while the lease is being asked for
     void sleepDuringTheClaim()

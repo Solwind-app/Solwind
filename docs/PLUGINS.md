@@ -252,7 +252,7 @@ says why.
 - A fan's speed is shown in percent, never in RPM: the driver tells none. So nobody notices a fan that stands still,
   `solwind plugin measure` refuses, and no source says which speed is slow enough and still safe: leave `minPercent` at
   100 until the laptop's maker or a test with your own eyes and ears says otherwise.
-- On a board whose name starts with `V7`, but for `V7xxTUx`, it only reads: there may be a fourth fan the driver doesn't tell of
+- On a board whose name starts with `V7`, but for `V7xxTUx`, or can't be read, it only reads: there may be a fourth fan the driver doesn't tell of
   ([why](HELPER.md#a-clevos-fans)).
 - All fans run together: one on Auto beside a driven one runs at the highest speed asked.
 - The temperature is the CPU's or the channel's own, whichever is higher.

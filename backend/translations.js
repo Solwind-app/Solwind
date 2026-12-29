@@ -202,6 +202,7 @@ var dict = {
         "%1 changed since Solwind started: restart it (solwind restart)": "%1, Solwind başladıktan sonra değişti: yeniden başlat (solwind restart)",
         "The fan helper is another Solwind version's: sudo systemctl restart solwind-helper": "Fan yardımcısı başka bir Solwind sürümünün: sudo systemctl restart solwind-helper",
         "The connection to the fan helper closed; Solwind connects again": "Fan yardımcısıyla bağlantı kapandı; Solwind yeniden bağlanıyor",
+        "The board's name can't be read, so whether this laptop has a fourth fan isn't known: %1 only reads the fans (HELPER.md)": "Kartın adı okunamıyor, bu yüzden bu laptopta dördüncü bir fan olup olmadığı bilinmiyor: %1 fanları sadece okur (HELPER.md)",
         "This laptop may have a fourth fan that its driver doesn't tell of, so %1 only reads the fans (HELPER.md)": "Bu laptopta sürücüsünün bildirmediği dördüncü bir fan olabilir; bu yüzden %1 fanları sadece okur (HELPER.md)",
         "The fan helper doesn't see the driver, which was loaded after it: sudo systemctl restart solwind-helper": "Fan yardımcısı kendisinden sonra yüklenen sürücüyü görmüyor: sudo systemctl restart solwind-helper",
         "Only Solwind's fan helper can use this driver: solwind helper install %1": "Bu sürücüyü sadece Solwind'in fan yardımcısı kullanabilir: solwind helper install %1",

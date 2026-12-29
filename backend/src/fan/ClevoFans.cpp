@@ -71,7 +71,7 @@ bool clevo::here(const Paths &paths)
 bool clevo::fourthFanUnknown(const Paths &paths)
 {
     const QString board = sysfs::dmi(paths, u"board_name"_s);
-    return board.startsWith(u"V7"_s, Qt::CaseInsensitive) && board != u"V7xxTUx"_s;
+    return board.isEmpty() || (board.startsWith(u"V7"_s, Qt::CaseInsensitive) && board != u"V7xxTUx"_s);
 }
 
 bool clevo::hidden(const Paths &paths) { return QFileInfo::exists(paths.sys(u"/class/tuxedo_io/tuxedo_io"_s)) && !here(paths); }

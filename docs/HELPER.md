@@ -64,7 +64,7 @@ driver's source (commit `be20bb8`, `src/tuxedo_io/tuxedo_io.c`) decides the rule
 - **A fourth fan** is always written as 0, as TUXEDO's program does. The driver itself gives it the first fan's speed, but only on the
   board `V7xxTUx` ("Aura Gen5 Intel",
   [aed0802468](https://gitlab.com/tuxedocomputers/development/packages/tuxedo-drivers/-/commit/aed0802468)). The same body under another
-  name could be left with a fan that stands still, and nobody would see it. So on every other board whose name starts with `V7` Solwind only reads
+  name could be left with a fan that stands still, and nobody would see it. So on every other board whose name starts with `V7`, and where the name can't be read, Solwind only reads
   (`WriteBlocked` `unsafe-board`). A body with four fans whose name says nothing of it isn't noticed.
 - **Never below 25 %**, whatever the plugin says: the driver turns less than 12.5 % into 0, a fan that stands still.
 - **The driver has no watchdog**: if nobody gives the fans back, they keep their last speed. What gives them back is what this page says
@@ -85,7 +85,7 @@ A command that never returns stops the helper's event loop like a stuck write do
 The service sees no devices (`PrivateDevices=yes`) but this one: `BindPaths=-/dev/tuxedo_io` puts it into its private `/dev`, and
 `DeviceAllow` lets it be used. If it isn't there when the helper starts, the helper starts without it. A driver loaded or reloaded later isn't seen:
 solwindd says so (`no-driver`), and `sudo systemctl restart solwind-helper` helps. If the helper had fans to give back, it does that by itself:
-when the driver is loaded (`/sys/class/tuxedo_io`) but its device can't be used for more than 10 s, it ends with an error, and systemd starts it
+when the driver is loaded (`/sys/class/tuxedo_io`) but its device can't be used for more than 10 s, it ends, however hot it is, with an error, and systemd starts it
 again 2 s later (`Restart=on-failure`, `RestartSec=2`) with the new device and the copy in `/run/solwind/held`. That is at most one start in 12 s;
 systemd gives up only after 5 in 10 s (its default).
 

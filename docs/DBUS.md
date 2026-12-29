@@ -162,7 +162,7 @@ The fans of the fan plugin solwindd loaded (one at a time; with none, there are 
 | `no-helper` | the fan helper isn't running | `sudo systemctl enable --now solwind-helper.socket` |
 | `helper-not-allowed` | the user isn't on the fan helper's list | `solwind helper allow` |
 | `helper-no-session` | no active login session | |
-| `unsafe-board` | on this board the driver's automatic can stop the fans, so the plugin only reads (since 1.3.0) | |
+| `unsafe-board` | on this board the driver's automatic can stop the fans, or (1.6.0, a Clevo) it may have a fan the driver doesn't tell of, so the plugin only reads (since 1.3.0) | |
 | `helper-busy` | another program holds the fans (`reason` names it) | |
 | `stale-plugin` | the plugin file changed since solwindd started | `solwind restart` |
 | `helper-protocol` | the fan helper is another Solwind version's | `sudo systemctl restart solwind-helper` |

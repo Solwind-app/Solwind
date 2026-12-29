@@ -161,6 +161,8 @@ void JsonFan::poll()
     if (changedNow) emit changed();
 }
 
+bool JsonFan::boardUnnamed() const { return sysfs::dmi(m_host.paths(), u"board_name"_s).isEmpty(); }
+
 // (without the helper nothing would give a Clevo's fans back after a crash)
 bool JsonFan::writableNow() const
 {
@@ -189,9 +191,12 @@ void JsonFan::askHelper()
 void JsonFan::goingToSleep(const std::function<void()> &done)
 {
     m_asleep = true;
+    const int sleep = ++m_sleeps;
     if (!m_helper || !m_helper->held()) return done();
     // (refused: the helper tries again each second, and logind lets the computer sleep after its 5 s)
-    m_helper->release([done](const QJsonObject &a) { if (a.value(u"automatic"_s).toBool(true)) done(); });
+    m_helper->release([this, sleep, done](const QJsonObject &a) {
+        if (m_asleep && sleep == m_sleeps && a.value(u"automatic"_s).toBool(true)) done();
+    });
     m_pct.fill(-1);
     m_writable = false;
     emit changed();

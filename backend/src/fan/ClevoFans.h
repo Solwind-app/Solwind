@@ -25,7 +25,7 @@ constexpr int lowestDuty = 64, highestDuty = 255;
 bool here(const Paths &paths);
 std::optional<Reading> read(const Paths &paths, int fan);      // fan: 0-2; nullopt: the laptop has none there
 // The driver writes a fourth fan only on the board V7xxTUx, as the first one (tuxedo_io.c 377-381, commit aed0802468), and nothing
-// tells of one: another board of that name's kind could have it stand still
+// tells of one: another board of that name's kind could have it stand still. True as well if the board's name can't be read
 bool fourthFanUnknown(const Paths &paths);
 // The driver is loaded, but its device isn't in this process's /dev (or is an old one): the fan helper has a /dev of its own
 bool hidden(const Paths &paths);

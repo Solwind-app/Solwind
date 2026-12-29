@@ -129,12 +129,13 @@ private:
     // Writes the lease's speeds now ("" or what went wrong)
     QString apply();
     // Fans the helper set and hasn't given back yet, or only watches: by which plugin, and its text
-    struct Held { QString plugin; QByteArray json; std::unique_ptr<FanDriver> drv; };
+    struct Held { QString plugin; QByteArray json; std::unique_ptr<FanDriver> drv; int hidden = 0; };   // hidden: leaveIfHidden()
     void remember(const Held &held);           // in heldDir: before the first write
     void onlyWatched(const QString &plugin);   // given back
     void forget(const QString &plugin);        // nor watched any more
     QString watchedMark(const QString &plugin) const { return m_opt.heldDir + u'/' + plugin + QStringLiteral(".watched"); }
     bool handBackAll(FanDriver &d);            // every mode file to automatic; false: one write failed
+    void leaveIfHidden(Held &held);            // clevo::hidden() for too long: only another helper can give these fans back
     void retryHandBacks();                     // the ones that failed, again (each second, until they took)
     // The hard limit (rule 3): hot is so already, and lets go below coolAt; no temperature for noTempMs counts too
     struct Heat {
@@ -144,7 +145,7 @@ private:
     };
     // A hand-back that failed: until it takes these fans may run as before, so the limit is for them too (at 100 % they are
     // Resting)
-    struct HandingBack { Held held; Heat heat; int hidden = 0; };   // hidden: checks (seconds) with clevo::hidden()
+    struct HandingBack { Held held; Heat heat; };
     bool nbfcBeside(const FanDriver &d) const; // the NBFC service runs, and the plugin says it drives the same fans
     bool nbfcRule();                           // true: NBFC runs, and the lease has ended
     void hotRule();

@@ -632,6 +632,7 @@ void HelperServer::retryHandBacks()
     const auto conf = config(&ignored);
     std::erase_if(m_handBacks, [&](HandingBack &b) {
         const double limit = conf ? conf->limit : helper::maxLimit, cooled = std::min(helper::cooled, limit - helper::hyst);
+        leaveIfHidden(b.held);
         b.held.drv->relocate();
         b.heat.look(temperature(*b.held.drv), now(), limit, cooled);
         if (b.heat.hot && !nbfcBeside(*b.held.drv)) {
@@ -645,19 +646,22 @@ void HelperServer::retryHandBacks()
             b.held = std::move(r.held);
             if (notAutomatic(b.held.drv->modes()).contains(true)) return false;
         }
-        if (!handBackAll(*b.held.drv)) {
-            // (its /dev is made when it starts. More than 10 s: that many starts are never too many for systemd)
-            if (b.held.drv->spec().speed != JsonFanSpec::Speed::Clevo || !clevo::hidden(m_opt.paths)) b.hidden = 0;
-            else if (++b.hidden > 10 && !m_lease) {
-                log(u"the driver of %1 was loaded again: this helper ends, the next one sees its device"_s.arg(b.held.plugin));
-                leave();
-            }
-            return false;
-        }
+        if (!handBackAll(*b.held.drv)) return false;
         log(u"the fans of %1 are back to automatic now"_s.arg(b.held.plugin));
         rest(std::move(b.held));
         return true;
     });
+}
+
+// Once a second, whatever the temperature is. (Its /dev is made when it starts. More than 10 s: that many starts are never too
+// many for systemd)
+void HelperServer::leaveIfHidden(Held &held)
+{
+    if (held.drv->spec().speed != JsonFanSpec::Speed::Clevo || !clevo::hidden(m_opt.paths)) held.hidden = 0;
+    else if (++held.hidden > 10 && !m_lease) {
+        log(u"the driver of %1 was loaded again: this helper ends, the next one sees its device"_s.arg(held.plugin));
+        leave();
+    }
 }
 
 void HelperServer::Heat::look(double temp, qint64 at, double limit, double coolAt)
@@ -769,6 +773,7 @@ void HelperServer::watchResting()
         const double t = temperature(d);
         const bool nbfc = nbfcBeside(d);
         if (r.full) {
+            leaveIfHidden(r.held);
             const bool cool = t < r.cooled;
             if (!cool && !(r.again && nbfc)) {            // (not all at 100 %, and it can't be written any more: NBFC's)
                 if (r.again) writeFull(r);
